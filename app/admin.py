@@ -3,8 +3,8 @@ import sqlite3
 from flask import Blueprint, flash, g, redirect, render_template, request, url_for
 from werkzeug.security import generate_password_hash
 
-from .db import execute, fetch_all, fetch_one
-from .utils import audit_event, login_required, roles_required
+from .db import execute, fetch_all, fetch_one, transaction
+from .utils import MIN_PASSWORD_LENGTH, audit_event, login_required, roles_required
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -129,13 +129,14 @@ def user_create():
             flash("Selecciona al menos un rol.", "danger")
         else:
             try:
-                user_id = execute(
-                    "INSERT INTO users (employee_id, username, email, password_hash, full_name, must_change_password) VALUES (?, ?, ?, ?, ?, 1)",
-                    (employee["id"] if employee else None, username, email, generate_password_hash(password), full_name),
-                ).lastrowid
-                for role_id in selected_roles:
-                    execute("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", (user_id, role_id))
-                audit_event("create", "users", "users", user_id, after={"full_name": full_name, "employee_id": employee_id, "roles": selected_roles})
+                with transaction():
+                    user_id = execute(
+                        "INSERT INTO users (employee_id, username, email, password_hash, full_name, must_change_password) VALUES (?, ?, ?, ?, ?, 1)",
+                        (employee["id"] if employee else None, username, email, generate_password_hash(password), full_name),
+                    ).lastrowid
+                    for role_id in selected_roles:
+                        execute("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", (user_id, role_id))
+                    audit_event("create", "users", "users", user_id, after={"full_name": full_name, "employee_id": employee_id, "roles": selected_roles})
                 flash("Usuario creado correctamente.", "success")
                 return redirect(url_for("admin.users_list"))
             except sqlite3.IntegrityError:
@@ -158,11 +159,12 @@ def user_roles_update(user_id):
         flash("Debe existir al menos un administrador activo.", "warning")
         return redirect(url_for("admin.users_list"))
     before = [row["name"] for row in fetch_all("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.name", (user_id,))]
-    execute("DELETE FROM user_roles WHERE user_id=?", (user_id,))
-    for role_id in selected_roles:
-        execute("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", (user_id, role_id))
-    after = [row["name"] for row in fetch_all("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.name", (user_id,))]
-    audit_event("update_roles", "users", "users", user_id, before={"roles": before}, after={"roles": after})
+    with transaction():
+        execute("DELETE FROM user_roles WHERE user_id=?", (user_id,))
+        for role_id in selected_roles:
+            execute("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", (user_id, role_id))
+        after = [row["name"] for row in fetch_all("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.name", (user_id,))]
+        audit_event("update_roles", "users", "users", user_id, before={"roles": before}, after={"roles": after})
     flash("Roles actualizados.", "success")
     return redirect(url_for("admin.users_list"))
 
@@ -198,8 +200,8 @@ def user_password_reset(user_id):
     password = request.form.get("new_password", "")
     if user is None:
         return render_template("error.html", code=404, message="Usuario no encontrado."), 404
-    if len(password) < 10:
-        flash("La nueva contraseña debe tener al menos 10 caracteres.", "danger")
+    if len(password) < MIN_PASSWORD_LENGTH:
+        flash(f"La nueva contraseña debe tener al menos {MIN_PASSWORD_LENGTH} caracteres.", "danger")
     else:
         execute("UPDATE users SET password_hash=?, must_change_password=1, failed_login_attempts=0, locked_until=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?", (generate_password_hash(password), user_id))
         audit_event("reset_password", "users", "users", user_id, metadata={"must_change_password": True})

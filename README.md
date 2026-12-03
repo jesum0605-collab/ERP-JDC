@@ -63,7 +63,17 @@ Para instalarlo como servicio se puede usar NSSM apuntando a:
 
 Configura las variables del archivo `.env` en el entorno del servicio y respalda periódicamente `instance/jardines.db`.
 
-Para iniciar la instalación local con doble clic, usa `start_erp.cmd`. El lanzador utiliza el entorno `.venv` del proyecto y abre el servidor en `http://127.0.0.1:5000`.
+### HTTPS local para Safari y teléfonos
+
+No se usa un túnel ni se publica el ERP en Internet. En esta laptop, `start_erp.cmd` inicia Waitress solo en loopback y Caddy atiende HTTPS local en `https://192.168.18.50`.
+
+1. Cierra el servidor anterior con `Ctrl+C` en su ventana.
+2. Ejecuta `start_erp.cmd`. Si Windows pregunta por el firewall, permite Caddy únicamente en redes privadas.
+3. Abre `https://192.168.18.50` desde un dispositivo conectado a la misma Wi-Fi.
+4. Si Windows no confía automáticamente en la CA, ejecuta `confiar_ca_windows.cmd` y vuelve a abrir el navegador.
+5. Para Safari en iPhone, después de iniciar Caddy una vez ejecuta `exportar_certificado_iphone.ps1`. En el iPhone conectado a la misma Wi-Fi, descarga `http://192.168.18.50:8081/RAIZ-CA-Local.mobileconfig`, instala el perfil en Ajustes y habilita la confianza completa en **Ajustes > General > Información > Ajustes de confianza de certificados**.
+
+El perfil contiene solo el certificado raíz público, nunca su clave privada. La CA local no será confiable fuera de los dispositivos en los que se instale. Si cambia la IP Wi-Fi de la laptop, actualiza el host en `Caddyfile` y en `start_erp.cmd`. Para volver a HTTP local, usa la puesta en marcha de desarrollo anterior; esa dirección es solo para el mismo equipo.
 
 ## Telemetría de campo
 

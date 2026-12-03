@@ -21,7 +21,6 @@ CREATE TABLE IF NOT EXISTS users (
     last_login_at TEXT,
     failed_login_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until TEXT,
-    must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -67,7 +66,6 @@ CREATE TABLE IF NOT EXISTS employees (
     hire_date TEXT,
     contract_end_date TEXT,
     salary_type TEXT CHECK (salary_type IN ('monthly', 'daily', 'hourly', 'fee')),
-    pay_frequency TEXT NOT NULL DEFAULT 'biweekly' CHECK (pay_frequency IN ('monthly', 'biweekly', 'daily', 'hourly')),
     base_salary NUMERIC NOT NULL DEFAULT 0 CHECK (base_salary >= 0),
     bank_name TEXT,
     bank_account TEXT,
@@ -117,8 +115,6 @@ CREATE TABLE IF NOT EXISTS crews (
     name TEXT NOT NULL UNIQUE,
     supervisor_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
-    assigned_driver_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
-    vehicle_restrictions TEXT,
     status TEXT NOT NULL DEFAULT 'active'
         CHECK (status IN ('active', 'inactive')),
     notes TEXT,
@@ -140,17 +136,6 @@ CREATE TABLE IF NOT EXISTS crew_members (
     UNIQUE (crew_id, contractor_id)
 );
 
-CREATE TABLE IF NOT EXISTS driver_employee_assignments (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    driver_employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
-    notes TEXT,
-    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (driver_employee_id, employee_id, project_id)
-);
-
 CREATE TABLE IF NOT EXISTS payroll_periods (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     period_start TEXT NOT NULL,
@@ -169,12 +154,6 @@ CREATE TABLE IF NOT EXISTS payroll_items (
     employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
     contractor_id INTEGER REFERENCES contractors(id) ON DELETE SET NULL,
     gross_amount NUMERIC NOT NULL DEFAULT 0 CHECK (gross_amount >= 0),
-    base_salary_amount NUMERIC NOT NULL DEFAULT 0 CHECK (base_salary_amount >= 0),
-    total_base_amount NUMERIC NOT NULL DEFAULT 0 CHECK (total_base_amount >= 0),
-    biweekly_salary_amount NUMERIC NOT NULL DEFAULT 0 CHECK (biweekly_salary_amount >= 0),
-    transport_subsidy_amount NUMERIC NOT NULL DEFAULT 0 CHECK (transport_subsidy_amount >= 0),
-    overtime_amount NUMERIC NOT NULL DEFAULT 0 CHECK (overtime_amount >= 0),
-    other_earnings_amount NUMERIC NOT NULL DEFAULT 0 CHECK (other_earnings_amount >= 0),
     deductions NUMERIC NOT NULL DEFAULT 0 CHECK (deductions >= 0),
     net_amount NUMERIC NOT NULL DEFAULT 0 CHECK (net_amount >= 0),
     payment_status TEXT NOT NULL DEFAULT 'pending'
@@ -210,7 +189,6 @@ CREATE TABLE IF NOT EXISTS payroll_documents (
     original_name TEXT NOT NULL,
     stored_name TEXT NOT NULL UNIQUE,
     mime_type TEXT,
-    field_mapping TEXT,
     uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (payroll_period_id, employee_id, document_type)
 );
@@ -234,28 +212,6 @@ CREATE TABLE IF NOT EXISTS performance_evaluation_answers (
     question_number INTEGER NOT NULL CHECK (question_number BETWEEN 1 AND 10),
     answer_score INTEGER NOT NULL CHECK (answer_score BETWEEN 1 AND 3),
     UNIQUE (evaluation_id, question_number)
-);
-
-CREATE TABLE IF NOT EXISTS document_templates (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    description TEXT,
-    original_name TEXT NOT NULL,
-    stored_name TEXT NOT NULL UNIQUE,
-    mime_type TEXT,
-    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))
-);
-
-CREATE TABLE IF NOT EXISTS generated_documents (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    template_id INTEGER NOT NULL REFERENCES document_templates(id) ON DELETE RESTRICT,
-    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-    original_name TEXT NOT NULL,
-    stored_name TEXT NOT NULL UNIQUE,
-    generated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS projects (
@@ -409,7 +365,6 @@ CREATE TABLE IF NOT EXISTS sst_incidents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
-    report_type TEXT NOT NULL DEFAULT 'sst_incident',
     incident_type TEXT NOT NULL CHECK (incident_type IN ('near_miss', 'accident', 'illness', 'unsafe_condition')),
     severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
     occurred_at TEXT NOT NULL,
@@ -477,20 +432,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     action TEXT NOT NULL,
-    module TEXT NOT NULL DEFAULT 'system',
     entity_type TEXT NOT NULL,
     entity_id INTEGER,
-    result TEXT NOT NULL DEFAULT 'success' CHECK (result IN ('success', 'failure', 'rejected')),
-    reason TEXT,
-    before_json TEXT,
-    after_json TEXT,
-    correlation_id TEXT,
     metadata_json TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-
-CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_audit_log_actor ON audit_log(user_id, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_employees_status ON employees(status) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_contractors_status ON contractors(status) WHERE deleted_at IS NULL;
@@ -517,3 +463,83 @@ INSERT OR IGNORE INTO kpi_definitions (code, name, description, unit, target) VA
     ('SST_COMPLIANCE', 'Cumplimiento SST', 'Promedio de cumplimiento de inspecciones SST', '%', 90),
     ('OPEN_INCIDENTS', 'Incidentes abiertos', 'Incidentes SST pendientes de cierre', 'incidentes', 0),
     ('EQUIPMENT_AVAILABLE', 'Equipos disponibles', 'Equipos listos para asignación', 'equipos', NULL);
+
+-- Integración contable y notificaciones automáticas
+CREATE TABLE IF NOT EXISTS accounting_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    account_type TEXT NOT NULL CHECK (account_type IN ('asset', 'liability', 'equity', 'income', 'expense', 'cost')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS accounting_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_number TEXT NOT NULL UNIQUE,
+    entry_date TEXT NOT NULL,
+    source_module TEXT NOT NULL CHECK (source_module IN ('payroll', 'inventory', 'maintenance', 'manual')),
+    source_id INTEGER,
+    description TEXT NOT NULL,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'posted', 'exported', 'void')),
+    total_debit NUMERIC NOT NULL DEFAULT 0 CHECK (total_debit >= 0),
+    total_credit NUMERIC NOT NULL DEFAULT 0 CHECK (total_credit >= 0),
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    posted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    posted_at TEXT,
+    exported_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS accounting_entry_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL REFERENCES accounting_entries(id) ON DELETE CASCADE,
+    account_id INTEGER REFERENCES accounting_accounts(id) ON DELETE SET NULL,
+    account_code TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    description TEXT,
+    third_party_name TEXT,
+    third_party_id TEXT,
+    debit NUMERIC NOT NULL DEFAULT 0 CHECK (debit >= 0),
+    credit NUMERIC NOT NULL DEFAULT 0 CHECK (credit >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    target_role TEXT,
+    category TEXT NOT NULL CHECK (category IN ('payroll', 'sst', 'equipment', 'inventory', 'projects', 'accounting', 'system')),
+    severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warning', 'critical')),
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    link_url TEXT,
+    entity_type TEXT,
+    entity_id INTEGER,
+    dedupe_key TEXT,
+    is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+    read_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_accounting_entries_source ON accounting_entries(source_module, source_id);
+CREATE INDEX IF NOT EXISTS idx_accounting_entries_status ON accounting_entries(status, entry_date);
+CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(is_read, created_at);
+CREATE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key, is_read);
+
+INSERT OR IGNORE INTO accounting_accounts (code, name, account_type) VALUES
+    ('111005', 'Bancos moneda nacional', 'asset'),
+    ('143005', 'Inventario de materiales y suministros', 'asset'),
+    ('220505', 'Proveedores nacionales / Cuentas por pagar', 'liability'),
+    ('237005', 'Aportes a entidades promotoras de salud (EPS)', 'liability'),
+    ('237010', 'Aportes a ARL y Caja de Compensación', 'liability'),
+    ('237025', 'Retenciones y deducciones de nómina por pagar', 'liability'),
+    ('238030', 'Fondos de pensiones y cesantías', 'liability'),
+    ('250505', 'Salarios por pagar', 'liability'),
+    ('510506', 'Sueldos y devengos de personal', 'expense'),
+    ('510568', 'Aportes a ARL', 'expense'),
+    ('510569', 'Aportes a EPS', 'expense'),
+    ('510570', 'Aportes a fondos de pensiones', 'expense'),
+    ('510572', 'Aportes a cajas de compensación familiar', 'expense'),
+    ('514525', 'Mantenimiento y reparaciones de maquinaria y equipo', 'expense'),
+    ('613505', 'Costo de materiales consumidos en obra', 'cost');

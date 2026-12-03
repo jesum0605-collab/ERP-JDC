@@ -3,18 +3,20 @@ import re
 import uuid
 import zipfile
 import html
+import threading
 from datetime import date
 from pathlib import Path
 
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.utils import secure_filename
 
-from .db import execute, fetch_all, fetch_one
+from .db import execute, fetch_all, fetch_one, transaction
 from .utils import audit_event, login_required, roles_required
 
 bp = Blueprint("documents", __name__, url_prefix="/documentos")
 MANAGER_ROLES = ("admin", "gerencia", "rrhh", "asistente_administrativa", "coordinador_operativo")
 ALLOWED = {"pdf", "docx", "html", "htm", "txt"}
+_WORD_LOCK = threading.Lock()
 
 
 def _folder():
@@ -64,6 +66,24 @@ def _date_words(raw):
         return raw
 
 
+def _parse_salary(raw):
+    value = re.sub(r"[^0-9,.]", "", str(raw or "")).strip()
+    if not value:
+        return None
+    if "," in value and "." in value:
+        value = value.replace(".", "").replace(",", ".")
+    elif "." in value and all(len(part) == 3 for part in value.split(".")[1:]):
+        value = value.replace(".", "")
+    elif "," in value and all(len(part) == 3 for part in value.split(",")[1:]):
+        value = value.replace(",", "")
+    else:
+        value = value.replace(",", ".")
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
 def _employee_context(employee):
     values = dict(employee)
     values["full_name"] = f"{employee['first_name']} {employee['last_name']}"
@@ -71,7 +91,8 @@ def _employee_context(employee):
     values["position"] = employee["position"] or ""
     today = date.today()
     values["issue_day"] = today.day
-    values["issue_month"] = today.strftime("%B")
+    months = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+    values["issue_month"] = months[today.month - 1]
     values["issue_year"] = today.year
     return values
 
@@ -79,12 +100,12 @@ def _employee_context(employee):
 def _docx_to_pdf(source_path, output_path, values):
     """Reemplaza marcadores del DOCX y usa Word instalado para exportar a PDF."""
     import tempfile
+    import pythoncom
     import win32com.client
     markers = {
         "[NOMBRES Y APELLIDOS]": values.get("full_name", ""),
         "[TIPO DE DOCUMENTO]": values.get("document_type", "CC"),
-        "[NÚMERO DE IDENTIFÍCACIÓN]": values.get("document", ""),
-        "[N�MERO DE IDENTIF�CACI�N]": values.get("document", ""),
+        "[NÚMERO DE IDENTIFICACIÓN]": values.get("document", ""),
         "[fecha de ingreso en letras y números]": values.get("hire_date", ""),
         "[SALARIO BASE EN LETRAS": str(values.get("base_salary", "")),
         "[DÍAS EN LETRAS (": "",
@@ -95,25 +116,25 @@ def _docx_to_pdf(source_path, output_path, values):
         marker = match.group(0)
         label = marker.strip("[] ").lower()
         if "nombre" in label or "apellido" in label:
-            return str(values.get("full_name", ""))
+            return html.escape(str(values.get("full_name", "")), quote=False)
         if "salario" in label or "sueldo" in label:
-            return str(values.get("base_salary", ""))
+            return html.escape(str(values.get("base_salary", "")), quote=False)
         if "fecha de ingreso" in label:
-            return str(values.get("hire_date", ""))
+            return html.escape(str(values.get("hire_date", "")), quote=False)
         if "hasta la fecha" in label:
             return "la fecha"
         if "días" in label or "dias" in label:
-            return str(values.get("issue_day", ""))
+            return html.escape(str(values.get("issue_day", "")), quote=False)
         if "mes" in label:
-            return str(values.get("issue_month", ""))
+            return html.escape(str(values.get("issue_month", "")), quote=False)
         if "año" in label or "ano" in label:
-            return str(values.get("issue_year", ""))
+            return html.escape(str(values.get("issue_year", "")), quote=False)
         if "tipo de documento" in label:
-            return str(values.get("document_type", "CC"))
+            return html.escape(str(values.get("document_type", "CC")), quote=False)
         if "cargo" in label:
-            return str(values.get("position", ""))
+            return html.escape(str(values.get("position", "")), quote=False)
         if "número" in label or "numero" in label or "identific" in label:
-            return str(values.get("document", ""))
+            return html.escape(str(values.get("document", "")), quote=False)
         return marker
     with tempfile.TemporaryDirectory(prefix="jdc_docx_") as temp:
         working = Path(temp) / "document.docx"
@@ -124,17 +145,29 @@ def _docx_to_pdf(source_path, output_path, values):
                     text = data.decode("utf-8")
                     text = re.sub(r"\[[^\]]+\]", replace_marker, text, flags=re.IGNORECASE)
                     for marker, value in markers.items():
-                        text = text.replace(marker, str(value or ""))
+                        text = text.replace(marker, html.escape(str(value or ""), quote=False))
                     data = text.encode("utf-8")
                 target.writestr(item, data)
-        word = win32com.client.DispatchEx("Word.Application")
-        word.Visible = False
-        doc = word.Documents.Open(str(working.resolve()))
-        try:
-            doc.ExportAsFixedFormat(str(output_path.resolve()), 17)
-        finally:
-            doc.Close(False)
-            word.Quit()
+        with _WORD_LOCK:
+            pythoncom.CoInitialize()
+            word = None
+            doc = None
+            try:
+                word = win32com.client.DispatchEx("Word.Application")
+                word.Visible = False
+                word.DisplayAlerts = 0
+                doc = word.Documents.Open(str(working.resolve()))
+                doc.ExportAsFixedFormat(str(output_path.resolve()), 17)
+            finally:
+                try:
+                    if doc is not None:
+                        doc.Close(False)
+                finally:
+                    try:
+                        if word is not None:
+                            word.Quit()
+                    finally:
+                        pythoncom.CoUninitialize()
 
 
 def _build_certificate_pdf(output_path, values):
@@ -158,14 +191,14 @@ def _build_certificate_pdf(output_path, values):
     from reportlab.lib.styles import getSampleStyleSheet
     from reportlab.lib.enums import TA_JUSTIFY
     styles = getSampleStyleSheet(); style = styles["Normal"]; style.fontName="Helvetica"; style.fontSize=10.5; style.leading=15; style.alignment=TA_JUSTIFY
-    paragraph = (f"Mediante la presente certificamos que el señor <b>{html.escape(values['full_name'])}</b>, "
-        f"identificado con {values['document_type']} número {values['document']}, expedida en {values['city']}, "
-        f"labora en nuestra empresa desde el {values['hire_date']} hasta la fecha, desempeñando el cargo de "
-        f"{values['position']}, devengando un salario de {values['salary']} con un contrato {values['contract_type']}.")
+    paragraph = (f"Mediante la presente certificamos que el señor <b>{html.escape(str(values['full_name']))}</b>, "
+        f"identificado con {html.escape(str(values['document_type']))} número {html.escape(str(values['document']))}, expedida en {html.escape(str(values['city']))}, "
+        f"labora en nuestra empresa desde el {html.escape(str(values['hire_date']))} hasta la fecha, desempeñando el cargo de "
+        f"{html.escape(str(values['position']))}, devengando un salario de {html.escape(str(values['salary']))} con un contrato {html.escape(str(values['contract_type']))}.")
     body = Paragraph(paragraph, style); body.wrapOn(c, 465, 120); body.drawOn(c, 78, 425)
     second = "Durante este tiempo ha demostrado ser una persona seria, honesta y responsable en el desempeño de sus funciones."
     body = Paragraph(second, style); body.wrapOn(c, 465, 45); body.drawOn(c, 78, 365)
-    third = f"El presente certificado se expide a solicitud del interesado en la ciudad de {values['city']} a los {values['issue_date']}."
+    third = f"El presente certificado se expide a solicitud del interesado en la ciudad de {html.escape(str(values['city']))} a los {html.escape(str(values['issue_date']))}."
     body = Paragraph(third, style); body.wrapOn(c, 465, 45); body.drawOn(c, 78, 310)
     c.setStrokeColorRGB(0.15, 0.15, 0.15); c.setLineWidth(0.7); c.line(78, 190, 220, 190)
     c.setFont("Helvetica-Bold", 9.5); c.drawString(78, 176, "Encargado:")
@@ -202,27 +235,38 @@ def labor_certificate():
         if not employee:
             flash("Selecciona un colaborador válido.", "danger")
             return render_template("documents/certificate_form.html", employees=employees)
+        salary_raw = request.form.get("salary", "").strip()
+        salary_value = _parse_salary(salary_raw) if salary_raw else float(employee["base_salary"] or 0)
+        if salary_value is None:
+            flash("El salario debe ser una cifra válida, por ejemplo 1.750.905.", "danger")
+            return render_template("documents/certificate_form.html", employees=employees)
         values = {
             "full_name": f"{employee['first_name']} {employee['last_name']}",
             "document_type": request.form.get("document_type") or employee["document_type"] or "Cédula de ciudadanía",
             "document": employee["identification_number"], "city": request.form.get("city", "Cartagena").strip(),
             "hire_date": _date_words(request.form.get("hire_date") or employee["hire_date"] or "") or "la fecha indicada",
             "position": request.form.get("position") or employee["position"] or "colaborador",
-            "salary": (f"{_number_words(request.form.get('salary', '').strip())} pesos ($" + f"{float(request.form.get('salary', '').strip()):,.0f})") if request.form.get("salary", "").strip() else (f"{_number_words(employee['base_salary'] or 0)} pesos ($" + f"{float(employee['base_salary'] or 0):,.0f})"),
+            "salary": f"{_number_words(salary_value)} pesos (${salary_value:,.0f})",
             "contract_type": request.form.get("contract_type", "a término indefinido"),
             "issue_date": _date_words(request.form.get("issue_date", "").strip()) or "la fecha de expedición",
         }
         filename = secure_filename(f"certificado_laboral_{values['full_name']}.pdf")
         stored = f"certificate_{g.user['id']}_{employee['id']}_{uuid.uuid4().hex}_{filename}"
-        _build_certificate_pdf(_folder() / stored, values)
-        template = fetch_one("SELECT id FROM document_templates WHERE name='Certificado laboral (formulario)' ORDER BY id LIMIT 1")
-        if template:
-            template_id = template["id"]
-            execute("UPDATE document_templates SET is_active=1 WHERE id=?", (template_id,))
-        else:
-            template_id = execute("INSERT INTO document_templates (name, description, original_name, stored_name, mime_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)", ("Certificado laboral (formulario)", "Generado mediante formulario", "certificado_laboral_base.pdf", "certificate-base", "application/pdf", g.user["id"])).lastrowid
-        created = execute("INSERT INTO generated_documents (template_id, employee_id, original_name, stored_name, generated_by) VALUES (?, ?, ?, ?, ?)", (template_id, employee["id"], filename, stored, g.user["id"]))
-        audit_event("generate", "documents", "generated_documents", created.lastrowid, metadata={"template_id": template_id, "employee_id": employee["id"], "original_name": filename})
+        output_path = _folder() / stored
+        try:
+            _build_certificate_pdf(output_path, values)
+            with transaction():
+                template = fetch_one("SELECT id FROM document_templates WHERE name='Certificado laboral (formulario)' ORDER BY id LIMIT 1")
+                if template:
+                    template_id = template["id"]
+                    execute("UPDATE document_templates SET is_active=1 WHERE id=?", (template_id,))
+                else:
+                    template_id = execute("INSERT INTO document_templates (name, description, original_name, stored_name, mime_type, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)", ("Certificado laboral (formulario)", "Generado mediante formulario", "certificado_laboral_base.pdf", "certificate-base", "application/pdf", g.user["id"])).lastrowid
+                created = execute("INSERT INTO generated_documents (template_id, employee_id, original_name, stored_name, generated_by) VALUES (?, ?, ?, ?, ?)", (template_id, employee["id"], filename, stored, g.user["id"]))
+                audit_event("generate", "documents", "generated_documents", created.lastrowid, metadata={"template_id": template_id, "employee_id": employee["id"], "original_name": filename})
+        except Exception:
+            output_path.unlink(missing_ok=True)
+            raise
         flash("Certificado laboral generado correctamente.", "success")
         return redirect(url_for("documents.download_generated", document_id=created.lastrowid))
     return render_template("documents/certificate_form.html", employees=employees)
@@ -249,9 +293,15 @@ def template_upload():
             flash("La asignación de campos debe ser un JSON válido.", "danger")
             return redirect(url_for("documents.index"))
     stored = f"template_{g.user['id']}_{uuid.uuid4().hex}_{secure_filename(upload.filename)}"
-    upload.save(_folder() / stored)
-    created = execute("INSERT INTO document_templates (name, description, original_name, stored_name, mime_type, field_mapping, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)", (name, request.form.get("description", "").strip() or None, upload.filename, stored, upload.mimetype, mapping, g.user["id"]))
-    audit_event("upload", "documents", "document_templates", created.lastrowid, after={"name": name, "original_name": upload.filename, "mime_type": upload.mimetype})
+    template_path = _folder() / stored
+    try:
+        upload.save(template_path)
+        with transaction():
+            created = execute("INSERT INTO document_templates (name, description, original_name, stored_name, mime_type, field_mapping, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)", (name, request.form.get("description", "").strip() or None, upload.filename, stored, upload.mimetype, mapping, g.user["id"]))
+            audit_event("upload", "documents", "document_templates", created.lastrowid, after={"name": name, "original_name": upload.filename, "mime_type": upload.mimetype})
+    except Exception:
+        template_path.unlink(missing_ok=True)
+        raise
     flash("Plantilla cargada. Si es PDF con campos AcroForm, se rellenará automáticamente.", "success")
     return redirect(url_for("documents.index"))
 
@@ -331,12 +381,18 @@ def generate(template_id):
         source = source_path.read_text(encoding="utf-8")
         rendered = source
         for key, value in values.items():
-            rendered = rendered.replace("{{ employee." + key + " }}", str(value or ""))
+            rendered = rendered.replace("{{ employee." + key + " }}", html.escape(str(value or ""), quote=True))
         filename = secure_filename(f"{template['name']}_{values['full_name']}.html")
         stored = f"generated_{g.user['id']}_{employee['id']}_{template_id}_{uuid.uuid4().hex}_{filename}"
         ( _folder() / stored).write_text(rendered, encoding="utf-8")
-    created = execute("INSERT INTO generated_documents (template_id, employee_id, original_name, stored_name, generated_by) VALUES (?, ?, ?, ?, ?)", (template_id, employee["id"], filename, stored, g.user["id"]))
-    audit_event("generate", "documents", "generated_documents", created.lastrowid, metadata={"template_id": template_id, "employee_id": employee["id"], "original_name": filename})
+    generated_path = _folder() / stored
+    try:
+        with transaction():
+            created = execute("INSERT INTO generated_documents (template_id, employee_id, original_name, stored_name, generated_by) VALUES (?, ?, ?, ?, ?)", (template_id, employee["id"], filename, stored, g.user["id"]))
+            audit_event("generate", "documents", "generated_documents", created.lastrowid, metadata={"template_id": template_id, "employee_id": employee["id"], "original_name": filename})
+    except Exception:
+        generated_path.unlink(missing_ok=True)
+        raise
     flash("Documento generado con los datos del colaborador.", "success")
     return redirect(url_for("documents.download_generated", document_id=created.lastrowid))
 

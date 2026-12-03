@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-from flask import Blueprint, current_app, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, g, jsonify, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.utils import secure_filename
 
 from .db import execute, fetch_all, fetch_one, transaction
@@ -60,6 +60,24 @@ def employee_list():
     return render_template("employees/list.html", employees=employees, search=search, mode="employees", can_manage=can_manage_people())
 
 
+@bp.post("/empleados/<int:employee_id>/estado")
+@login_required
+@roles_required("admin", "gerencia", "rrhh", "coordinador_operativo")
+def employee_status_update(employee_id):
+    allowed = {"active", "inactive", "suspended", "incapacitated"}
+    new_status = request.form.get("status", "").strip().lower()
+    employee = fetch_one("SELECT id, status FROM employees WHERE id=? AND deleted_at IS NULL", (employee_id,))
+    if employee is None:
+        flash("Colaborador no encontrado.", "danger")
+    elif new_status not in allowed:
+        flash("Estado laboral no válido.", "danger")
+    else:
+        execute("UPDATE employees SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?", (new_status, employee_id))
+        audit_event("change_status", "rrhh", "employees", employee_id, before={"status": employee["status"]}, after={"status": new_status})
+        flash("Estado del colaborador actualizado.", "success")
+    return redirect(url_for("employees.employee_list"))
+
+
 @bp.route("/empleados/nuevo", methods=("GET", "POST"))
 @login_required
 @roles_required("admin", "gerencia", "rrhh", "coordinador_operativo")
@@ -79,7 +97,7 @@ def employee_create():
                      eps_reference_id, pension_fund_reference_id, arl_reference_id, bank_name, bank_account,
                      bank_reference_id, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship,
                      education_level, marital_status, status, notes)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         data["identification_number"].strip(), data["first_name"].strip(), data["last_name"].strip(),
@@ -119,16 +137,17 @@ def employee_edit(employee_id):
     if request.method == "POST":
         data = request.form
         try:
-            execute(
-                """
+            with transaction():
+                execute(
+                    """
                 UPDATE employees SET identification_number=?, first_name=?, last_name=?, email=?, phone=?,
                     position=?, hire_date=?, contract_end_date=?, salary_type=?, pay_frequency=?, base_salary=?, eps=?, pension_fund=?, arl=?,
                     document_type=?, blood_type=?, eps_reference_id=?, pension_fund_reference_id=?, arl_reference_id=?,
                     bank_name=?, bank_account=?, bank_reference_id=?, emergency_contact_name=?, emergency_contact_phone=?,
                     emergency_contact_relationship=?, education_level=?, marital_status=?, status=?, notes=?, updated_at=CURRENT_TIMESTAMP
                 WHERE id = ? AND deleted_at IS NULL
-                """,
-                (
+                    """,
+                    (
                     data["identification_number"].strip(), data["first_name"].strip(), data["last_name"].strip(),
                     data.get("email", "").strip() or None, data.get("phone", "").strip() or None,
                     data.get("position", "").strip() or None, data.get("hire_date") or None,
@@ -143,10 +162,10 @@ def employee_edit(employee_id):
                     data.get("emergency_contact_relationship", "").strip() or None, data.get("education_level", "").strip() or None,
                     data.get("marital_status", "").strip() or None, data.get("status", "active"),
                     data.get("notes", "").strip() or None, employee_id,
-                ),
-            )
-            audit_event("update", "rrhh", "employees", employee_id, after={"position": data.get("position"), "status": data.get("status"), "base_salary": data.get("base_salary"), "eps": data.get("eps_reference_id"), "arl": data.get("arl_reference_id"), "pension_fund": data.get("pension_fund_reference_id"), "bank": data.get("bank_reference_id")})
-            execute("UPDATE users SET employee_id=?, username=? WHERE employee_id=? OR username=?", (employee_id, data["identification_number"].strip(), employee_id, employee["identification_number"]))
+                    ),
+                )
+                audit_event("update", "rrhh", "employees", employee_id, after={"position": data.get("position"), "status": data.get("status"), "base_salary": data.get("base_salary"), "eps": data.get("eps"), "arl": data.get("arl"), "pension_fund": data.get("pension_fund"), "bank": data.get("bank_name")})
+                execute("UPDATE users SET employee_id=?, username=? WHERE employee_id=? OR username=?", (employee_id, data["identification_number"].strip(), employee_id, employee["identification_number"]))
             flash("Empleado actualizado.", "success")
             return redirect(url_for("employees.employee_list"))
         except sqlite3.IntegrityError:
@@ -227,7 +246,7 @@ def employee_photo_upload(employee_id):
     if not upload or extension not in allowed:
         flash("La foto debe estar en formato JPG, PNG o WEBP.", "danger")
         return redirect(url_for("employees.employee_profile", employee_id=employee_id))
-    folder = Path(current_app.root_path) / "static" / "uploads" / "profiles"
+    folder = Path(current_app.instance_path) / "uploads" / "profiles"
     folder.mkdir(parents=True, exist_ok=True)
     filename = f"employee-{employee_id}.{extension}"
     upload.save(folder / secure_filename(filename))
@@ -235,6 +254,23 @@ def employee_photo_upload(employee_id):
     audit_event("update_photo", "rrhh", "employees", employee_id, metadata={"filename": filename})
     flash("Foto de perfil actualizada.", "success")
     return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+
+
+@bp.get("/empleados/<int:employee_id>/foto")
+@login_required
+def employee_photo(employee_id):
+    employee = fetch_one("SELECT identification_number, profile_photo FROM employees WHERE id=? AND deleted_at IS NULL", (employee_id,))
+    if employee is None or not employee["profile_photo"]:
+        return render_template("error.html", code=404, message="Foto no encontrada."), 404
+    if not can_view_all_people() and employee["identification_number"] != g.user["username"]:
+        return render_template("error.html", code=403, message="No autorizado."), 403
+    instance_file = Path(current_app.instance_path) / "uploads" / "profiles" / employee["profile_photo"]
+    if instance_file.exists():
+        return send_from_directory(instance_file.parent, instance_file.name)
+    legacy_file = Path(current_app.root_path) / "static" / "uploads" / "profiles" / employee["profile_photo"]
+    if legacy_file.exists():
+        return send_from_directory(legacy_file.parent, legacy_file.name)
+    return render_template("error.html", code=404, message="Foto no encontrada."), 404
 
 
 @bp.post("/empleados/<int:employee_id>/eliminar")

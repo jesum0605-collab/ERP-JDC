@@ -60,10 +60,6 @@ def seed_reference_data(db):
                 "INSERT OR IGNORE INTO reference_items(catalog_code, code, name, metadata_json, sort_order) VALUES (?, ?, ?, ?, ?)",
                 (catalog_code, code, name, json.dumps({"source": "catálogo inicial editable"}, ensure_ascii=False), sort_order),
             )
-            db.execute(
-                "UPDATE reference_items SET name=?, metadata_json=?, sort_order=? WHERE catalog_code=? AND code=?",
-                (name, json.dumps({"source": "catálogo inicial editable"}, ensure_ascii=False), sort_order, catalog_code, code),
-            )
     db.execute("""
         -- 25-14 is the PILA code for Colpensiones (pension), not an ARL.
         -- The imported planillas show 14-23 as the company's ARL Positiva.

@@ -8,39 +8,17 @@ from .db import init_app, init_db
 from .utils import csrf_token, validate_csrf
 
 
-DEFAULT_SECRET_KEY = "dev-change-me"
-PRODUCTION_ENVIRONMENTS = {"production", "prod"}
-
-
 def create_app(test_config=None):
     load_dotenv()
     app = Flask(__name__, instance_relative_config=True)
-    supplied_config = test_config or {}
-    environment = str(
-        supplied_config.get("APP_ENV")
-        or os.getenv("APP_ENV")
-        or os.getenv("FLASK_ENV")
-        or "development"
-    ).strip().lower()
-    is_production = environment in PRODUCTION_ENVIRONMENTS
-    secret_key = str(
-        supplied_config.get("SECRET_KEY")
-        if "SECRET_KEY" in supplied_config
-        else os.getenv("SECRET_KEY", "")
-    ).strip()
-    if is_production and (not secret_key or secret_key == DEFAULT_SECRET_KEY):
-        raise RuntimeError("SECRET_KEY debe estar configurada con un valor seguro en producción.")
-    if not secret_key:
-        secret_key = DEFAULT_SECRET_KEY
     app.config.from_mapping(
-        APP_ENV=environment,
-        SECRET_KEY=secret_key,
+        SECRET_KEY=os.getenv("SECRET_KEY", "dev-change-me"),
         DATABASE=os.getenv("DATABASE", str(Path(app.instance_path) / "jardines.db")),
         TELEMETRY_API_KEY=os.getenv("TELEMETRY_API_KEY", ""),
-        DEBUG=False if is_production else os.getenv("FLASK_DEBUG", "0") == "1",
+        DEBUG=os.getenv("FLASK_DEBUG", "0") == "1",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=True if is_production else os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
+        SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
     )
     if test_config:
         app.config.update(test_config)
@@ -82,6 +60,7 @@ def create_app(test_config=None):
             "csrf_token": csrf_token,
             "is_admin": bool(g.get("user") and any(row["name"] == "admin" for row in g.get("user_roles", []))),
             "has_role": has_role,
+            "unread_notifications_count": __import__("app.notifications", fromlist=["get_unread_notifications_count"]).get_unread_notifications_count() if g.get("user") else 0,
         }
 
     from .auth import bp as auth_bp, register_cli
@@ -93,7 +72,8 @@ def create_app(test_config=None):
     from .resources import bp as resources_bp
     from .sst import bp as sst_bp
     from .api import bp as api_bp
-    from .documents import bp as documents_bp
+    from .accounting import bp as accounting_bp
+    from .notifications import bp as notifications_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
@@ -104,7 +84,8 @@ def create_app(test_config=None):
     app.register_blueprint(resources_bp)
     app.register_blueprint(sst_bp)
     app.register_blueprint(api_bp)
-    app.register_blueprint(documents_bp)
+    app.register_blueprint(accounting_bp)
+    app.register_blueprint(notifications_bp)
     register_cli(app)
 
     @app.errorhandler(404)

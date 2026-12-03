@@ -31,7 +31,10 @@ def project_list():
         """
         SELECT p.*, e.first_name || ' ' || e.last_name AS manager_name,
                (SELECT COUNT(*) FROM project_phases ph WHERE ph.project_id = p.id) AS phase_count,
-               COALESCE((SELECT AVG(ph.progress_percent) FROM project_phases ph WHERE ph.project_id = p.id), 0) AS progress
+               COALESCE((SELECT CASE WHEN SUM(ph.planned_value) > 0
+                   THEN SUM(COALESCE(ph.executed_value, 0)) * 100.0 / SUM(ph.planned_value)
+                   ELSE AVG(ph.progress_percent) END
+                 FROM project_phases ph WHERE ph.project_id = p.id), 0) AS progress
         FROM projects p
         LEFT JOIN employees e ON e.id = p.project_manager_employee_id
         WHERE p.deleted_at IS NULL
@@ -195,21 +198,41 @@ def phase_create(project_id):
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
     data = request.form
     try:
+        method = data.get("progress_method", "manual")
+        planned_quantity = float(data.get("planned_quantity") or 0)
+        executed_quantity = float(data.get("executed_quantity") or 0)
+        planned_value = float(data.get("planned_value") or 0)
+        executed_value = float(data.get("executed_value") or 0)
+        if method == "quantity":
+            if planned_quantity <= 0 or executed_quantity < 0:
+                raise ValueError("La cantidad contratada debe ser mayor que cero.")
+            progress = min(100, max(0, executed_quantity / planned_quantity * 100))
+        elif method == "value":
+            if planned_value <= 0 or executed_value < 0:
+                raise ValueError("El valor contractual debe ser mayor que cero.")
+            progress = min(100, max(0, executed_value / planned_value * 100))
+        else:
+            progress = min(100, max(0, float(data.get("progress_percent") or 0)))
         phase_id = execute(
             """
-            INSERT INTO project_phases (project_id, name, sequence, planned_start, planned_end, progress_percent, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO project_phases
+            (project_id, name, sequence, planned_start, planned_end, progress_percent, status,
+             progress_method, unit, planned_quantity, executed_quantity, planned_value, executed_value)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 project_id, data.get("name", "").strip(), data.get("sequence") or 1,
                 data.get("planned_start") or None, data.get("planned_end") or None,
-                data.get("progress_percent") or 0, data.get("status", "pending"),
+                progress, "completed" if progress >= 100 else data.get("status", "pending"),
+                method, data.get("unit", "").strip() or None,
+                planned_quantity or None, executed_quantity or None,
+                planned_value or None, executed_value or None,
             ),
         ).lastrowid
-        audit_event("create", "projects", "project_phases", phase_id, metadata={"project_id": project_id})
+        audit_event("create", "projects", "project_phases", phase_id, metadata={"project_id": project_id, "progress_method": method, "progress_percent": round(progress, 2)})
         flash("Fase agregada al cronograma.", "success")
-    except sqlite3.IntegrityError:
-        flash("No se pudo agregar la fase. Verifica nombre, secuencia y progreso.", "danger")
+    except (sqlite3.IntegrityError, ValueError):
+        flash("No se pudo agregar la fase. Verifica los datos de avance y la información obligatoria.", "danger")
     return redirect(url_for("projects.project_detail", project_id=project_id))
 
 

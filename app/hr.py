@@ -33,6 +33,19 @@ NINE_BOX_LABELS = {
     (3, 2): "Alto desempeño / Potencial medio",
     (3, 3): "Alto desempeño / Alto potencial",
 }
+
+
+def _is_pdf_upload(upload):
+    if not upload or not upload.filename.lower().endswith(".pdf"):
+        return False
+    header = upload.stream.read(5)
+    upload.stream.seek(0)
+    return header == b"%PDF-"
+
+
+def _csv_safe(value):
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in {"=", "+", "-", "@"} else text
 EVALUATION_QUESTIONS = [
     "Cumple los objetivos y entregables asignados", "Mantiene la calidad esperada en su trabajo",
     "Cumple normas de seguridad y procedimientos", "Trabaja efectivamente con el equipo", "Demuestra responsabilidad y autonomía",
@@ -222,6 +235,9 @@ def payroll_import(period_id):
         flash("Selecciona la planilla original en CSV o PDF.", "danger")
         return redirect(url_for("hr.payroll_detail", period_id=period_id))
     if upload.filename.lower().endswith(".pdf"):
+        if not _is_pdf_upload(upload):
+            flash("El archivo no tiene una firma PDF válida.", "danger")
+            return redirect(url_for("hr.payroll_detail", period_id=period_id))
         folder = Path(current_app.instance_path) / "payroll_documents"
         folder.mkdir(parents=True, exist_ok=True)
         stored = f"{period_id}_planilla_{secure_filename(upload.filename)}"
@@ -268,7 +284,7 @@ def payroll_upload_slip(period_id):
     upload = request.files.get("volante")
     if period is None:
         return render_template("error.html", code=404, message="Periodo de nómina no encontrado."), 404
-    if not upload or not employee_id or not upload.filename.lower().endswith(".pdf"):
+    if not upload or not employee_id or not _is_pdf_upload(upload):
         flash("Selecciona un empleado y un volante PDF válido.", "danger")
         return redirect(url_for("hr.payroll_detail", period_id=period_id))
     folder = Path(current_app.instance_path) / "payroll_documents"
@@ -297,7 +313,7 @@ def payroll_upload_consolidated_slips(period_id):
     upload = request.files.get("volantes_consolidados")
     if period is None:
         return render_template("error.html", code=404, message="Periodo de nómina no encontrado."), 404
-    if not upload or not upload.filename.lower().endswith(".pdf"):
+    if not upload or not _is_pdf_upload(upload):
         flash("Selecciona un PDF consolidado válido.", "danger")
         return redirect(url_for("hr.payroll_detail", period_id=period_id))
     folder = Path(current_app.instance_path) / "payroll_documents"
@@ -582,9 +598,9 @@ def payroll_social_security_csv(period_id):
     ])
     for row in rows:
         writer.writerow([
-            row["identification_number"], row["employee_name"], row["eps_name"] or "",
-            row["pension_name"] or "", row["arl_name"] or "", row["eps_amount"],
-            row["pension_amount"], row["arl_amount"], row["caja_amount"], row["status"],
+            _csv_safe(row["identification_number"]), _csv_safe(row["employee_name"]), _csv_safe(row["eps_name"] or ""),
+            _csv_safe(row["pension_name"] or ""), _csv_safe(row["arl_name"] or ""), _csv_safe(row["eps_amount"]),
+            _csv_safe(row["pension_amount"]), _csv_safe(row["arl_amount"]), _csv_safe(row["caja_amount"]), _csv_safe(row["status"]),
         ])
     filename = f"planilla-seguridad-social-{period['period_start']}-{period['period_end']}.csv"
     return Response(

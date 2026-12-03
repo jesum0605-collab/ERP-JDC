@@ -1,4 +1,6 @@
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from urllib.parse import urljoin, urlparse
 
 import click
@@ -6,13 +8,50 @@ from flask import Blueprint, flash, g, redirect, render_template, request, sessi
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import execute, fetch_all, fetch_one
-from .utils import login_required
+from .utils import MIN_PASSWORD_LENGTH, login_required
 
 bp = Blueprint("auth", __name__)
+
+# Limitador local, sin dependencias externas. En producción distribuida debe
+# complementarse con un límite en el proxy/WAF para compartir estado entre nodos.
+_LOGIN_LIMIT_LOCK = Lock()
+_LOGIN_FAILURES = defaultdict(list)
+_LOGIN_FAILURES_MAX_IPS = 10_000
+_DUMMY_PASSWORD_HASH = generate_password_hash("invalid-login-password")
+
+
+def _login_key():
+    return request.remote_addr or "unknown"
+
+
+def _ip_is_limited(now):
+    key = _login_key()
+    window = now.timestamp() - 900
+    with _LOGIN_LIMIT_LOCK:
+        failures = [stamp for stamp in _LOGIN_FAILURES.get(key, []) if stamp > window]
+        if failures:
+            _LOGIN_FAILURES[key] = failures
+        else:
+            _LOGIN_FAILURES.pop(key, None)
+        return len(failures) >= 20
+
+
+def _record_ip_failure(now):
+    key = _login_key()
+    with _LOGIN_LIMIT_LOCK:
+        if key not in _LOGIN_FAILURES and len(_LOGIN_FAILURES) >= _LOGIN_FAILURES_MAX_IPS:
+            # Mantiene acotada la memoria ante intentos desde muchas IPs distintas.
+            _LOGIN_FAILURES.pop(next(iter(_LOGIN_FAILURES)))
+        _LOGIN_FAILURES[key] = [stamp for stamp in _LOGIN_FAILURES[key] if stamp > now.timestamp() - 900]
+        _LOGIN_FAILURES[key].append(now.timestamp())
 
 
 @bp.before_app_request
 def load_logged_in_user():
+    if request.endpoint == "static":
+        g.user = None
+        g.user_roles = []
+        return
     user_id = session.get("user_id")
     g.user = fetch_one("SELECT * FROM users WHERE id = ? AND is_active = 1", (user_id,)) if user_id else None
     g.user_roles = fetch_all(
@@ -48,12 +87,17 @@ def login():
         return redirect(default_home_for(g.user["id"]))
 
     if request.method == "POST":
+        now = datetime.now(timezone.utc)
+        if _ip_is_limited(now):
+            flash("Demasiados intentos. Espera unos minutos e inténtalo nuevamente.", "danger")
+            return render_template("auth/login.html"), 429
+
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
         user = fetch_one("SELECT * FROM users WHERE (email = ? OR username = ?) AND is_active = 1", (email, email))
         error = None
-        now = datetime.now(timezone.utc)
         locked = False
+        password_ok = check_password_hash(user["password_hash"] if user else _DUMMY_PASSWORD_HASH, password)
         if user and user["locked_until"]:
             try:
                 locked = datetime.fromisoformat(user["locked_until"]) > now
@@ -61,8 +105,9 @@ def login():
                 locked = False
         if locked:
             error = "La cuenta está bloqueada temporalmente. Intenta de nuevo más tarde."
-        elif user is None or not check_password_hash(user["password_hash"], password):
+        elif user is None or not password_ok:
             error = "Correo o contraseña incorrectos."
+            _record_ip_failure(now)
             if user:
                 attempts = int(user["failed_login_attempts"] or 0) + 1
                 locked_until = None
@@ -106,8 +151,8 @@ def change_password():
         confirmation = request.form.get("confirmation", "")
         if not check_password_hash(g.user["password_hash"], current_password):
             flash("La contraseña actual no coincide.", "danger")
-        elif len(new_password) < 10:
-            flash("La nueva contraseña debe tener al menos 10 caracteres.", "danger")
+        elif len(new_password) < MIN_PASSWORD_LENGTH:
+            flash(f"La nueva contraseña debe tener al menos {MIN_PASSWORD_LENGTH} caracteres.", "danger")
         elif new_password != confirmation:
             flash("Las contraseñas nuevas no coinciden.", "danger")
         else:
@@ -116,7 +161,7 @@ def change_password():
                 (generate_password_hash(new_password), g.user["id"]),
             )
             flash("Contraseña actualizada correctamente.", "success")
-            return redirect(url_for("main.dashboard"))
+            return redirect(default_home_for(g.user["id"]))
     return render_template("auth/change_password.html")
 
 

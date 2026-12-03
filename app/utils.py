@@ -9,6 +9,8 @@ from flask import abort, g, redirect, request, session, url_for
 
 from .db import get_db
 
+MIN_PASSWORD_LENGTH = 12
+
 
 def csrf_token():
     if "csrf_token" not in session:

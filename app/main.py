@@ -2,8 +2,43 @@ from flask import Blueprint, flash, g, redirect, render_template, request, url_f
 
 from .db import execute, fetch_all, fetch_one
 from .utils import login_required, roles_required
+from .reporting import build_sig_report
 
 bp = Blueprint("main", __name__)
+
+
+def supervisor_can_access_employee(employee_id):
+    """Comprueba el alcance de un supervisor antes de cualquier escritura."""
+    roles = {row["name"] for row in g.get("user_roles", [])}
+    if roles.intersection({"admin", "gerencia", "coordinador_operativo"}):
+        return True
+    if "supervisor_operaciones" not in roles:
+        return False
+    supervisor = fetch_one(
+        "SELECT id FROM employees WHERE identification_number=? AND deleted_at IS NULL",
+        (g.user["username"],),
+    )
+    if supervisor is None:
+        return False
+    return fetch_one(
+        """SELECT 1 FROM crew_members cm JOIN crews c ON c.id=cm.crew_id
+           WHERE c.supervisor_employee_id=? AND cm.employee_id=? AND c.deleted_at IS NULL""",
+        (supervisor["id"], employee_id),
+    ) is not None
+
+
+def supervisor_can_access_project(project_id):
+    roles = {row["name"] for row in g.get("user_roles", [])}
+    if roles.intersection({"admin", "gerencia", "coordinador_operativo"}):
+        return True
+    supervisor = fetch_one(
+        "SELECT id FROM employees WHERE identification_number=? AND deleted_at IS NULL",
+        (g.user["username"],),
+    )
+    return supervisor is not None and fetch_one(
+        "SELECT 1 FROM crews WHERE supervisor_employee_id=? AND project_id=? AND deleted_at IS NULL",
+        (supervisor["id"], project_id),
+    ) is not None
 
 
 @bp.get("/healthz")
@@ -66,6 +101,17 @@ def dashboard():
         )["total"],
     }
     user_roles = {row["name"] for row in g.get("user_roles", [])}
+    dashboard_variant = "OPERACIÓN"
+    if "gerencia" in user_roles:
+        dashboard_variant = "GERENCIA"
+    elif user_roles.intersection({"rrhh", "asistente_administrativa"}):
+        dashboard_variant = "TALENTO HUMANO"
+    elif "coordinador_operativo" in user_roles:
+        dashboard_variant = "COORDINACIÓN OPERATIVA"
+    elif "supervisor_operaciones" in user_roles:
+        dashboard_variant = "SUPERVISIÓN DE CAMPO"
+    elif user_roles.intersection({"sst", "supervisor_sst"}):
+        dashboard_variant = "SEGURIDAD Y CUMPLIMIENTO"
     can_people = bool(user_roles & {"admin", "gerencia", "rrhh", "asistente_administrativa", "supervisor_operaciones", "coordinador_operativo", "sst", "supervisor_sst"})
     can_operations = bool(user_roles & {"admin", "gerencia", "supervisor_operaciones", "coordinador_operativo", "conductor"})
     can_manage_operations = bool(user_roles & {"admin", "gerencia", "supervisor_operaciones", "coordinador_operativo"})
@@ -91,12 +137,19 @@ def dashboard():
         LIMIT 6
         """, (supervisor_id,) if supervisor_only else ()
     )
+    sig_phases = fetch_all(
+        "SELECT pp.id, pp.progress_percent, pp.progress_method, pp.planned_quantity, pp.executed_quantity, pp.planned_value, pp.executed_value FROM project_phases pp JOIN projects p ON p.id=pp.project_id WHERE p.deleted_at IS NULL" + (" AND p.id IN (SELECT c.project_id FROM crews c WHERE c.supervisor_employee_id=? AND c.deleted_at IS NULL)" if supervisor_only else ""),
+        (supervisor_id,) if supervisor_only else (),
+    )
+    sig_report = build_sig_report({"phases": [dict(row) for row in sig_phases], "projects": [], "payroll": [], "drivers": [], "materials": [], "crews": []})
     return render_template(
         "dashboard.html",
         metrics=metrics,
         recent_projects=recent_projects,
         recent_telemetry=recent_telemetry, metric_links=metric_links,
+        sig_report=sig_report,
         can_create_project=can_manage_operations,
+        dashboard_variant=dashboard_variant,
     )
 
 
@@ -125,6 +178,7 @@ def driver_home():
     roles = {row["name"] for row in g.get("user_roles", [])}
     if "conductor" not in roles or roles.intersection({"admin", "gerencia"}):
         return redirect(url_for("main.dashboard"))
+    current_employee = fetch_one("SELECT * FROM employees WHERE identification_number=? AND deleted_at IS NULL", (g.user["username"],))
     employee = fetch_one("SELECT id, first_name, last_name, identification_number FROM employees WHERE identification_number=? AND deleted_at IS NULL", (g.user["username"],))
     if employee is None:
         return render_template("error.html", code=404, message="El conductor no está vinculado a un colaborador."), 404
@@ -233,6 +287,16 @@ def driver_employee_assign(driver_employee_id):
     if not employee_id:
         flash("Selecciona un colaborador.", "danger")
         return redirect(url_for("main.driver_dashboard", driver_employee_id=driver_employee_id))
+    try:
+        employee_id = int(employee_id)
+        project_id = int(project_id) if project_id else None
+    except (TypeError, ValueError):
+        flash("La asignación no es válida.", "danger")
+        return redirect(url_for("main.driver_dashboard", driver_employee_id=driver_employee_id))
+    if not supervisor_can_access_employee(driver_employee_id) or not supervisor_can_access_employee(employee_id):
+        return render_template("error.html", code=403, message="No puedes modificar asignaciones fuera de tu alcance."), 403
+    if project_id is not None and not supervisor_can_access_project(project_id):
+        return render_template("error.html", code=403, message="El proyecto no está dentro de tu alcance."), 403
     execute("""INSERT OR REPLACE INTO driver_employee_assignments
         (driver_employee_id, employee_id, project_id, notes, status)
         VALUES (?, ?, ?, ?, 'active')""", (driver_employee_id, employee_id, project_id, request.form.get("notes", "").strip() or None))
@@ -244,7 +308,11 @@ def driver_employee_assign(driver_employee_id):
 @login_required
 @roles_required("admin", "gerencia", "coordinador_operativo", "supervisor_operaciones")
 def driver_employee_unassign(assignment_id):
-    assignment = fetch_one("SELECT driver_employee_id FROM driver_employee_assignments WHERE id=?", (assignment_id,))
+    assignment = fetch_one("SELECT driver_employee_id, employee_id FROM driver_employee_assignments WHERE id=?", (assignment_id,))
+    if assignment is None:
+        return render_template("error.html", code=404, message="Asignación no encontrada."), 404
+    if not supervisor_can_access_employee(assignment["driver_employee_id"]) or not supervisor_can_access_employee(assignment["employee_id"]):
+        return render_template("error.html", code=403, message="No puedes modificar asignaciones fuera de tu alcance."), 403
     execute("UPDATE driver_employee_assignments SET status='inactive' WHERE id=?", (assignment_id,))
     flash("Asignación individual retirada.", "success")
     return redirect(url_for("main.driver_dashboard", driver_employee_id=assignment["driver_employee_id"] if assignment else None))

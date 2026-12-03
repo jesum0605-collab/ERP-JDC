@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+{% block title %}Notificaciones automáticas{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <span class="eyebrow">Alertas del sistema</span>
+    <h1 class="h2 mb-1">Centro de notificaciones</h1>
+    <p class="text-muted mb-0">Tienes {{ unread_count }} notificaciones sin leer.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% if has_role('admin', 'gerencia', 'rrhh', 'asistente_administrativa', 'coordinador_operativo', 'supervisor_operaciones', 'sst', 'supervisor_sst') %}
+    <form method="post" action="{{ url_for('notifications.evaluate_now') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary"><i class="bi bi-arrow-repeat me-1"></i>Evaluar alertas ahora</button>
+    </form>
+    {% endif %}
+    {% if unread_count > 0 %}
+    <form method="post" action="{{ url_for('notifications.mark_all_read') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-secondary">Marcar todas como leídas</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h2 class="h5 mb-0">Alertas registradas</h2>
+    <form method="get" class="d-flex flex-wrap gap-2">
+      <select class="form-select form-select-sm" name="estado" onchange="this.form.submit()">
+        <option value="all" {% if not only_unread %}selected{% endif %}>Todas</option>
+        <option value="unread" {% if only_unread %}selected{% endif %}>Solo no leídas</option>
+      </select>
+      <select class="form-select form-select-sm" name="categoria" onchange="this.form.submit()">
+        <option value="">Todas las categorías</option>
+        <option value="inventory" {% if selected_category == 'inventory' %}selected{% endif %}>Inventario</option>
+        <option value="equipment" {% if selected_category == 'equipment' %}selected{% endif %}>Maquinaria</option>
+        <option value="sst" {% if selected_category == 'sst' %}selected{% endif %}>SST / HSE</option>
+        <option value="payroll" {% if selected_category == 'payroll' %}selected{% endif %}>Nómina y RRHH</option>
+        <option value="accounting" {% if selected_category == 'accounting' %}selected{% endif %}>Contabilidad</option>
+        <option value="projects" {% if selected_category == 'projects' %}selected{% endif %}>Proyectos y auditorías</option>
+      </select>
+    </form>
+  </div>
+  <div class="list-group list-group-flush">
+    {% for item in notifications %}
+    <div class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-3 {% if not item.is_read %}bg-light{% endif %}">
+      <div>
+        <div class="d-flex align-items-center gap-2 mb-1">
+          <span class="badge text-bg-{% if item.severity == 'critical' %}danger{% elif item.severity == 'warning' %}warning{% else %}info{% endif %}">{{ item.severity }}</span>
+          <span class="badge text-bg-light">{{ item.category }}</span>
+          {% if not item.is_read %}<span class="badge text-bg-primary">Nueva</span>{% endif %}
+          <small class="text-muted">{{ item.created_at[:16]|replace('T', ' ') }}</small>
+        </div>
+        <h3 class="h6 mb-1">{{ item.title }}</h3>
+        <p class="mb-0 text-muted small">{{ item.message }}</p>
+      </div>
+      <div class="d-flex gap-2">
+        {% if item.link_url %}
+        <a class="btn btn-sm btn-outline-primary" href="{{ item.link_url }}">Ir al módulo</a>
+        {% endif %}
+        {% if not item.is_read %}
+        <form method="post" action="{{ url_for('notifications.mark_read', notification_id=item.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-secondary">Marcar leída</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="list-group-item text-center text-muted py-5">No hay notificaciones para mostrar.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

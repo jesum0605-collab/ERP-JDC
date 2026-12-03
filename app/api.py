@@ -1,11 +1,13 @@
+import csv
 import json
 from datetime import date
-from io import BytesIO
+from io import BytesIO, StringIO
 
-from flask import Blueprint, current_app, jsonify, make_response, request, send_file
+from flask import Blueprint, current_app, g, jsonify, make_response, request, send_file
 
 from .db import execute, fetch_all, fetch_one
 from .utils import DELETE_TARGETS, delete_confirmation, login_required, roles_required, soft_delete_entity
+from .reporting import build_sig_report
 
 bp = Blueprint("api", __name__)
 
@@ -199,28 +201,38 @@ def record_context(resource, record_id):
 
 
 def kpi_values():
+    roles = {row["name"] for row in g.get("user_roles", [])}
+    supervisor_only = "supervisor_operaciones" in roles and not roles.intersection({"admin", "gerencia", "coordinador_operativo"})
+    supervisor = fetch_one("SELECT id FROM employees WHERE identification_number=? AND deleted_at IS NULL", (g.user["username"],)) if supervisor_only else None
+    supervisor_id = supervisor["id"] if supervisor else -1
     compliance = fetch_one(
-        "SELECT ROUND(COALESCE(AVG(compliance_percent), 0), 1) AS value FROM sst_inspections"
+        "SELECT ROUND(COALESCE(AVG(compliance_percent), 0), 1) AS value FROM sst_inspections" + (" WHERE project_id IN (SELECT c.project_id FROM crews c WHERE c.supervisor_employee_id=? AND c.deleted_at IS NULL)" if supervisor_only else ""),
+        (supervisor_id,) if supervisor_only else (),
     )["value"]
+    scope = " AND p.id IN (SELECT c.project_id FROM crews c WHERE c.supervisor_employee_id=? AND c.deleted_at IS NULL)" if supervisor_only else ""
+    args = (supervisor_id,) if supervisor_only else ()
+    sig_dataset = {
+        "projects": [dict(row) for row in fetch_all("SELECT p.id, p.budget, 0 AS labor_current, 0 AS labor_prior, COALESCE(AVG(pp.progress_percent),0) AS progress_percent FROM projects p LEFT JOIN project_phases pp ON pp.project_id=p.id WHERE p.deleted_at IS NULL" + scope + " GROUP BY p.id", args)],
+        "phases": [dict(row) for row in fetch_all("SELECT pp.id, pp.progress_percent, pp.progress_method, pp.planned_quantity, pp.executed_quantity, pp.planned_value, pp.executed_value FROM project_phases pp JOIN projects p ON p.id=pp.project_id WHERE p.deleted_at IS NULL" + (" AND p.id IN (SELECT c.project_id FROM crews c WHERE c.supervisor_employee_id=? AND c.deleted_at IS NULL)" if supervisor_only else ""), args)],
+        "payroll": [], "drivers": [], "materials": [], "crews": [],
+    }
+    project_scope = " AND p.id IN (SELECT c.project_id FROM crews c WHERE c.supervisor_employee_id=? AND c.deleted_at IS NULL)" if supervisor_only else ""
+    project_args = (supervisor_id,) if supervisor_only else ()
+    active_people = fetch_one(
+        "SELECT COUNT(DISTINCT e.id) AS value FROM employees e JOIN crew_members cm ON cm.employee_id=e.id JOIN crews c ON c.id=cm.crew_id WHERE e.status='active' AND e.deleted_at IS NULL AND c.deleted_at IS NULL" + (" AND c.supervisor_employee_id=?" if supervisor_only else ""),
+        (supervisor_id,) if supervisor_only else (),
+    )["value"]
+    active_projects = fetch_one("SELECT COUNT(*) AS value FROM projects p WHERE p.status='active' AND p.deleted_at IS NULL" + project_scope, project_args)["value"]
+    open_incidents = fetch_one("SELECT COUNT(*) AS value FROM sst_incidents WHERE status <> 'closed'" + (" AND project_id IN (SELECT c.project_id FROM crews c WHERE c.supervisor_employee_id=? AND c.deleted_at IS NULL)" if supervisor_only else ""), project_args)["value"]
+    equipment_available = fetch_one("SELECT COUNT(*) AS value FROM equipment WHERE status='available' AND deleted_at IS NULL" + (" AND project_id IN (SELECT c.project_id FROM crews c WHERE c.supervisor_employee_id=? AND c.deleted_at IS NULL)" if supervisor_only else ""), project_args)["value"]
     return {
         "generated_at": date.today().isoformat(),
-        "active_people": fetch_one(
-            """
-            SELECT
-              (SELECT COUNT(*) FROM employees WHERE status='active' AND deleted_at IS NULL) +
-              (SELECT COUNT(*) FROM contractors WHERE status='active' AND deleted_at IS NULL) AS value
-            """
-        )["value"],
-        "active_projects": fetch_one(
-            "SELECT COUNT(*) AS value FROM projects WHERE status='active' AND deleted_at IS NULL"
-        )["value"],
+        "active_people": active_people,
+        "active_projects": active_projects,
         "sst_compliance_percent": compliance,
-        "open_incidents": fetch_one(
-            "SELECT COUNT(*) AS value FROM sst_incidents WHERE status <> 'closed'"
-        )["value"],
-        "equipment_available": fetch_one(
-            "SELECT COUNT(*) AS value FROM equipment WHERE status='available' AND deleted_at IS NULL"
-        )["value"],
+        "open_incidents": open_incidents,
+        "equipment_available": equipment_available,
+        "sig_report": build_sig_report(sig_dataset),
     }
 
 
@@ -279,6 +291,42 @@ def kpi_pdf():
         ("PADDING", (0, 0), (-1, -1), 8),
     ]))
     story.append(table)
+    story.append(Spacer(1, 14))
+    story.append(Paragraph("Lectura ejecutiva", styles["Heading2"]))
+    finding_rows = [["Hallazgo", "Lectura / Posible causa"]] + [[item["title"], item["reading"]] for item in values["sig_report"]["findings"][:10]]
+    findings_table = Table(finding_rows, colWidths=[190, 270])
+    findings_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("PADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(findings_table)
     document.build(story)
     buffer.seek(0)
     return send_file(buffer, mimetype="application/pdf", as_attachment=True, download_name="reporte-kpis.pdf")
+
+
+@bp.get("/reportes/kpis.csv")
+@login_required
+@roles_required("admin", "gerencia", "rrhh", "asistente_administrativa", "coordinador_operativo", "supervisor_operaciones", "sst", "supervisor_sst")
+def kpi_csv():
+    """Exporta el mismo informe SIG del PDF, incluyendo lecturas ejecutivas."""
+    values = kpi_values()
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Sección", "Indicador / Hallazgo", "Valor / Lectura", "Severidad"])
+    for label, value in (("Generado", values["generated_at"]), ("Personal activo", values["active_people"]), ("Proyectos activos", values["active_projects"]), ("Cumplimiento SST", values["sst_compliance_percent"]), ("Incidentes abiertos", values["open_incidents"]), ("Equipos disponibles", values["equipment_available"])):
+        writer.writerow(["KPI", label, _csv_export_value(value), ""])
+    for finding in values["sig_report"]["findings"]:
+        writer.writerow(["Lectura ejecutiva", _csv_export_value(finding["title"]), _csv_export_value(finding["reading"]), _csv_export_value(finding["severity"])])
+    response = make_response("\ufeff" + output.getvalue())
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = "attachment; filename=reporte-kpis-sig.csv"
+    return response
+
+
+def _csv_export_value(value):
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in {"=", "+", "-", "@"} else text

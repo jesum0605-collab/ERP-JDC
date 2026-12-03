@@ -9,6 +9,7 @@ instance/backups/
 instance/documents/
 instance/payroll_documents/
 instance/uploads/
+instance/https/
 *.pyc
 output/
 tmp/

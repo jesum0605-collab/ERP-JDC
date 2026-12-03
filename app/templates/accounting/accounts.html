@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% block title %}Plan de cuentas{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <span class="eyebrow">Contabilidad</span>
+    <h1 class="h2 mb-1">Plan de cuentas (PUC)</h1>
+    <p class="text-muted mb-0">Cuentas contables habilitadas para causación automática y asientos manuales.</p>
+  </div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('accounting.index') }}">Volver a comprobantes</a>
+</div>
+
+{% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Agregar cuenta contable</h2></div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('accounting.account_create') }}" class="row g-2 align-items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="col-12 col-md-3">
+        <label class="form-label">Código PUC</label>
+        <input class="form-control" name="code" placeholder="Ej. 510595" required>
+      </div>
+      <div class="col-12 col-md-5">
+        <label class="form-label">Nombre de la cuenta</label>
+        <input class="form-control" name="name" placeholder="Ej. Otros gastos de personal" required>
+      </div>
+      <div class="col-12 col-md-2">
+        <label class="form-label">Naturaleza / Tipo</label>
+        <select class="form-select" name="account_type">
+          <option value="asset">Activo</option>
+          <option value="liability">Pasivo</option>
+          <option value="equity">Patrimonio</option>
+          <option value="income">Ingresos</option>
+          <option value="expense" selected>Gastos</option>
+          <option value="cost">Costos</option>
+        </select>
+      </div>
+      <div class="col-12 col-md-2">
+        <button class="btn btn-primary w-100">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="card border-0 shadow-sm">
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead><tr><th>Código</th><th>Nombre</th><th>Tipo</th><th>Estado</th></tr></thead>
+      <tbody>
+        {% for acc in accounts %}
+        <tr>
+          <td><code>{{ acc.code }}</code></td>
+          <td>{{ acc.name }}</td>
+          <td>{{ acc.account_type }}</td>
+          <td><span class="badge text-bg-{{ 'success' if acc.is_active else 'secondary' }}">{{ 'Activa' if acc.is_active else 'Inactiva' }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

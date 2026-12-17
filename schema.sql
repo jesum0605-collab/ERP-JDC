@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
     last_login_at TEXT,
     failed_login_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until TEXT,
+    must_change_password INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -66,6 +67,7 @@ CREATE TABLE IF NOT EXISTS employees (
     hire_date TEXT,
     contract_end_date TEXT,
     salary_type TEXT CHECK (salary_type IN ('monthly', 'daily', 'hourly', 'fee')),
+    pay_frequency TEXT NOT NULL DEFAULT 'biweekly' CHECK (pay_frequency IN ('monthly', 'biweekly', 'daily', 'hourly')),
     base_salary NUMERIC NOT NULL DEFAULT 0 CHECK (base_salary >= 0),
     bank_name TEXT,
     bank_account TEXT,
@@ -83,8 +85,9 @@ CREATE TABLE IF NOT EXISTS employees (
     emergency_contact_relationship TEXT,
     education_level TEXT,
     marital_status TEXT,
+    sex TEXT CHECK (sex IN ('M', 'F')),
     status TEXT NOT NULL DEFAULT 'active'
-        CHECK (status IN ('active', 'inactive', 'suspended')),
+        CHECK (status IN ('active', 'inactive', 'suspended', 'incapacitated', 'vacation')),
     notes TEXT,
     profile_photo TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -103,7 +106,7 @@ CREATE TABLE IF NOT EXISTS contractors (
     contract_start_date TEXT,
     contract_end_date TEXT,
     status TEXT NOT NULL DEFAULT 'active'
-        CHECK (status IN ('active', 'inactive', 'suspended')),
+        CHECK (status IN ('active', 'inactive', 'suspended', 'incapacitated', 'vacation')),
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -115,6 +118,9 @@ CREATE TABLE IF NOT EXISTS crews (
     name TEXT NOT NULL UNIQUE,
     supervisor_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    project_phase_id INTEGER REFERENCES project_phases(id) ON DELETE SET NULL,
+    assigned_driver_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+    vehicle_restrictions TEXT,
     status TEXT NOT NULL DEFAULT 'active'
         CHECK (status IN ('active', 'inactive')),
     notes TEXT,
@@ -136,6 +142,17 @@ CREATE TABLE IF NOT EXISTS crew_members (
     UNIQUE (crew_id, contractor_id)
 );
 
+CREATE TABLE IF NOT EXISTS driver_employee_assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    driver_employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (driver_employee_id, employee_id, project_id)
+);
+
 CREATE TABLE IF NOT EXISTS payroll_periods (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     period_start TEXT NOT NULL,
@@ -144,6 +161,10 @@ CREATE TABLE IF NOT EXISTS payroll_periods (
     status TEXT NOT NULL DEFAULT 'draft'
         CHECK (status IN ('draft', 'calculated', 'paid', 'closed')),
     notes TEXT,
+    approval_status TEXT NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending', 'reviewed', 'approved', 'rejected')),
+    approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TEXT,
+    approval_signature TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (period_start, period_end)
 );
@@ -154,6 +175,12 @@ CREATE TABLE IF NOT EXISTS payroll_items (
     employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
     contractor_id INTEGER REFERENCES contractors(id) ON DELETE SET NULL,
     gross_amount NUMERIC NOT NULL DEFAULT 0 CHECK (gross_amount >= 0),
+    base_salary_amount NUMERIC NOT NULL DEFAULT 0 CHECK (base_salary_amount >= 0),
+    total_base_amount NUMERIC NOT NULL DEFAULT 0 CHECK (total_base_amount >= 0),
+    biweekly_salary_amount NUMERIC NOT NULL DEFAULT 0 CHECK (biweekly_salary_amount >= 0),
+    transport_subsidy_amount NUMERIC NOT NULL DEFAULT 0 CHECK (transport_subsidy_amount >= 0),
+    overtime_amount NUMERIC NOT NULL DEFAULT 0 CHECK (overtime_amount >= 0),
+    other_earnings_amount NUMERIC NOT NULL DEFAULT 0 CHECK (other_earnings_amount >= 0),
     deductions NUMERIC NOT NULL DEFAULT 0 CHECK (deductions >= 0),
     net_amount NUMERIC NOT NULL DEFAULT 0 CHECK (net_amount >= 0),
     payment_status TEXT NOT NULL DEFAULT 'pending'
@@ -189,6 +216,7 @@ CREATE TABLE IF NOT EXISTS payroll_documents (
     original_name TEXT NOT NULL,
     stored_name TEXT NOT NULL UNIQUE,
     mime_type TEXT,
+    field_mapping TEXT,
     uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (payroll_period_id, employee_id, document_type)
 );
@@ -214,8 +242,50 @@ CREATE TABLE IF NOT EXISTS performance_evaluation_answers (
     UNIQUE (evaluation_id, question_number)
 );
 
+CREATE TABLE IF NOT EXISTS document_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT,
+    original_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL UNIQUE,
+    mime_type TEXT,
+    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS generated_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id INTEGER NOT NULL REFERENCES document_templates(id) ON DELETE RESTRICT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    original_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL UNIQUE,
+    generated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    tax_id TEXT,
+    contact_name TEXT,
+    contact_phone TEXT,
+    contact_email TEXT,
+    address TEXT,
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'inactive')),
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_name_ci
+    ON clients (LOWER(name)) WHERE deleted_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
     code TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     client_name TEXT,
@@ -228,15 +298,42 @@ CREATE TABLE IF NOT EXISTS projects (
     budget NUMERIC NOT NULL DEFAULT 0 CHECK (budget >= 0),
     status TEXT NOT NULL DEFAULT 'planning'
         CHECK (status IN ('planning', 'active', 'paused', 'completed', 'cancelled')),
+    progress_mode TEXT NOT NULL DEFAULT 'quantity'
+        CHECK (progress_mode IN ('quantity', 'time')),
     project_manager_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS project_contracts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    contract_number TEXT NOT NULL,
+    name TEXT NOT NULL,
+    contract_type TEXT NOT NULL DEFAULT 'main'
+        CHECK (contract_type IN ('main', 'addendum', 'maintenance', 'obra')),
+    progress_mode TEXT NOT NULL DEFAULT 'quantity'
+        CHECK (progress_mode IN ('quantity', 'time')),
+    start_date TEXT,
+    planned_end_date TEXT,
+    actual_end_date TEXT,
+    contract_value NUMERIC NOT NULL DEFAULT 0 CHECK (contract_value >= 0),
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('draft', 'active', 'paused', 'completed', 'cancelled')),
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TEXT,
+    UNIQUE (project_id, contract_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_contracts_project ON project_contracts(project_id, status);
+
 CREATE TABLE IF NOT EXISTS project_phases (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    contract_id INTEGER REFERENCES project_contracts(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     sequence INTEGER NOT NULL DEFAULT 1,
     planned_start TEXT,
@@ -292,6 +389,7 @@ CREATE TABLE IF NOT EXISTS materials (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sku TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'general',
     unit TEXT NOT NULL,
     minimum_stock NUMERIC NOT NULL DEFAULT 0,
     current_stock NUMERIC NOT NULL DEFAULT 0,
@@ -365,11 +463,16 @@ CREATE TABLE IF NOT EXISTS sst_incidents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+    report_type TEXT NOT NULL DEFAULT 'sst_incident',
     incident_type TEXT NOT NULL CHECK (incident_type IN ('near_miss', 'accident', 'illness', 'unsafe_condition')),
     severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
     occurred_at TEXT NOT NULL,
     description TEXT NOT NULL,
     reported_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    assigned_to_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    resolution_notes TEXT,
+    resolved_at TEXT,
+    resolved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'investigating', 'closed')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -432,11 +535,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     action TEXT NOT NULL,
+    module TEXT NOT NULL DEFAULT 'system',
     entity_type TEXT NOT NULL,
     entity_id INTEGER,
+    result TEXT NOT NULL DEFAULT 'success' CHECK (result IN ('success', 'failure', 'rejected')),
+    reason TEXT,
+    before_json TEXT,
+    after_json TEXT,
+    correlation_id TEXT,
     metadata_json TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_actor ON audit_log(user_id, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_employees_status ON employees(status) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_contractors_status ON contractors(status) WHERE deleted_at IS NULL;
@@ -450,12 +562,14 @@ INSERT OR IGNORE INTO roles (name, description) VALUES
     ('admin', 'Acceso total al sistema'),
     ('gerencia', 'Consulta de indicadores y gestión'),
     ('rrhh', 'Recursos humanos y nómina'),
+    ('contabilidad', 'Contabilidad, causaciones y reportes financieros'),
     ('sst', 'Seguridad y salud en el trabajo'),
     ('supervisor_operaciones', 'Supervisión de operaciones y cuadrillas'),
     ('asistente_administrativa', 'Apoyo administrativo y consulta operativa'),
-    ('coordinador_operativo', 'Coordinación operativa y administración del sistema'),
+    ('coordinador_operativo', 'Coordinación operativa y supervisión de campo'),
     ('supervisor_sst', 'Supervisión de seguridad y salud en el trabajo');
 INSERT OR IGNORE INTO roles (name, description) VALUES ('conductor', 'Conducción, vehículos y apoyo logístico');
+INSERT OR IGNORE INTO roles (name, description) VALUES ('jardinero', 'Personal de campo y mantenimiento');
 
 INSERT OR IGNORE INTO kpi_definitions (code, name, description, unit, target) VALUES
     ('ACTIVE_EMPLOYEES', 'Personal activo', 'Empleados y contratistas activos registrados', 'personas', NULL),
@@ -509,7 +623,7 @@ CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     target_role TEXT,
-    category TEXT NOT NULL CHECK (category IN ('payroll', 'sst', 'equipment', 'inventory', 'projects', 'accounting', 'system')),
+    category TEXT NOT NULL CHECK (category IN ('payroll', 'sst', 'equipment', 'inventory', 'projects', 'accounting', 'attendance', 'system')),
     severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warning', 'critical')),
     title TEXT NOT NULL,
     message TEXT NOT NULL,
@@ -527,6 +641,43 @@ CREATE INDEX IF NOT EXISTS idx_accounting_entries_status ON accounting_entries(s
 CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(is_read, created_at);
 CREATE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key, is_read);
 
+CREATE TABLE IF NOT EXISTS attendance_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    crew_id INTEGER REFERENCES crews(id) ON DELETE SET NULL,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    attendance_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'present' CHECK (status IN ('present', 'late', 'absent', 'justified', 'incapacity', 'permission')),
+    check_in_time TEXT,
+    notes TEXT,
+    validation_status TEXT NOT NULL DEFAULT 'validated' CHECK (validation_status IN ('pending', 'validated', 'rejected')),
+    support_document_name TEXT,
+    support_stored_name TEXT,
+    validated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    validated_at TEXT,
+    validation_notes TEXT,
+    recorded_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (employee_id, attendance_date)
+);
+CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance_records(attendance_date);
+CREATE INDEX IF NOT EXISTS idx_attendance_employee_date ON attendance_records(employee_id, attendance_date);
+
+CREATE TABLE IF NOT EXISTS work_schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    entry_time TEXT NOT NULL,
+    exit_time TEXT,
+    grace_minutes INTEGER NOT NULL DEFAULT 20 CHECK (grace_minutes >= 0 AND grace_minutes <= 120),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_work_schedules_project ON work_schedules(project_id, is_active);
+
 INSERT OR IGNORE INTO accounting_accounts (code, name, account_type) VALUES
     ('111005', 'Bancos moneda nacional', 'asset'),
     ('143005', 'Inventario de materiales y suministros', 'asset'),
@@ -543,3 +694,121 @@ INSERT OR IGNORE INTO accounting_accounts (code, name, account_type) VALUES
     ('510572', 'Aportes a cajas de compensación familiar', 'expense'),
     ('514525', 'Mantenimiento y reparaciones de maquinaria y equipo', 'expense'),
     ('613505', 'Costo de materiales consumidos en obra', 'cost');
+
+CREATE TABLE IF NOT EXISTS payroll_approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payroll_period_id INTEGER NOT NULL REFERENCES payroll_periods(id) ON DELETE CASCADE,
+    approval_stage TEXT NOT NULL CHECK (approval_stage IN ('rrhh_review', 'gerencia_approval', 'rejected')),
+    status TEXT NOT NULL CHECK (status IN ('approved', 'rejected')),
+    approver_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approver_name TEXT NOT NULL,
+    signature_hash TEXT NOT NULL,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_payroll_approvals_period ON payroll_approvals(payroll_period_id, created_at);
+
+CREATE TABLE IF NOT EXISTS permissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    module TEXT NOT NULL,
+    description TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS role_permissions (
+    role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    PRIMARY KEY (role_id, permission_id)
+);
+
+INSERT OR IGNORE INTO permissions (code, module, description) VALUES
+    ('payroll.calculate', 'payroll', 'Calcular planillas de nómina'),
+    ('payroll.review', 'payroll', 'Marcar planilla de nómina como revisada'),
+    ('payroll.approve', 'payroll', 'Aprobar y firmar planillas de nómina'),
+    ('payroll.close', 'payroll', 'Cerrar períodos de nómina'),
+    ('accounting.create', 'accounting', 'Crear y causar comprobantes contables'),
+    ('accounting.post', 'accounting', 'Contabilizar comprobantes en firme'),
+    ('accounting.void', 'accounting', 'Anular comprobantes contables'),
+    ('accounting.export', 'accounting', 'Exportar comprobantes y reportes contables'),
+    ('entities.delete', 'system', 'Eliminar lógicamente registros maestros'),
+    ('audit.view', 'security', 'Consultar historial de auditoría y rechazos'),
+    ('users.manage', 'security', 'Administrar usuarios, roles y permisos');
+
+INSERT OR IGNORE INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r, permissions p
+WHERE r.name = 'gerencia' AND p.code IN ('payroll.calculate', 'payroll.review', 'payroll.approve', 'payroll.close', 'accounting.create', 'accounting.post', 'accounting.void', 'accounting.export', 'audit.view', 'entities.delete');
+
+INSERT OR IGNORE INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r, permissions p
+WHERE r.name = 'contabilidad' AND p.code IN ('accounting.create', 'accounting.post', 'accounting.void', 'accounting.export');
+
+INSERT OR IGNORE INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r, permissions p
+WHERE r.name = 'rrhh' AND p.code IN ('payroll.calculate', 'payroll.review', 'payroll.close');
+
+INSERT OR IGNORE INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id FROM roles r, permissions p
+WHERE r.name = 'asistente_administrativa' AND p.code IN ('payroll.calculate', 'payroll.review');
+
+CREATE TABLE IF NOT EXISTS hr_cutoff_novelties (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE SET NULL,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    novelty_type TEXT NOT NULL
+        CHECK (novelty_type IN ('inasistencia', 'horas_extra', 'vacaciones', 'incapacidad', 'reembolso_dias', 'renuncia', 'ingreso', 'licencia_permiso', 'otro')),
+    start_date TEXT NOT NULL,
+    end_date TEXT,
+    quantity NUMERIC NOT NULL DEFAULT 1 CHECK (quantity >= 0),
+    unit TEXT NOT NULL DEFAULT 'días',
+    amount NUMERIC NOT NULL DEFAULT 0 CHECK (amount >= 0),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'applied', 'rejected')),
+    notes TEXT,
+    requires_replacement INTEGER NOT NULL DEFAULT 0 CHECK (requires_replacement IN (0, 1)),
+    replacement_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+    support_document_name TEXT,
+    support_stored_name TEXT,
+    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    approved_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_hr_cutoff_novelties_dates
+    ON hr_cutoff_novelties(start_date, novelty_type);
+
+CREATE TABLE IF NOT EXISTS user_permissions (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    effect TEXT NOT NULL DEFAULT 'allow' CHECK (effect IN ('allow', 'deny')),
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, permission_id)
+);
+
+CREATE TABLE IF NOT EXISTS job_functions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    area TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS role_functions (
+    role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    function_id INTEGER NOT NULL REFERENCES job_functions(id) ON DELETE CASCADE,
+    PRIMARY KEY (role_id, function_id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_functions (
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    function_id INTEGER NOT NULL REFERENCES job_functions(id) ON DELETE CASCADE,
+    notes TEXT,
+    assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (employee_id, function_id)
+);

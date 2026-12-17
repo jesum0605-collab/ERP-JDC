@@ -74,7 +74,12 @@
 
   function initSelectFilters() {
     document.querySelectorAll("select").forEach((select) => {
-      if (select.dataset.noFilter !== undefined || select.options.length < 8 || select.previousElementSibling?.matches("[data-select-filter]")) return;
+      if (
+        select.dataset.noFilter !== undefined ||
+        select.options.length < 20 ||
+        select.closest("table, td, [aria-label*='Filtro']") ||
+        select.previousElementSibling?.matches("[data-select-filter]")
+      ) return;
       const input = document.createElement("input");
       input.className = "form-control form-control-sm mb-2";
       input.placeholder = "Buscar en la lista";

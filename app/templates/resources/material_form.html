@@ -1,6 +1,87 @@
 {% extends 'base.html' %}
-{% block title %}Nuevo material{% endblock %}
+{% block title %}{{ 'Editar' if material else 'Nuevo' }} material · Recursos{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Recursos</span><h1 class="h2 mb-0">Nuevo material</h1></div><a class="btn btn-outline-secondary" href="{{ url_for('resources.materials_list') }}">Volver</a></div>
-<div class="row justify-content-center"><div class="col-12 col-lg-8"><div class="card border-0 shadow-sm"><div class="card-body p-3 p-md-4"><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3"><div class="col-12 col-md-4"><label class="form-label">SKU *</label><input class="form-control" name="sku" required></div><div class="col-12 col-md-8"><label class="form-label">Nombre *</label><input class="form-control" name="name" required></div><div class="col-12 col-md-4"><label class="form-label">Unidad *</label><input class="form-control" name="unit" placeholder="kg, unidad, m3" required></div><div class="col-12 col-md-4"><label class="form-label">Stock mínimo</label><input class="form-control" type="number" min="0" step="0.01" name="minimum_stock" value="0"></div><div class="col-12 col-md-4"><label class="form-label">Stock inicial</label><input class="form-control" type="number" min="0" step="0.01" name="current_stock" value="0"></div><div class="col-12 col-md-6"><label class="form-label">Costo unitario</label><input class="form-control" type="number" min="0" step="0.01" name="unit_cost" value="0"></div><div class="col-12 col-md-6"><label class="form-label">Proveedor</label><input class="form-control" name="supplier"></div></div><button class="btn btn-primary mt-4" type="submit">Guardar material</button></form></div></div></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTROL DE RECURSOS · ABASTECIMIENTO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">{{ 'Editar material' if material else 'Nuevo material' }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Configura SKU, categoría, existencias mínimas y costo unitario de referencia.</p>
+  </div>
+  <a href="{{ url_for('resources.materials_list') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver</span>
+  </a>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 sm:p-6 max-w-3xl">
+  <form method="post" class="flex flex-col gap-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="mat_sku" class="font-label text-label-md text-on-surface">SKU / Código *</label>
+        <input id="mat_sku" name="sku" value="{{ material.sku if material else '' }}" required placeholder="INS-001"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-8 flex flex-col gap-1.5">
+        <label for="mat_name" class="font-label text-label-md text-on-surface">Nombre del material *</label>
+        <input id="mat_name" name="name" value="{{ material.name if material else '' }}" required placeholder="Ej. Abono Triple 15 x 50kg"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      <div class="md:col-span-5 flex flex-col gap-1.5">
+        <label for="mat_category" class="font-label text-label-md text-on-surface">Categoría</label>
+        <select id="mat_category" name="category" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          {% for key, label in categories.items() %}
+          <option value="{{ key }}" {% if material and material.category == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label for="mat_unit" class="font-label text-label-md text-on-surface">Unidad *</label>
+        <input id="mat_unit" name="unit" value="{{ material.unit if material else '' }}" required placeholder="kg, bulto, und, m³"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="mat_min" class="font-label text-label-md text-on-surface">Stock mínimo</label>
+        <input id="mat_min" type="number" min="0" step="0.01" name="minimum_stock" value="{{ material.minimum_stock if material else '0' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      {% if not material %}
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="mat_stock" class="font-label text-label-md text-on-surface">Stock inicial</label>
+        <input id="mat_stock" type="number" min="0" step="0.01" name="current_stock" value="0"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      {% else %}
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="mat_status" class="font-label text-label-md text-on-surface">Estado</label>
+        <select id="mat_status" name="status" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="active" {% if material.status == 'active' %}selected{% endif %}>Activo</option>
+          <option value="inactive" {% if material.status == 'inactive' %}selected{% endif %}>Inactivo</option>
+        </select>
+      </div>
+      {% endif %}
+
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="mat_cost" class="font-label text-label-md text-on-surface">Costo unitario (COP)</label>
+        <input id="mat_cost" type="number" min="0" step="0.01" name="unit_cost" value="{{ material.unit_cost if material else '0' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="mat_supplier" class="font-label text-label-md text-on-surface">Proveedor habitual</label>
+        <input id="mat_supplier" name="supplier" value="{{ material.supplier if material else '' }}" placeholder="Nombre del proveedor"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+    </div>
+
+    <div class="pt-3 border-t border-outline-subtle flex items-center gap-3">
+      <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span>{{ 'Actualizar material' if material else 'Guardar material' }}</span>
+      </button>
+      <a href="{{ url_for('resources.materials_list') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+    </div>
+  </form>
+</section>
 {% endblock %}

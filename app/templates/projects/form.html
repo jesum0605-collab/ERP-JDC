@@ -1,6 +1,188 @@
 {% extends 'base.html' %}
-{% block title %}{{ 'Editar' if project else 'Nuevo' }} proyecto{% endblock %}
+{% block title %}{{ 'Editar' if project else 'Nuevo' }} proyecto · Operaciones{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Operaciones</span><h1 class="h2 mb-0">{{ 'Editar' if project else 'Nuevo' }} proyecto</h1></div><a class="btn btn-outline-secondary" href="{{ url_for('projects.project_list') }}">Volver</a></div>
-<div class="card border-0 shadow-sm"><div class="card-body p-3 p-md-4"><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3"><div class="col-12 col-md-3"><label class="form-label">Código *</label><input class="form-control" name="code" value="{{ project.code if project else '' }}" placeholder="JDC-2026-001" required></div><div class="col-12 col-md-9"><label class="form-label">Nombre del proyecto *</label><input class="form-control" name="name" value="{{ project.name if project else '' }}" required></div><div class="col-12 col-md-6"><label class="form-label">Cliente</label><input class="form-control" name="client_name" value="{{ project.client_name if project else '' }}"></div><div class="col-12 col-md-6"><label class="form-label">Contacto del cliente</label><input class="form-control" name="client_contact" value="{{ project.client_contact if project else '' }}"></div><div class="col-12"><label class="form-label">Ubicación</label><input class="form-control" name="location" value="{{ project.location if project else '' }}"></div><div class="col-12 col-md-4"><label class="form-label">Inicio</label><input class="form-control" type="date" name="start_date" value="{{ project.start_date if project else '' }}"></div><div class="col-12 col-md-4"><label class="form-label">Fin previsto</label><input class="form-control" type="date" name="planned_end_date" value="{{ project.planned_end_date if project else '' }}"></div>{% if project %}<div class="col-12 col-md-4"><label class="form-label">Fin real</label><input class="form-control" type="date" name="actual_end_date" value="{{ project.actual_end_date if project else '' }}"></div>{% endif %}<div class="col-12 col-md-4"><label class="form-label">Presupuesto</label><input class="form-control" type="number" min="0" step="0.01" name="budget" value="{{ project.budget if project else '0' }}"></div><div class="col-12 col-md-4"><label class="form-label">Estado</label><select class="form-select" name="status">{% for option in ['planning','active','paused','completed','cancelled'] %}<option value="{{ option }}" {% if project and project.status == option %}selected{% endif %}>{{ option|replace('_',' ')|title }}</option>{% endfor %}</select></div><div class="col-12 col-md-4"><label class="form-label">Responsable</label><select class="form-select" name="project_manager_employee_id"><option value="">Sin asignar</option>{% for manager in managers %}<option value="{{ manager.id }}" {% if project and project.project_manager_employee_id == manager.id %}selected{% endif %}>{{ manager.name }}</option>{% endfor %}</select></div><div class="col-12"><label class="form-label">Descripción</label><textarea class="form-control" name="description" rows="4">{{ project.description if project else '' }}</textarea></div></div><div class="mt-4 d-flex flex-column flex-sm-row gap-2"><button class="btn btn-primary" type="submit">Guardar proyecto</button><a class="btn btn-outline-secondary" href="{{ url_for('projects.project_list') }}">Cancelar</a></div></form></div></div>
+{% set current_mode = (project.progress_mode if project and project.progress_mode else 'quantity') %}
+{% set status_labels = {
+  'planning': 'Planeación',
+  'active': 'Activo',
+  'paused': 'En pausa',
+  'completed': 'Completado',
+  'cancelled': 'Cancelado'
+} %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">OPERACIONES · CLIENTE → PROYECTO → CONTRATO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">{{ 'Editar proyecto' if project else 'Nuevo proyecto' }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Asocia el proyecto a un cliente, define su contrato inicial y el método exclusivo de registro de avance.</p>
+  </div>
+  <a href="{{ url_for('projects.project_detail', project_id=project.id) if project else url_for('projects.project_list') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver</span>
+  </a>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 sm:p-6">
+  <form method="post" class="flex flex-col gap-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-6 flex flex-col gap-1.5">
+        <label for="client_id" class="font-label text-label-md text-on-surface">Cliente registrado</label>
+        <select id="client_id" name="client_id"
+                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+          <option value="">— Seleccionar cliente existente o escribir nuevo —</option>
+          {% for cl in clients %}
+          <option value="{{ cl.id }}" {% if project and project.client_id == cl.id %}selected{% endif %}>{{ cl.name }}{% if cl.tax_id %} ({{ cl.tax_id }}){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-6 flex flex-col gap-1.5">
+        <label for="client_name" class="font-label text-label-md text-on-surface">O nuevo cliente (si no está en la lista)</label>
+        <input id="client_name" name="client_name" value="{{ '' if (project and project.client_id) else (project.client_name if project else '') }}" placeholder="Razón social del cliente"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label for="code" class="font-label text-label-md text-on-surface">Código del proyecto *</label>
+        <input id="code" name="code" value="{{ project.code if project else '' }}" placeholder="JDC-2026-001" required
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      <div class="md:col-span-9 flex flex-col gap-1.5">
+        <label for="name" class="font-label text-label-md text-on-surface">Nombre del proyecto / obra *</label>
+        <input id="name" name="name" value="{{ project.name if project else '' }}" required
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+
+      <div class="md:col-span-6 flex flex-col gap-1.5">
+        <label for="client_contact" class="font-label text-label-md text-on-surface">Contacto del cliente</label>
+        <input id="client_contact" name="client_contact" value="{{ project.client_contact if project else '' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      <div class="md:col-span-6 flex flex-col gap-1.5">
+        <label for="location" class="font-label text-label-md text-on-surface">Ubicación</label>
+        <input id="location" name="location" value="{{ project.location if project else '' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="start_date" class="font-label text-label-md text-on-surface">Inicio</label>
+        <input id="start_date" type="date" name="start_date" value="{{ project.start_date if project else '' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="planned_end_date" class="font-label text-label-md text-on-surface">Fin previsto</label>
+        <input id="planned_end_date" type="date" name="planned_end_date" value="{{ project.planned_end_date if project else '' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      {% if project %}
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="actual_end_date" class="font-label text-label-md text-on-surface">Fin real</label>
+        <input id="actual_end_date" type="date" name="actual_end_date" value="{{ project.actual_end_date if project else '' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      {% endif %}
+
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="budget" class="font-label text-label-md text-on-surface">Valor / Presupuesto (COP)</label>
+        <input id="budget" type="number" min="0" step="0.01" name="budget" value="{{ project.budget if project else '0' }}"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface tabular-nums focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="status" class="font-label text-label-md text-on-surface">Estado</label>
+        <select id="status" name="status" data-no-filter
+                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+          {% for option in ['planning','active','paused','completed','cancelled'] %}
+          <option value="{{ option }}" {% if project and project.status == option %}selected{% endif %}>{{ status_labels.get(option, option) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="project_manager_employee_id" class="font-label text-label-md text-on-surface">Responsable</label>
+        <select id="project_manager_employee_id" name="project_manager_employee_id"
+                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+          <option value="">Sin asignar</option>
+          {% for manager in managers %}
+          <option value="{{ manager.id }}" {% if project and project.project_manager_employee_id == manager.id %}selected{% endif %}>{{ manager.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      {% if not project %}
+      <div class="md:col-span-12 rounded-lg border border-outline-subtle bg-surface-subtle/40 p-4 flex flex-col gap-3">
+        <div>
+          <span class="font-label text-label-md text-on-surface">Contrato inicial del proyecto (opcional)</span>
+          <p class="font-body text-body-sm text-on-surface-muted">Si lo dejas en blanco, se creará automáticamente un contrato principal con el mismo código y nombre del proyecto.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div class="md:col-span-4 flex flex-col gap-1">
+            <label for="initial_contract_number" class="font-label text-label-sm text-on-surface-muted">Número de contrato</label>
+            <input id="initial_contract_number" name="initial_contract_number" placeholder="Ej. CTO-2026-01"
+                   class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          </div>
+          <div class="md:col-span-5 flex flex-col gap-1">
+            <label for="initial_contract_name" class="font-label text-label-sm text-on-surface-muted">Objeto / nombre del contrato</label>
+            <input id="initial_contract_name" name="initial_contract_name" placeholder="Ej. Contrato principal de paisajismo"
+                   class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          </div>
+          <div class="md:col-span-3 flex flex-col gap-1">
+            <label for="initial_contract_type" class="font-label text-label-sm text-on-surface-muted">Tipo</label>
+            <select id="initial_contract_type" name="initial_contract_type" data-no-filter
+                    class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+              {% for ctype, clabel in contract_types.items() %}
+              <option value="{{ ctype }}">{{ clabel }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="md:col-span-12 rounded-lg border border-outline-subtle bg-surface-subtle/60 p-4 flex flex-col gap-2">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <label for="progress_mode" class="font-label text-label-md text-on-surface">Método de registro de avance *</label>
+            <p class="font-body text-body-sm text-on-surface-muted">Solo puede aplicarse un método por proyecto/contrato (no se pueden combinar ambos a la vez).</p>
+          </div>
+          {% if project and not is_admin %}
+          <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-warning-container text-on-warning-container text-label-sm font-label shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">lock</span>
+            <span>Solo administrador puede cambiarlo</span>
+          </span>
+          {% endif %}
+        </div>
+
+        {% if (not project) or is_admin %}
+        <select id="progress_mode" name="progress_mode" data-no-filter
+                class="w-full sm:max-w-md rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+          <option value="quantity" {% if current_mode == 'quantity' %}selected{% endif %}>Cantidades ejecutadas (m², und, metros, etc.)</option>
+          <option value="time" {% if current_mode == 'time' %}selected{% endif %}>Tiempo pactado (fechas y días ejecutados)</option>
+        </select>
+        {% else %}
+        <div class="flex items-center gap-2 pt-1">
+          <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-md">
+            <span class="material-symbols-outlined text-[17px]" aria-hidden="true">{{ 'schedule' if current_mode == 'time' else 'straighten' }}</span>
+            <span>{{ 'Tiempo pactado' if current_mode == 'time' else 'Cantidades ejecutadas' }}</span>
+          </span>
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="md:col-span-12 flex flex-col gap-1.5">
+        <label for="description" class="font-label text-label-md text-on-surface">Descripción</label>
+        <textarea id="description" name="description" rows="4"
+                  class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">{{ project.description if project else '' }}</textarea>
+      </div>
+    </div>
+
+    <div class="pt-2 border-t border-outline-subtle flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+      <button type="submit" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span class="font-label text-label-lg">Guardar proyecto</span>
+      </button>
+      <a href="{{ url_for('projects.project_detail', project_id=project.id) if project else url_for('projects.project_list') }}" class="inline-flex items-center justify-center px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors font-label text-label-lg">
+        Cancelar
+      </a>
+    </div>
+  </form>
+</section>
 {% endblock %}

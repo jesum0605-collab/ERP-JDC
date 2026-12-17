@@ -1,3 +1,17 @@
 {% extends 'base.html' %}
-{% block title %}Error {{ code }}{% endblock %}
-{% block content %}<div class="empty-state text-center py-5"><div class="display-4 text-muted mb-3">{{ code }}</div><h1 class="h4">{{ message }}</h1><a class="btn btn-primary mt-3" href="{{ url_for('main.index') }}">Volver al inicio</a></div>{% endblock %}
+{% block title %}Error {{ code }} · RAÍZ{% endblock %}
+{% block content %}
+<div class="min-h-[60vh] flex items-center justify-center p-6">
+  <div class="max-w-md w-full bg-surface border border-outline-subtle rounded-lg p-8 shadow-xs text-center flex flex-col items-center gap-4">
+    <span class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-error-container text-error">
+      <span class="material-symbols-outlined text-[24px]" aria-hidden="true">{{ 'lock' if code == 403 else 'error' }}</span>
+    </span>
+    <span class="font-mono text-mono-sm px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted">HTTP {{ code }}</span>
+    <h1 class="font-headline text-headline-md text-on-surface">{{ message }}</h1>
+    <a href="{{ url_for('main.index') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs mt-1">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+      <span class="font-label text-label-lg">Volver al inicio</span>
+    </a>
+  </div>
+</div>
+{% endblock %}

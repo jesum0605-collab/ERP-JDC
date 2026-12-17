@@ -1,7 +1,115 @@
 {% extends 'base.html' %}
 {% block title %}Documentos y plantillas{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Gestión documental</span><h1 class="h2 mb-1">Documentos y plantillas</h1><p class="text-muted mb-0">Carga formatos y genera documentos personalizados por colaborador.</p></div></div>
-<div class="row g-4"><div class="col-12 col-xl-5"><div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Cargar plantilla</h2></div><div class="card-body"><form method="post" enctype="multipart/form-data" action="{{ url_for('documents.template_upload') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label">Nombre *</label><input class="form-control mb-3" name="name" required><label class="form-label">Descripción</label><textarea class="form-control mb-3" name="description" rows="2"></textarea><label class="form-label">Archivo PDF o DOCX *</label><input class="form-control" type="file" name="template" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" required><label class="form-label mt-3">Asignación de campos opcional</label><textarea class="form-control font-monospace" name="field_mapping" rows="3" placeholder='{"NOMBRE":"full_name","DOCUMENTO":"document","CARGO":"position"}'></textarea><div class="form-text mt-2">Los DOCX marcados se reemplazan y se exportan a PDF conservando el membrete.</div><button class="btn btn-primary mt-3">Guardar plantilla</button></form></div></div></div><div class="col-12 col-xl-7"><div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Plantillas disponibles</h2></div><div class="list-group list-group-flush">{% for template in templates %}<div class="list-group-item d-flex justify-content-between align-items-center gap-3"><span><strong>{{ template.name }}</strong><small class="d-block text-muted">{{ template.original_name }} · {{ template.created_at[:10] }}</small></span><div class="d-flex gap-2"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('documents.generate_form', template_id=template.id) }}">Generar</a><form method="post" action="{{ url_for('documents.template_delete', template_id=template.id) }}" onsubmit="return confirm('¿Eliminar o archivar esta plantilla?');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger" type="submit">Eliminar</button></form></div></div>{% else %}<div class="p-4 text-muted">Todavía no hay plantillas.</div>{% endfor %}</div></div></div></div>
-<div class="card border-0 shadow-sm mt-4"><div class="card-header bg-white"><h2 class="h5 mb-0">Documentos generados</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Documento</th><th>Colaborador</th><th>Fecha</th><th></th></tr></thead><tbody>{% for document in generated %}<tr><td>{{ document.original_name }}</td><td>{{ document.employee_name }}</td><td>{{ document.created_at[:16] }}</td><td class="text-end"><a class="btn btn-sm btn-outline-secondary" target="_blank" href="{{ url_for('documents.download_generated', document_id=document.id) }}">Abrir</a></td></tr>{% else %}<tr><td colspan="4" class="text-center text-muted py-4">No hay documentos generados.</td></tr>{% endfor %}</tbody></table></div></div>
+<section class="flex flex-col gap-1">
+  <span class="font-label text-label-sm uppercase text-primary">GESTIÓN DOCUMENTAL</span>
+  <h1 class="font-headline text-headline-lg text-on-surface text-balance">Documentos y plantillas</h1>
+  <p class="font-body text-body-md text-on-surface-muted">Carga formatos y genera documentos personalizados por colaborador.</p>
+</section>
+
+<section class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+  <div class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col gap-4">
+    <h2 class="font-headline text-headline-md text-on-surface">Cargar plantilla</h2>
+
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('documents.template_upload') }}" class="flex flex-col gap-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Nombre *</span>
+        <input name="name" type="text" required placeholder="Ej. Certificación laboral estándar" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Descripción</span>
+        <textarea name="description" rows="2" placeholder="Uso previsto o notas del formato..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"></textarea>
+      </label>
+
+      <div class="flex flex-col gap-1.5">
+        <label for="template-file" class="font-label text-label-md text-on-surface">Archivo PDF o DOCX *</label>
+        <input id="template-file" type="file" name="template" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" required class="block w-full text-body-sm text-on-surface-muted file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface-subtle file:text-label-md file:font-label file:text-on-surface hover:file:bg-outline-subtle">
+      </div>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Asignación de campos opcional</span>
+        <textarea name="field_mapping" rows="3" placeholder='{"NOMBRE":"full_name","DOCUMENTO":"document","CARGO":"position"}' class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface-muted focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"></textarea>
+        <span class="font-body text-body-sm text-on-surface-subtle-text">Los DOCX marcados se reemplazan y se exportan a PDF conservando el membrete.</span>
+      </label>
+
+      <div>
+        <button type="submit" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">upload_file</span>
+          <span class="font-label text-label-lg">Guardar plantilla</span>
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+      <h2 class="font-headline text-headline-md text-on-surface">Plantillas disponibles</h2>
+      <span class="font-label text-label-sm text-on-surface-subtle-text tabular-nums">{{ templates|length }} activas</span>
+    </div>
+    <ul class="divide-y divide-outline-subtle">
+      {% for template in templates %}
+      <li class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex flex-col gap-0.5 min-w-0 flex-1">
+          <span class="font-label text-label-lg text-on-surface">{{ template.name }}</span>
+          <span class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums break-all">{{ template.original_name }} · {{ (template.created_at or '')[:10] }}</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a href="{{ url_for('documents.generate_form', template_id=template.id) }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+            <span class="font-label text-label-md">Generar</span>
+          </a>
+          <form method="post" action="{{ url_for('documents.template_delete', template_id=template.id) }}" onsubmit="return confirm('¿Eliminar o archivar esta plantilla?');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" aria-label="Eliminar plantilla {{ template.name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-error-container hover:text-error transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+            </button>
+          </form>
+        </div>
+      </li>
+      {% else %}
+      <li class="p-6 text-center font-body text-body-md text-on-surface-subtle-text">Todavía no hay plantillas.</li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+    <h2 class="font-headline text-headline-md text-on-surface">Documentos generados</h2>
+    <span class="font-label text-label-sm text-on-surface-subtle-text tabular-nums">Historial reciente</span>
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">DOCUMENTO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">COLABORADOR</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[160px]">FECHA</th>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIÓN</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for document in generated %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+          <td class="px-5 py-3.5"><span class="font-mono text-mono-sm text-on-surface">{{ document.original_name }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-label text-label-md text-on-surface">{{ document.employee_name }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ (document.created_at or '')[:16]|replace('T',' ') }}</span></td>
+          <td class="px-5 py-3.5 text-right">
+            <a target="_blank" href="{{ url_for('documents.download_generated', document_id=document.id) }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+              <span class="font-label text-label-md">Abrir</span>
+            </a>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="4" class="px-5 py-8 text-center font-body text-body-md text-on-surface-subtle-text">No hay documentos generados.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

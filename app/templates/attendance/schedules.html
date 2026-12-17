@@ -1,0 +1,179 @@
+{% extends 'base.html' %}
+{% block title %}Horarios y tolerancia · Asistencia{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center gap-2">
+      <a href="{{ url_for('attendance.index') }}" class="font-label text-label-sm uppercase text-on-surface-subtle-text hover:text-primary transition-colors">ASISTENCIA</a>
+      <span class="text-on-surface-subtle-text font-label text-label-sm" aria-hidden="true">/</span>
+      <span class="font-label text-label-sm uppercase text-primary">HORARIOS Y TOLERANCIA</span>
+    </div>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Horarios por proyecto y margen de tolerancia</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Define la hora de ingreso de cada proyecto y controla el margen de tolerancia para llegadas tarde.</p>
+  </div>
+  <a href="{{ url_for('attendance.index') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors shrink-0">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-md">Volver a asistencia</span>
+  </a>
+</section>
+
+<!-- Regla de tolerancia automática -->
+<section class="bg-info-container/60 border border-info/25 rounded-lg px-4 py-3 flex items-start gap-3">
+  <span class="material-symbols-outlined text-[20px] text-info shrink-0 mt-0.5" aria-hidden="true">schedule</span>
+  <div class="font-body text-body-sm text-on-info-container">
+    <strong>Regla automática de tolerancia:</strong> proyectos con entrada a las <strong>07:00</strong> (o antes de las 07:30) reciben <strong>20 minutos</strong> de margen; proyectos con entrada desde las <strong>07:30</strong> en adelante reciben <strong>10 minutos</strong>.
+    {% if can_manage_tolerance %}
+    Tienes permiso activo (<code class="font-mono">attendance.manage_tolerance</code>) para personalizar este margen.
+    {% else %}
+    La modificación manual del margen está restringida a <strong>Administración y Coordinación</strong> (configurable en la matriz de permisos).
+    {% endif %}
+  </div>
+</section>
+
+<section class="grid grid-cols-1 {{ 'lg:grid-cols-12' if can_create_schedule else '' }} gap-6 items-start">
+  {% if can_create_schedule %}
+  <div class="lg:col-span-5 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle">
+      <h2 class="font-headline text-headline-md text-on-surface">Crear horario</h2>
+    </div>
+    <form method="post" action="{{ url_for('attendance.schedule_create') }}" class="p-5 flex flex-col gap-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Nombre del horario *</span>
+        <input name="name" type="text" required placeholder="Ej. Turno 7:00 AM — Serena del Mar" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Proyecto asignado</span>
+        <select name="project_id" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+          <option value="">General (aplica a proyectos sin horario propio)</option>
+          {% for p in projects %}
+          <option value="{{ p.id }}">{{ p.code }} — {{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div class="grid grid-cols-2 gap-3">
+        <label class="flex flex-col gap-1.5">
+          <span class="font-label text-label-md text-on-surface">Hora de entrada *</span>
+          <input id="schedule-entry-time" name="entry_time" type="time" value="07:00" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        </label>
+        <label class="flex flex-col gap-1.5">
+          <span class="font-label text-label-md text-on-surface">Hora de salida</span>
+          <input name="exit_time" type="time" value="17:00" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        </label>
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Margen de tolerancia (minutos)</span>
+        {% if can_manage_tolerance %}
+        <input id="schedule-grace-input" name="grace_minutes" type="number" min="0" max="120" value="20" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        <span id="grace-hint" class="font-body text-body-sm text-on-surface-subtle-text">Sugerido automático: 20 min (editable por tu rol).</span>
+        {% else %}
+        <div class="px-3 py-2 rounded border border-outline-subtle bg-surface-subtle text-on-surface-muted font-mono text-mono-sm" id="grace-readonly-preview">
+          20 minutos (automático según regla)
+        </div>
+        <span class="font-body text-body-sm text-on-surface-subtle-text">Solo Administración y Coordinación pueden cambiar este margen.</span>
+        {% endif %}
+      </div>
+
+      <div>
+        <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+          <span class="font-label text-label-lg">Guardar horario</span>
+        </button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  <div class="{{ 'lg:col-span-7' if can_create_schedule else 'w-full' }} bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+      <h2 class="font-headline text-headline-md text-on-surface">Horarios configurados</h2>
+      <span class="font-label text-label-sm text-on-surface-subtle-text tabular-nums">{{ schedules|length }} activo{{ '' if schedules|length == 1 else 's' }}</span>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">HORARIO / PROYECTO</th>
+            <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">ENTRADA</th>
+            <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">TOLERANCIA</th>
+            {% if can_create_schedule %}
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIÓN</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for sch in schedules %}
+          <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+            <td class="px-4 py-3">
+              <div class="font-label text-label-lg text-on-surface">{{ sch.name }}</div>
+              <div class="font-mono text-mono-sm text-on-surface-subtle-text">
+                {% if sch.project_code %}{{ sch.project_code }} · {{ sch.project_name }}{% else %}Horario general por defecto{% endif %}
+              </div>
+            </td>
+            <td class="px-3 py-3 whitespace-nowrap font-mono text-mono-sm text-on-surface tabular-nums">
+              {{ sch.entry_time }}{% if sch.exit_time %} – {{ sch.exit_time }}{% endif %}
+            </td>
+            <td class="px-3 py-3 whitespace-nowrap">
+              {% if can_manage_tolerance %}
+              <form method="post" action="{{ url_for('attendance.schedule_update_tolerance', schedule_id=sch.id) }}" class="inline-flex items-center gap-1.5">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="number" name="grace_minutes" min="0" max="120" value="{{ sch.grace_minutes }}" aria-label="Tolerancia en minutos para {{ sch.name }}" class="w-16 rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-mono text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+                <span class="font-body text-body-sm text-on-surface-muted">min</span>
+                <button type="submit" class="inline-flex items-center px-2 py-1 rounded border border-primary/30 bg-surface text-primary hover:bg-primary-container font-label text-label-sm transition-colors">Guardar</button>
+              </form>
+              {% else %}
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface font-mono text-mono-sm tabular-nums">{{ sch.grace_minutes }} min</span>
+              {% endif %}
+            </td>
+            {% if can_create_schedule %}
+            <td class="px-4 py-3 text-right">
+              <form method="post" action="{{ url_for('attendance.schedule_delete', schedule_id=sch.id) }}" onsubmit="return confirm('¿Desactivar este horario?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" aria-label="Desactivar horario {{ sch.name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-error-container hover:text-error transition-colors">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="4" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">Aún no hay horarios registrados. Crea el primer horario por proyecto a la izquierda.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<script>
+  (function () {
+    const entryEl = document.getElementById('schedule-entry-time');
+    const graceInput = document.getElementById('schedule-grace-input');
+    const graceHint = document.getElementById('grace-hint');
+    const readonlyPreview = document.getElementById('grace-readonly-preview');
+
+    function computeDefaultGrace(val) {
+      if (!val || !val.includes(':')) return 20;
+      const parts = val.split(':').map(Number);
+      const mins = parts[0] * 60 + parts[1];
+      return mins >= (7 * 60 + 30) ? 10 : 20;
+    }
+
+    if (entryEl) {
+      entryEl.addEventListener('change', function () {
+        const g = computeDefaultGrace(entryEl.value);
+        if (graceInput) graceInput.value = g;
+        if (graceHint) graceHint.textContent = 'Sugerido automático: ' + g + ' min (editable por tu rol).';
+        if (readonlyPreview) readonlyPreview.textContent = g + ' minutos (automático según regla)';
+      });
+    }
+  })();
+</script>
+{% endblock %}

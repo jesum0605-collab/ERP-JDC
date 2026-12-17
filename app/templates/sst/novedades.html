@@ -1,0 +1,190 @@
+{% extends 'base.html' %}
+{% block title %}Panel de Novedades · Operación y SST{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">OPERACIÓN Y SST · SEGUIMIENTO EN TIEMPO REAL</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Panel de novedades</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Centro unificado de incidentes, fallas mecánicas, novedades operativas, viales y de personal.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2.5">
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo', 'sst', 'supervisor_sst', 'asistente_administrativa', 'rrhh') %}
+    <a href="{{ url_for('sst.novedades_export_csv') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+      <span class="font-label text-label-md">Exportar CSV</span>
+    </a>
+    {% endif %}
+    <a href="{{ url_for('sst.incident_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add_alert</span>
+      <span class="font-label text-label-lg">Reportar novedad</span>
+    </a>
+  </div>
+</section>
+
+<!-- KPIs -->
+<section aria-label="Resumen de novedades" class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Abiertas</span>
+    <span class="font-headline text-headline-md {{ 'text-warning' if kpis.open_count > 0 else 'text-on-surface' }} tabular-nums">{{ kpis.open_count }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">pendientes por atender</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">En gestión</span>
+    <span class="font-headline text-headline-md text-info tabular-nums">{{ kpis.investigating_count }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">en seguimiento o taller</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Críticas / Altas activas</span>
+    <span class="font-headline text-headline-md {{ 'text-error' if kpis.critical_active_count > 0 else 'text-success' }} tabular-nums">{{ kpis.critical_active_count }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">prioridad inmediata</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Cerradas (30 días)</span>
+    <span class="font-headline text-headline-md text-success tabular-nums">{{ kpis.closed_30d_count }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">resueltas y documentadas</span>
+  </div>
+</section>
+
+<!-- Filtros -->
+<section class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+  <form method="get" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+    <div class="lg:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Estado</label>
+      <select name="status" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+        <option value="">Todos</option>
+        {% for key, label in status_labels.items() %}
+        <option value="{{ key }}" {% if filters.status == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="lg:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Severidad</label>
+      <select name="severity" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+        <option value="">Todas</option>
+        {% for key, label in severity_labels.items() %}
+        <option value="{{ key }}" {% if filters.severity == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="lg:col-span-3 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Tipo de novedad</label>
+      <select name="report_type" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+        <option value="">Todos los tipos</option>
+        {% for key, label in report_types.items() %}
+        <option value="{{ key }}" {% if filters.report_type == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="lg:col-span-3 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Proyecto</label>
+      <select name="project_id" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+        <option value="">Todos los proyectos</option>
+        {% for p in projects %}
+        <option value="{{ p.id }}" {% if filters.project_id == (p.id|string) %}selected{% endif %}>{{ p.code }} · {{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="lg:col-span-2 flex items-center gap-2">
+      <button type="submit" class="flex-1 px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Filtrar</button>
+      <a href="{{ url_for('sst.novedades_panel') }}" class="px-3 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-sm">Limpiar</a>
+    </div>
+  </form>
+</section>
+
+<!-- Lista de novedades con gestión integrada -->
+<section class="flex flex-col gap-3.5">
+  {% for nov in novedades %}
+  <article class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-3 {{ 'border-l-4 border-l-error' if nov.severity == 'critical' and nov.status != 'closed' else ('border-l-4 border-l-warning' if nov.severity == 'high' and nov.status != 'closed' else '') }}">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="flex flex-col gap-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-mono text-mono-sm text-on-surface-subtle-text">#{{ nov.id }}</span>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-label text-label-sm
+            {{ 'bg-error-container text-on-error-container' if nov.severity == 'critical'
+               else ('bg-warning-container text-on-warning-container' if nov.severity == 'high'
+               else ('bg-info-container text-on-info-container' if nov.severity == 'medium'
+               else 'bg-surface-subtle text-on-surface-muted')) }}">
+            {{ severity_labels.get(nov.severity, nov.severity) }}
+          </span>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary-container/60 text-on-primary-container font-label text-label-sm">
+            {{ report_types.get(nov.report_type, 'Novedad') }}
+          </span>
+          <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-label text-label-sm
+            {{ 'bg-success-container text-on-success-container' if nov.status == 'closed'
+               else ('bg-info-container text-on-info-container' if nov.status == 'investigating'
+               else 'bg-warning-container text-on-warning-container') }}">
+            {{ status_labels.get(nov.status, nov.status) }}
+          </span>
+        </div>
+        <p class="font-body text-body-md text-on-surface mt-1">{{ nov.description }}</p>
+      </div>
+      <div class="text-right font-mono text-mono-sm text-on-surface-muted tabular-nums shrink-0">
+        {{ (nov.occurred_at or '')[:16]|replace('T',' ') }}
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-sm text-on-surface-muted pt-1 border-t border-outline-subtle/60">
+      <span><strong>Proyecto:</strong> {{ nov.project_code ~ ' · ' ~ nov.project_name if nov.project_code else 'General' }}</span>
+      {% if nov.employee_name %}<span><strong>Colaborador:</strong> {{ nov.employee_name }}</span>{% endif %}
+      <span><strong>Reportó:</strong> {{ nov.reporter_name or 'Sistema' }}</span>
+      <span><strong>Responsable:</strong> {{ nov.assignee_name or 'Sin asignar' }}</span>
+    </div>
+
+    {% if nov.resolution_notes %}
+    <div class="rounded bg-surface-subtle/60 border border-outline-subtle px-3.5 py-2.5 text-body-sm text-on-surface">
+      <span class="font-label text-label-sm uppercase text-primary">Seguimiento / Resolución:</span>
+      <p class="mt-0.5">{{ nov.resolution_notes }}</p>
+      {% if nov.resolved_at %}
+      <span class="font-mono text-mono-sm text-on-surface-subtle-text">Cerrada el {{ (nov.resolved_at or '')[:16]|replace('T',' ') }}{% if nov.resolver_name %} por {{ nov.resolver_name }}{% endif %}</span>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if can_manage_novedades %}
+    <details class="pt-1">
+      <summary class="cursor-pointer font-label text-label-sm text-primary hover:underline select-none">Gestionar / asignar / cerrar novedad</summary>
+      <form method="post" action="{{ url_for('sst.novedad_manage', incident_id=nov.id) }}" class="mt-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-end bg-surface-subtle/30 p-3.5 rounded-lg border border-outline-subtle">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="md:col-span-3 flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Estado</label>
+          <select name="status" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface">
+            {% for key, label in status_labels.items() %}
+            <option value="{{ key }}" {% if nov.status == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="md:col-span-4 flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Asignar responsable</label>
+          <select name="assigned_to_user_id" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface">
+            <option value="">Sin asignar</option>
+            {% for u in assignable_users %}
+            <option value="{{ u.id }}" {% if nov.assigned_to_user_id == u.id %}selected{% endif %}>{{ u.full_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="md:col-span-5 flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Nota de gestión o cierre</label>
+          <input name="resolution_notes" value="{{ nov.resolution_notes or '' }}" placeholder="Acción tomada, orden de taller o cierre..."
+                 class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface">
+        </div>
+        <div class="md:col-span-12 flex justify-end">
+          <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">
+            <span class="material-symbols-outlined text-[16px]">save</span>
+            <span>Guardar gestión</span>
+          </button>
+        </div>
+      </form>
+    </details>
+    {% endif %}
+  </article>
+  {% else %}
+  <div class="bg-surface border border-outline-subtle rounded-lg p-12 text-center flex flex-col items-center gap-3">
+    <span class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-subtle text-on-surface-subtle-text">
+      <span class="material-symbols-outlined text-[24px]">check_circle</span>
+    </span>
+    <div class="font-title text-title-md text-on-surface">No hay novedades con los filtros seleccionados</div>
+    <p class="font-body text-body-sm text-on-surface-muted">Usa "Reportar novedad" para registrar un evento operativo, mecánico, vial o de SST.</p>
+  </div>
+  {% endfor %}
+</section>
+{% endblock %}

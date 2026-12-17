@@ -1,6 +1,184 @@
 {% extends 'base.html' %}
 {% block title %}Proyectos · Operaciones{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Operaciones</span><h1 class="h2 mb-1">Proyectos</h1><p class="text-muted mb-0">Seguimiento de obras, clientes, plazos y responsables.</p></div>{% if has_role('operaciones') %}<a class="btn btn-primary" href="{{ url_for('projects.project_create') }}"><i class="bi bi-plus-lg me-1"></i>Nuevo proyecto</a>{% endif %}</div>
-<div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Proyecto</th><th>Cliente / ubicación</th><th>Avance</th><th>Estado</th><th>Fin previsto</th>{% if has_role('operaciones') %}<th class="text-end">Acciones</th>{% endif %}</tr></thead><tbody>{% for project in projects %}<tr><td><a class="fw-semibold text-decoration-none" href="{{ url_for('projects.project_detail', project_id=project.id) }}">{{ project.code }}</a><div class="small text-muted">{{ project.name }}</div></td><td>{{ project.client_name or '—' }}<div class="small text-muted">{{ project.location or '' }}</div></td><td style="min-width:150px"><div class="d-flex justify-content-between small mb-1"><span>{{ project.progress|round(0)|int }}%</span><span>{{ project.phase_count }} fases</span></div><div class="progress" role="progressbar"><div class="progress-bar bg-teal" style="width:{{ project.progress }}%"></div></div></td><td><span class="status-pill status-{{ project.status }}">{{ project.status|replace('_',' ')|title }}</span></td><td>{{ project.planned_end_date or '—' }}</td>{% if has_role('operaciones') %}<td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('projects.project_edit', project_id=project.id) }}" aria-label="Editar proyecto"><i class="bi bi-pencil"></i></a><form class="d-inline" method="post" action="{{ url_for('projects.project_delete', project_id=project.id) }}" onsubmit="return confirm('¿Confirmas eliminar este proyecto? La eliminación será lógica.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="confirm" value="1"><button class="btn btn-sm btn-outline-danger" type="submit" aria-label="Eliminar proyecto"><i class="bi bi-trash"></i></button></form></td>{% endif %}</tr>{% else %}<tr><td colspan="{% if has_role('operaciones') %}6{% else %}5{% endif %}" class="text-center text-muted py-5">No hay proyectos registrados.</td></tr>{% endfor %}</tbody></table></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">OPERACIONES</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Proyectos</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Seguimiento de obras, clientes, plazos y responsables.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-3">
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo', 'asistente_administrativa') %}
+    <a href="{{ url_for('projects.clients_list') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">business</span>
+      <span class="font-label text-label-lg">Clientes</span>
+    </a>
+    {% endif %}
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
+    <a href="{{ url_for('projects.project_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nuevo proyecto</span>
+    </a>
+    {% endif %}
+  </div>
+</section>
+
+{% set active_count = projects|selectattr('status', 'equalto', 'active')|list|length %}
+{% set planning_count = projects|selectattr('status', 'equalto', 'planning')|list|length %}
+<section aria-label="Filtros de proyectos" class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <button type="button" data-project-filter="all" class="project-filter-btn px-3 py-1.5 rounded bg-primary-container text-on-primary-container border border-primary/20 transition-colors duration-state-change">
+      <span class="font-label text-label-md">Todos ({{ projects|length }})</span>
+    </button>
+    <button type="button" data-project-filter="active" class="project-filter-btn px-3 py-1.5 rounded bg-surface text-on-surface-muted border border-outline-subtle hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+      <span class="font-label text-label-md">Activos ({{ active_count }})</span>
+    </button>
+    <button type="button" data-project-filter="planning" class="project-filter-btn px-3 py-1.5 rounded bg-surface text-on-surface-muted border border-outline-subtle hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+      <span class="font-label text-label-md">Planeación ({{ planning_count }})</span>
+    </button>
+  </div>
+  <div class="relative w-full sm:w-72">
+    <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+    <input id="project-search" type="search" placeholder="Filtrar por código o cliente..." aria-label="Filtrar proyectos" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-1.5 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+  </div>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">PROYECTO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[240px]">CLIENTE / UBICACIÓN</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[180px]">AVANCE</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[130px]">ESTADO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[130px]">FIN PREVISTO</th>
+          {% if has_role('operaciones') %}
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody id="projects-tbody" class="divide-y divide-outline-subtle">
+        {% for project in projects %}
+        <tr class="project-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change"
+            data-status="{{ project.status }}"
+            data-search="{{ (project.code ~ ' ' ~ (project.name or '') ~ ' ' ~ (project.client_name or '') ~ ' ' ~ (project.location or ''))|lower }}">
+          <td class="px-5 py-4">
+            <div class="flex flex-col gap-0.5">
+              <a href="{{ url_for('projects.project_detail', project_id=project.id) }}" class="font-label text-label-lg text-primary hover:underline tabular-nums whitespace-nowrap">{{ project.code }}</a>
+              <span class="font-body text-body-sm text-on-surface-subtle-text">{{ project.name }}</span>
+            </div>
+          </td>
+          <td class="px-4 py-4">
+            <div class="flex flex-col gap-0.5">
+              {% if project.client_id %}
+              <a href="{{ url_for('projects.project_list', client_id=project.client_id) }}" class="font-label text-label-lg text-on-surface hover:text-primary hover:underline">{{ project.client_display_name or '—' }}</a>
+              {% else %}
+              <span class="font-label text-label-lg text-on-surface">{{ project.client_display_name or project.client_name or '—' }}</span>
+              {% endif %}
+              {% if project.location %}
+              <span class="font-body text-body-sm text-on-surface-subtle-text">{{ project.location }}</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="px-4 py-4">
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-label text-label-md text-on-surface tabular-nums">{{ project.progress|round(0)|int }}%</span>
+                <span class="font-body text-body-sm text-on-surface-muted tabular-nums">{{ project.contract_count or 0 }} cto · {{ project.phase_count }} fases · {{ 'Tiempo pactado' if project.progress_mode == 'time' else 'Cantidades' }}</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-surface-subtle overflow-hidden" role="progressbar" aria-valuenow="{{ project.progress|round(0)|int }}" aria-valuemin="0" aria-valuemax="100">
+                <div class="h-full rounded-full {{ 'bg-primary' if project.status in ['active','completed'] else 'bg-info' }}" style="width: {{ project.progress }}%;"></div>
+              </div>
+            </div>
+          </td>
+          <td class="px-4 py-4">
+            {% if project.status == 'active' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">Activo</span>
+            </span>
+            {% elif project.status == 'planning' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-info" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">Planeación</span>
+            </span>
+            {% elif project.status == 'completed' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">Completado</span>
+            </span>
+            {% elif project.status == 'on_hold' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">En pausa</span>
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-error" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ {'cancelled':'Cancelado'}.get(project.status, project.status|replace('_',' ')|title) }}</span>
+            </span>
+            {% endif %}
+          </td>
+          <td class="px-4 py-4">
+            <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ project.planned_end_date or '—' }}</span>
+          </td>
+          {% if has_role('operaciones') %}
+          <td class="px-5 py-4 text-right">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              <a href="{{ url_for('projects.project_edit', project_id=project.id) }}" aria-label="Editar proyecto {{ project.code }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
+              </a>
+              <form class="inline" method="post" action="{{ url_for('projects.project_delete', project_id=project.id) }}" onsubmit="return confirm('¿Confirmas eliminar este proyecto? La eliminación será lógica.');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="confirm" value="1">
+                <button type="submit" aria-label="Eliminar proyecto {{ project.code }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-error hover:bg-error-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+            </div>
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="{{ 6 if has_role('operaciones') else 5 }}" class="px-5 py-12 text-center font-body text-body-md text-on-surface-subtle-text">No hay proyectos registrados.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+  (function () {
+    const buttons = Array.from(document.querySelectorAll('.project-filter-btn'));
+    const search = document.getElementById('project-search');
+    const rows = Array.from(document.querySelectorAll('.project-row'));
+    let activeStatus = 'all';
+
+    function applyProjectFilters() {
+      const q = (search ? search.value : '').trim().toLowerCase();
+      rows.forEach(function (row) {
+        const matchStatus = activeStatus === 'all' || row.dataset.status === activeStatus;
+        const matchSearch = !q || (row.dataset.search || '').includes(q);
+        row.hidden = !(matchStatus && matchSearch);
+      });
+    }
+
+    buttons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        activeStatus = btn.dataset.projectFilter;
+        buttons.forEach(function (b) {
+          const selected = b === btn;
+          b.className = selected
+            ? 'project-filter-btn px-3 py-1.5 rounded bg-primary-container text-on-primary-container border border-primary/20 transition-colors duration-state-change'
+            : 'project-filter-btn px-3 py-1.5 rounded bg-surface text-on-surface-muted border border-outline-subtle hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change';
+        });
+        applyProjectFilters();
+      });
+    });
+    if (search) search.addEventListener('input', applyProjectFilters);
+  })();
+</script>
 {% endblock %}

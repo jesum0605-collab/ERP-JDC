@@ -1,5 +1,163 @@
 {% extends 'base.html' %}
-{% block title %}{{ 'Editar' if crew else 'Nueva' }} cuadrilla{% endblock %}
+{% block title %}{{ 'Editar' if crew else 'Nueva' }} cuadrilla · Operación{% endblock %}
 {% set selected_members = members|map(attribute='employee_id')|list %}
-{% block content %}<div class="page-heading"><div><span class="eyebrow">Recursos humanos</span><h1 class="h2 mb-0">{{ 'Editar' if crew else 'Nueva' }} cuadrilla</h1></div><a class="btn btn-outline-secondary" href="{{ url_for('employees.crew_list') }}">Volver</a></div><div class="card border-0 shadow-sm"><div class="card-body"><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3"><div class="col-12 col-md-6"><label class="form-label">Nombre de la cuadrilla *</label><input class="form-control" name="name" value="{{ crew.name if crew else '' }}" required></div><div class="col-12 col-md-6"><label class="form-label">Proyecto asignado</label><select class="form-select" name="project_id"><option value="">Sin proyecto</option>{% for project in projects %}<option value="{{ project.id }}" {% if crew and crew.project_id == project.id %}selected{% endif %}>{{ project.code }} · {{ project.name }}</option>{% endfor %}</select></div><div class="col-12 col-md-6"><label class="form-label">Supervisor</label><select class="form-select" name="supervisor_employee_id"><option value="">Sin supervisor</option>{% for supervisor in supervisors %}<option value="{{ supervisor.id }}" {% if crew and crew.supervisor_employee_id == supervisor.id %}selected{% endif %}>{{ supervisor.name }}</option>{% endfor %}</select></div><div class="col-12 col-md-6"><label class="form-label">Estado</label><select class="form-select" name="status"><option value="active" {% if not crew or crew.status == 'active' %}selected{% endif %}>Activa</option><option value="inactive" {% if crew and crew.status == 'inactive' %}selected{% endif %}>Inactiva</option></select></div><div class="col-12"><label class="form-label">Colaboradores</label><input id="crew-member-search" class="form-control mb-2" type="search" placeholder="Buscar por nombre o cargo" autocomplete="off"><div id="crew-member-list" class="border rounded p-2" style="max-height:260px;overflow:auto">{% for employee in employees %}<label class="crew-member-option d-flex align-items-center gap-2 py-2 px-2 rounded" data-search="{{ employee.name|lower }} {{ employee.position|default('')|lower }}"><input type="checkbox" class="form-check-input mt-0" name="employee_ids" value="{{ employee.id }}" {% if employee.id in selected_members %}checked{% endif %}><span>{{ employee.name }}{% if employee.position %} <span class="text-muted">· {{ employee.position }}</span>{% endif %}</span></label>{% endfor %}</div><div class="form-text"><span id="crew-member-count">{{ selected_members|length }}</span> colaboradores seleccionados. Puedes marcar varios sin usar Ctrl/Cmd.</div></div><div class="col-12"><label class="form-label">Observaciones</label><textarea class="form-control" name="notes" rows="3">{{ crew.notes if crew else '' }}</textarea></div></div><button class="btn btn-primary mt-4">Guardar cuadrilla</button></form></div></div>{% endblock %}
-{% block scripts %}<script>(function(){const search=document.getElementById('crew-member-search');const options=[...document.querySelectorAll('.crew-member-option')];const count=document.getElementById('crew-member-count');function update(){const q=(search?.value||'').trim().toLowerCase();options.forEach(o=>o.classList.toggle('d-none',!!q&&!o.dataset.search.includes(q)));if(count)count.textContent=document.querySelectorAll('input[name="employee_ids"]:checked').length;}search?.addEventListener('input',update);document.querySelectorAll('input[name="employee_ids"]').forEach(c=>c.addEventListener('change',update));})();</script>{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">OPERACIÓN · CUADRILLAS DE CAMPO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">{{ 'Editar cuadrilla' if crew else 'Nueva cuadrilla' }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Asigna la cuadrilla a un proyecto y directamente a un frente de trabajo específico.</p>
+  </div>
+  <a href="{{ url_for('employees.crew_list') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver</span>
+  </a>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 sm:p-6">
+  <form method="post" class="flex flex-col gap-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-6 flex flex-col gap-1.5">
+        <label for="crew_name" class="font-label text-label-md text-on-surface">Nombre de la cuadrilla *</label>
+        <input id="crew_name" name="name" value="{{ crew.name if crew else '' }}" required placeholder="Ej. Cuadrilla Poda Norte"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      <div class="md:col-span-6 flex flex-col gap-1.5">
+        <label for="crew_supervisor" class="font-label text-label-md text-on-surface">Supervisor</label>
+        <select id="crew_supervisor" name="supervisor_employee_id"
+                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="">Sin supervisor</option>
+          {% for supervisor in supervisors %}
+          <option value="{{ supervisor.id }}" {% if crew and crew.supervisor_employee_id == supervisor.id %}selected{% endif %}>{{ supervisor.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="md:col-span-5 flex flex-col gap-1.5">
+        <label for="crew_project_id" class="font-label text-label-md text-on-surface">Proyecto asignado</label>
+        <select id="crew_project_id" name="project_id"
+                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="">Sin proyecto</option>
+          {% for project in projects %}
+          <option value="{{ project.id }}" {% if crew and crew.project_id == project.id %}selected{% endif %}>{{ project.code }} · {{ project.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="md:col-span-5 flex flex-col gap-1.5">
+        <label for="crew_phase_id" class="font-label text-label-md text-on-surface">Frente / Fase del proyecto</label>
+        <select id="crew_phase_id" name="project_phase_id" data-no-filter
+                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="">Sin frente específico</option>
+          {% for phase in phases %}
+          <option value="{{ phase.id }}" data-project-id="{{ phase.project_id }}" {% if crew and crew.project_phase_id == phase.id %}selected{% endif %}>
+            {% if phase.contract_number %}[{{ phase.contract_number }}] {% endif %}{{ phase.sequence }}. {{ phase.name }}
+          </option>
+          {% endfor %}
+        </select>
+        <p id="crew-phase-hint" class="font-body text-body-sm text-on-surface-subtle-text">Selecciona primero un proyecto para filtrar sus frentes disponibles.</p>
+      </div>
+
+      <div class="md:col-span-2 flex flex-col gap-1.5">
+        <label for="crew_status" class="font-label text-label-md text-on-surface">Estado</label>
+        <select id="crew_status" name="status" data-no-filter
+                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="active" {% if not crew or crew.status == 'active' %}selected{% endif %}>Activa</option>
+          <option value="inactive" {% if crew and crew.status == 'inactive' %}selected{% endif %}>Inactiva</option>
+        </select>
+      </div>
+
+      <div class="md:col-span-12 flex flex-col gap-2">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <label for="crew-member-search" class="font-label text-label-md text-on-surface">Colaboradores de la cuadrilla</label>
+          <span class="font-label text-label-sm text-primary"><span id="crew-member-count">{{ selected_members|length }}</span> seleccionados</span>
+        </div>
+        <input id="crew-member-search" type="search" placeholder="Buscar por nombre o cargo..." autocomplete="off"
+               class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        <div id="crew-member-list" class="rounded border border-outline-subtle bg-surface-subtle/30 p-2 max-h-64 overflow-y-auto divide-y divide-outline-subtle/50">
+          {% for employee in employees %}
+          <label class="crew-member-option flex items-center gap-2.5 py-2 px-2.5 rounded hover:bg-surface cursor-pointer" data-search="{{ employee.name|lower }} {{ employee.position|default('')|lower }}">
+            <input type="checkbox" name="employee_ids" value="{{ employee.id }}" {% if employee.id in selected_members %}checked{% endif %} class="rounded border-outline-subtle text-primary focus:ring-primary">
+            <span class="font-body text-body-sm text-on-surface">{{ employee.name }}{% if employee.position %} <span class="text-on-surface-muted">· {{ employee.position }}</span>{% endif %}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="md:col-span-12 flex flex-col gap-1.5">
+        <label for="crew_notes" class="font-label text-label-md text-on-surface">Observaciones</label>
+        <textarea id="crew_notes" name="notes" rows="3"
+                  class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">{{ crew.notes if crew else '' }}</textarea>
+      </div>
+    </div>
+
+    <div class="pt-2 border-t border-outline-subtle flex flex-wrap items-center gap-3">
+      <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span>Guardar cuadrilla</span>
+      </button>
+      <a href="{{ url_for('employees.crew_list') }}" class="inline-flex items-center px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors font-label text-label-lg">
+        Cancelar
+      </a>
+    </div>
+  </form>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const search = document.getElementById('crew-member-search');
+  const options = [...document.querySelectorAll('.crew-member-option')];
+  const count = document.getElementById('crew-member-count');
+  function updateMembers() {
+    const q = (search?.value || '').trim().toLowerCase();
+    options.forEach(o => o.classList.toggle('hidden', !!q && !o.dataset.search.includes(q)));
+    if (count) count.textContent = document.querySelectorAll('input[name="employee_ids"]:checked').length;
+  }
+  search?.addEventListener('input', updateMembers);
+  document.querySelectorAll('input[name="employee_ids"]').forEach(c => c.addEventListener('change', updateMembers));
+
+  const projectSel = document.getElementById('crew_project_id');
+  const phaseSel = document.getElementById('crew_phase_id');
+  const hint = document.getElementById('crew-phase-hint');
+  if (projectSel && phaseSel) {
+    const phaseOptions = [...phaseSel.querySelectorAll('option[data-project-id]')];
+    function syncPhases(clearIfMismatch) {
+      const pid = projectSel.value;
+      let visibleCount = 0;
+      phaseOptions.forEach(opt => {
+        const match = !pid || opt.dataset.projectId === pid;
+        opt.hidden = !match;
+        opt.disabled = !match;
+        if (match) visibleCount++;
+      });
+      const selected = phaseSel.selectedOptions[0];
+      if (clearIfMismatch && selected && selected.dataset.projectId && pid && selected.dataset.projectId !== pid) {
+        phaseSel.value = '';
+      }
+      if (hint) {
+        if (!pid) {
+          hint.textContent = 'Selecciona un proyecto para filtrar sus frentes (o elige un frente directamente).';
+        } else if (visibleCount === 0) {
+          hint.textContent = 'Este proyecto aún no tiene frentes registrados.';
+        } else {
+          hint.textContent = `${visibleCount} frente(s) disponible(s) en este proyecto.`;
+        }
+      }
+    }
+    projectSel.addEventListener('change', () => syncPhases(true));
+    phaseSel.addEventListener('change', () => {
+      const selected = phaseSel.selectedOptions[0];
+      if (selected && selected.dataset.projectId && !projectSel.value) {
+        projectSel.value = selected.dataset.projectId;
+        syncPhases(false);
+      }
+    });
+    syncPhases(false);
+  }
+})();
+</script>
+{% endblock %}

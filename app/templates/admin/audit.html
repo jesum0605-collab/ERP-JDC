@@ -1,9 +1,154 @@
 {% extends "base.html" %}
+{% block title %}Auditoría del sistema{% endblock %}
 {% block content %}
-<div class="workspace-container">
-  <section class="page-hero"><div><span class="eyebrow">ADMINISTRACIÓN</span><h1>Auditoría del sistema</h1><p>Historial protegido de operaciones sensibles. Solo lectura.</p></div></section>
-  <div class="card border-0"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Fecha</th><th>Actor</th><th>Acción</th><th>Módulo</th><th>Entidad</th><th>Resultado</th><th>Correlación</th></tr></thead><tbody>
-  {% for event in events %}<tr><td class="small">{{ event.created_at }}</td><td>{{ event.actor_name or 'Sistema/API' }}</td><td>{{ event.action }}</td><td>{{ event.module }}</td><td>{{ event.entity_type }}{% if event.entity_id %} #{{ event.entity_id }}{% endif %}</td><td><span class="badge text-bg-{{ 'success' if event.result == 'success' else 'danger' if event.result == 'failure' else 'warning' }}">{{ event.result }}</span></td><td class="small text-muted">{{ event.correlation_id }}</td></tr>{% else %}<tr><td colspan="7" class="text-center py-5">No hay eventos registrados.</td></tr>{% endfor %}
-  </tbody></table></div></div>
-</div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center gap-2">
+      <a href="{{ url_for('admin.console') }}" class="text-label-sm font-label uppercase text-on-surface-subtle-text hover:text-primary transition-colors">ADMINISTRACIÓN</a>
+      <span class="text-on-surface-subtle-text text-label-sm font-label" aria-hidden="true">/</span>
+      <span class="font-label text-label-sm uppercase text-primary">AUDITORÍA</span>
+    </div>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Auditoría del sistema</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Historial protegido de operaciones sensibles. Solo lectura.</p>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+    <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-info-container text-on-info-container">
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">verified_user</span>
+      <span class="font-label text-label-sm">Registro inmutable · Solo lectura</span>
+    </span>
+  </div>
+</section>
+
+<section aria-label="Filtros de auditoría" class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+  <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+    <div class="md:col-span-5 flex flex-col gap-1.5">
+      <label for="audit-search" class="font-label text-label-md text-on-surface">Buscar evento</label>
+      <div class="relative flex items-center">
+        <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 pointer-events-none" aria-hidden="true">search</span>
+        <input id="audit-search" type="search" placeholder="Actor, acción, entidad o correlación UUID" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-2 text-body-md font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+    </div>
+
+    <div class="md:col-span-4 flex flex-col gap-1.5">
+      <label for="audit-module" class="font-label text-label-md text-on-surface">Módulo</label>
+      <select id="audit-module" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        <option value="">Todos los módulos</option>
+        {% for mod in events|map(attribute='module')|reject('none')|unique|sort %}
+        <option value="{{ mod }}">{{ mod }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="md:col-span-3 flex flex-col gap-1.5">
+      <label for="audit-result" class="font-label text-label-md text-on-surface">Resultado</label>
+      <select id="audit-result" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        <option value="">Todos</option>
+        <option value="success">success</option>
+        <option value="rejected">rejected</option>
+        <option value="failure">failure</option>
+      </select>
+    </div>
+  </div>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <h2 class="font-headline text-headline-md text-on-surface">Bitácora de eventos</h2>
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted tabular-nums">
+        <span id="audit-count-label" class="font-label text-label-sm">{{ events|length }} eventos registrados</span>
+      </span>
+    </div>
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted min-w-[175px] whitespace-nowrap">FECHA</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[210px] whitespace-nowrap">ACTOR</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[170px] whitespace-nowrap">ACCIÓN</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[110px] whitespace-nowrap">MÓDULO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[130px] whitespace-nowrap">ENTIDAD</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[115px] whitespace-nowrap">RESULTADO</th>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted min-w-[240px] whitespace-nowrap">CORRELACIÓN</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for event in events %}
+        <tr class="audit-row bg-surface hover:bg-surface-subtle/60 transition-colors duration-state-change"
+            data-module="{{ event.module or '' }}"
+            data-result="{{ event.result or '' }}"
+            data-text="{{ (event.actor_name or 'Sistema/API') ~ ' ' ~ (event.action or '') ~ ' ' ~ (event.module or '') ~ ' ' ~ (event.entity_type or '') ~ ' ' ~ (event.entity_id or '') ~ ' ' ~ (event.correlation_id or '') }}">
+          <td class="px-5 py-3.5"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums whitespace-nowrap">{{ (event.created_at or '')[:19]|replace('T',' ') }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-body text-body-md text-on-surface">{{ event.actor_name or 'Sistema/API' }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-mono text-mono-sm text-on-surface">{{ event.action }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-label text-label-md text-on-surface-muted">{{ event.module }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-mono text-mono-sm text-on-surface-muted">{{ event.entity_type }}{% if event.entity_id %} #{{ event.entity_id }}{% endif %}</span></td>
+          <td class="px-4 py-3.5">
+            {% if event.result == 'success' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container">
+              <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ event.result }}</span>
+            </span>
+            {% elif event.result == 'failure' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container">
+              <span class="w-1.5 h-1.5 rounded-full bg-error" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ event.result }}</span>
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container">
+              <span class="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ event.result }}</span>
+            </span>
+            {% endif %}
+          </td>
+          <td class="px-5 py-3.5"><span class="font-mono text-mono-sm text-on-surface-subtle-text">{{ event.correlation_id or '—' }}</span></td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="7" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay eventos registrados.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+  (function () {
+    const searchInput = document.getElementById('audit-search');
+    const moduleSelect = document.getElementById('audit-module');
+    const resultSelect = document.getElementById('audit-result');
+    const countLabel = document.getElementById('audit-count-label');
+    const rows = Array.from(document.querySelectorAll('.audit-row'));
+
+    function filterAudit() {
+      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      const mod = moduleSelect ? moduleSelect.value : '';
+      const res = resultSelect ? resultSelect.value : '';
+      let visible = 0;
+
+      rows.forEach(function (row) {
+        const matchQ = !q || (row.dataset.text || '').toLowerCase().includes(q);
+        const matchMod = !mod || row.dataset.module === mod;
+        const matchRes = !res || row.dataset.result === res;
+        const show = matchQ && matchMod && matchRes;
+        row.hidden = !show;
+        if (show) visible += 1;
+      });
+      if (countLabel) {
+        countLabel.textContent = visible + ' eventos registrados';
+      }
+    }
+
+    [searchInput, moduleSelect, resultSelect].forEach(function (el) {
+      if (el) {
+        el.addEventListener('input', filterAudit);
+        el.addEventListener('change', filterAudit);
+      }
+    });
+  })();
+</script>
 {% endblock %}

@@ -1,6 +1,109 @@
 {% extends 'base.html' %}
 {% block title %}Auditorías · Recursos{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Control y mejora</span><h1 class="h2 mb-1">Auditorías y planes de acción</h1><p class="text-muted mb-0">Hallazgos operativos, SST y seguimiento de compromisos.</p></div>{% if has_role('operaciones','sst') %}<a class="btn btn-primary" href="{{ url_for('resources.audit_create') }}"><i class="bi bi-plus-lg me-1"></i>Nueva auditoría</a>{% endif %}</div>
-<div class="row g-4">{% for audit in audits %}<div class="col-12 col-xl-6"><div class="card border-0 shadow-sm h-100"><div class="card-header bg-white d-flex justify-content-between gap-2"><div><div class="fw-semibold">{{ audit.audit_type|title }} · {{ audit.audit_date }}</div><div class="small text-muted">{{ audit.project_code or 'Auditoría transversal' }} · {{ audit.auditor_name or '—' }}</div></div><span class="status-pill status-{{ audit.status }}">{{ audit.status|title }}</span></div><div class="card-body"><p class="mb-3">{{ audit.findings or 'Sin hallazgos registrados.' }}</p><div class="small text-muted mb-2">Planes abiertos: <strong>{{ audit.open_actions }}</strong></div>{% for plan in plans_by_audit.get(audit.id, []) %}<div class="border rounded-3 p-2 mb-2"><div class="small fw-semibold">{{ plan.description }}</div><div class="d-flex justify-content-between align-items-center gap-2 mt-1"><span class="small text-muted">{{ plan.responsible_name or 'Sin responsable' }} · {{ plan.due_date or 'Sin fecha' }}</span>{% if has_role('operaciones','sst') %}<form method="post" action="{{ url_for('resources.action_plan_status', plan_id=plan.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-select form-select-sm" name="status" onchange="this.form.submit()"><option value="open" {% if plan.status == 'open' %}selected{% endif %}>Abierto</option><option value="in_progress" {% if plan.status == 'in_progress' %}selected{% endif %}>En curso</option><option value="completed" {% if plan.status == 'completed' %}selected{% endif %}>Completado</option><option value="overdue" {% if plan.status == 'overdue' %}selected{% endif %}>Vencido</option></select></form>{% endif %}</div></div>{% endfor %}{% if has_role('operaciones','sst') %}<form method="post" action="{{ url_for('resources.action_plan_create', audit_id=audit.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-2"><div class="col-12"><input class="form-control form-control-sm" name="description" placeholder="Nuevo plan de acción" required></div><div class="col-7"><select class="form-select form-select-sm" name="responsible_employee_id"><option value="">Responsable</option>{% for employee in employees %}<option value="{{ employee.id }}">{{ employee.name }}</option>{% endfor %}</select></div><div class="col-5"><input class="form-control form-control-sm" type="date" name="due_date"></div><div class="col-12"><button class="btn btn-sm btn-outline-primary" type="submit">Agregar plan</button></div></div></form>{% endif %}</div></div></div>{% else %}<div class="col-12"><div class="empty-state text-center text-muted py-5">No hay auditorías registradas.</div></div>{% endfor %}</div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTROL Y MEJORA</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Auditorías y planes de acción</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Hallazgos operativos, SST y seguimiento de compromisos.</p>
+  </div>
+  {% if has_role('operaciones','sst') %}
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="{{ url_for('resources.audit_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nueva auditoría</span>
+    </a>
+  </div>
+  {% endif %}
+</section>
+
+{% if audits %}
+<section class="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+  {% for audit in audits %}
+  <article class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-start justify-between gap-3">
+      <div class="flex flex-col gap-0.5">
+        <h2 class="font-title text-title-md text-on-surface">{{ audit.audit_type|title }} · <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ audit.audit_date }}</span></h2>
+        <span class="font-body text-body-sm text-on-surface-subtle-text">{{ audit.project_code or 'Auditoría transversal' }} · {{ audit.auditor_name or '—' }}</span>
+      </div>
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full {{ 'bg-success-container text-on-success-container' if audit.status == 'closed' else 'bg-warning-container text-on-warning-container' }} font-label text-label-sm shrink-0">
+        {{ audit.status|title }}
+      </span>
+    </div>
+
+    <div class="p-5 flex flex-col gap-4">
+      <p class="font-body text-body-md text-on-surface">{{ audit.findings or 'Sin hallazgos registrados.' }}</p>
+      <div class="font-label text-label-sm text-on-surface-subtle-text">Planes abiertos: <strong class="text-on-surface tabular-nums">{{ audit.open_actions }}</strong></div>
+
+      {% set audit_plans = plans_by_audit.get(audit.id, []) %}
+      {% if audit_plans %}
+      <div class="flex flex-col gap-2">
+        {% for plan in audit_plans %}
+        <div class="p-3 rounded border border-outline-subtle bg-surface-canvas flex flex-col gap-2">
+          <div class="font-label text-label-md text-on-surface">{{ plan.description }}</div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-body text-body-sm text-on-surface-subtle-text">{{ plan.responsible_name or 'Sin responsable' }} · {{ plan.due_date or 'Sin fecha' }}</span>
+            {% if has_role('operaciones','sst') %}
+            <form method="post" action="{{ url_for('resources.action_plan_status', plan_id=plan.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <select name="status" onchange="this.form.submit()" class="rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+                <option value="open" {% if plan.status == 'open' %}selected{% endif %}>Abierto</option>
+                <option value="in_progress" {% if plan.status == 'in_progress' %}selected{% endif %}>En curso</option>
+                <option value="completed" {% if plan.status == 'completed' %}selected{% endif %}>Completado</option>
+                <option value="overdue" {% if plan.status == 'overdue' %}selected{% endif %}>Vencido</option>
+              </select>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if has_role('operaciones','sst') %}
+      <form method="post" action="{{ url_for('resources.action_plan_create', audit_id=audit.id) }}" class="pt-3 border-t border-outline-subtle grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="sm:col-span-12">
+          <input name="description" required placeholder="Nuevo plan de acción" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        </div>
+        <div class="sm:col-span-7">
+          <select name="responsible_employee_id" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+            <option value="">Responsable</option>
+            {% for employee in employees %}
+            <option value="{{ employee.id }}">{{ employee.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="sm:col-span-5">
+          <input type="date" name="due_date" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        </div>
+        <div class="sm:col-span-12">
+          <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-primary/30 bg-surface text-primary hover:bg-primary-container font-label text-label-md transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+            <span>Agregar plan</span>
+          </button>
+        </div>
+      </form>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% else %}
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs py-20 px-6 flex flex-col items-center justify-center text-center gap-3">
+  <span class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-subtle text-on-surface-subtle-text">
+    <span class="material-symbols-outlined text-[24px]" aria-hidden="true">fact_check</span>
+  </span>
+  <div class="flex flex-col gap-1 max-w-md">
+    <span class="font-title text-title-md text-on-surface">No hay auditorías registradas</span>
+    <p class="font-body text-body-sm text-on-surface-subtle-text">Crea una auditoría interna o de campo para documentar hallazgos, responsables y fechas de cierre.</p>
+  </div>
+  {% if has_role('operaciones','sst') %}
+  <a href="{{ url_for('resources.audit_create') }}" class="mt-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+    <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">add</span>
+    <span class="font-label text-label-md">Programar primera auditoría</span>
+  </a>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}

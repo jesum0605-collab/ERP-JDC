@@ -1,18 +1,165 @@
 {% extends 'base.html' %}
 {% block title %}Centro administrativo{% endblock %}
 {% block content %}
-<div class="page-heading admin-heading">
-  <div><span class="eyebrow">Control del sistema</span><h1 class="h2 mb-1">Centro administrativo</h1><p class="text-muted mb-0">Accesos, seguridad, auditoría y estado general de la plataforma.</p></div>
-  <span class="status-pill status-active"><i class="bi bi-shield-check me-1"></i>Entorno protegido</span>
-</div>
-<div class="row g-3 admin-metrics mb-4">
-  <div class="col-6 col-xl-3"><div class="card admin-stat"><div class="metric-icon"><i class="bi bi-people"></i></div><span>Usuarios activos</span><strong>{{ stats.active_users }}</strong><small>{{ stats.inactive_users }} inactivos</small></div></div>
-  <div class="col-6 col-xl-3"><div class="card admin-stat"><div class="metric-icon"><i class="bi bi-person-badge"></i></div><span>Roles configurados</span><strong>{{ stats.roles }}</strong><small>perfiles de acceso</small></div></div>
-  <div class="col-6 col-xl-3"><div class="card admin-stat"><div class="metric-icon"><i class="bi bi-journal-check"></i></div><span>Eventos auditados</span><strong>{{ stats.audit_events }}</strong><small>historial protegido</small></div></div>
-  <div class="col-6 col-xl-3"><div class="card admin-stat"><div class="metric-icon"><i class="bi bi-key"></i></div><span>Contraseñas pendientes</span><strong>{{ stats.pending_passwords }}</strong><small>requieren actualización</small></div></div>
-</div>
-<div class="row g-3">
-  <div class="col-12 col-xl-7"><div class="card h-100"><div class="card-header d-flex justify-content-between"><h2 class="h6 mb-0">Actividad reciente</h2><a href="{{ url_for('admin.audit_list') }}" class="small">Ver auditoría</a></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Fecha</th><th>Actor</th><th>Acción</th><th>Resultado</th></tr></thead><tbody>{% for event in recent_events %}<tr><td class="small text-muted">{{ event.created_at }}</td><td>{{ event.actor_name or 'Sistema' }}</td><td><span class="fw-semibold">{{ event.action }}</span><div class="small text-muted">{{ event.module }}</div></td><td><span class="status-pill status-{{ 'active' if event.result == 'success' else 'blocked' }}">{{ event.result }}</span></td></tr>{% else %}<tr><td colspan="4" class="text-center py-4 text-muted">No hay eventos registrados.</td></tr>{% endfor %}</tbody></table></div></div></div>
-  <div class="col-12 col-xl-5"><div class="card h-100"><div class="card-header"><h2 class="h6 mb-0">Administración rápida</h2></div><div class="list-group list-group-flush admin-actions"><a class="list-group-item list-group-item-action" href="{{ url_for('admin.users_list') }}"><i class="bi bi-people"></i><span><strong>Usuarios y roles</strong><small>Gestionar accesos y credenciales</small></span><i class="bi bi-chevron-right"></i></a><a class="list-group-item list-group-item-action" href="{{ url_for('admin.audit_list') }}"><i class="bi bi-shield-check"></i><span><strong>Auditoría</strong><small>Consultar operaciones sensibles</small></span><i class="bi bi-chevron-right"></i></a><a class="list-group-item list-group-item-action" href="{{ url_for('documents.index') }}"><i class="bi bi-file-earmark-text"></i><span><strong>Documentos</strong><small>Plantillas y documentos generados</small></span><i class="bi bi-chevron-right"></i></a></div></div></div>
-</div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTROL DEL SISTEMA</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Centro administrativo</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Accesos, seguridad, auditoría y estado general de la plataforma.</p>
+  </div>
+  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-success-container text-on-success-container shrink-0 w-fit">
+    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">verified_user</span>
+    <span class="font-label text-label-sm">Entorno protegido</span>
+  </span>
+</section>
+
+<section aria-label="Estado del sistema" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-center gap-3 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-primary-container text-primary shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">group</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">USUARIOS ACTIVOS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ stats.active_users }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted tabular-nums">{{ stats.inactive_users }} inactivos</span>
+    </div>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-center gap-3 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-info-container text-info shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">admin_panel_settings</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">ROLES CONFIGURADOS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ stats.roles }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted">perfiles de acceso</span>
+    </div>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-center gap-3 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-success-container text-success shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">fact_check</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">EVENTOS AUDITADOS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ stats.audit_events }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted">historial protegido</span>
+    </div>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-center gap-3 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-warning-container text-warning shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">key</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">CONTRASEÑAS PENDIENTES</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ stats.pending_passwords }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted">requieren actualización</span>
+    </div>
+  </article>
+</section>
+
+<section class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+  <div class="lg:col-span-2 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-4">
+      <h2 class="font-headline text-headline-md text-on-surface">Actividad reciente</h2>
+      <a href="{{ url_for('admin.audit_list') }}" class="text-label-md font-label text-primary hover:text-primary-hover shrink-0">Ver auditoría</a>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">FECHA</th>
+            <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted">ACTOR</th>
+            <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted">ACCIÓN</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">RESULTADO</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for event in recent_events %}
+          <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+            <td class="px-4 py-3"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums whitespace-nowrap">{{ (event.created_at or '')[:16]|replace('T',' ') }}</span></td>
+            <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">{{ event.actor_name or 'Sistema' }}</span></td>
+            <td class="px-3 py-3">
+              <div class="flex flex-col">
+                <span class="font-mono text-mono-sm text-on-surface">{{ event.action }}</span>
+                <span class="font-body text-body-sm text-on-surface-subtle-text">{{ {'users':'Usuarios','accounting':'Contabilidad','payroll':'Nómina','rrhh':'RR.HH.','documents':'Documentos','system':'Sistema','security':'Seguridad','projects':'Proyectos','sst':'SST'}.get(event.module, event.module) }}</span>
+              </div>
+            </td>
+            <td class="px-4 py-3 text-right whitespace-nowrap">
+              {% if event.result == 'success' %}
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container shrink-0">
+                <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+                <span class="font-label text-label-sm">Exitoso</span>
+              </span>
+              {% elif event.result == 'rejected' %}
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container shrink-0">
+                <span class="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true"></span>
+                <span class="font-label text-label-sm">Rechazado</span>
+              </span>
+              {% else %}
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container shrink-0">
+                <span class="w-1.5 h-1.5 rounded-full bg-error" aria-hidden="true"></span>
+                <span class="font-label text-label-sm">{{ {'failure':'Error'}.get(event.result, event.result) }}</span>
+              </span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="4" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay eventos registrados.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="lg:col-span-1 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <div class="px-5 py-4 border-b border-outline-subtle">
+      <h2 class="font-headline text-headline-md text-on-surface">Administración rápida</h2>
+    </div>
+    <div class="p-4 flex flex-col gap-3">
+      <a href="{{ url_for('admin.users_list') }}" class="p-3.5 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle transition-colors duration-state-change flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="inline-flex items-center justify-center w-9 h-9 rounded bg-primary-container text-primary shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">manage_accounts</span>
+          </span>
+          <div class="flex flex-col min-w-0">
+            <span class="font-label text-label-lg text-on-surface">Usuarios y roles</span>
+            <span class="font-body text-body-sm text-on-surface-subtle-text">Gestionar accesos y credenciales</span>
+          </div>
+        </div>
+        <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text shrink-0" aria-hidden="true">chevron_right</span>
+      </a>
+
+      <a href="{{ url_for('admin.audit_list') }}" class="p-3.5 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle transition-colors duration-state-change flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="inline-flex items-center justify-center w-9 h-9 rounded bg-info-container text-info shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">policy</span>
+          </span>
+          <div class="flex flex-col min-w-0">
+            <span class="font-label text-label-lg text-on-surface">Auditoría</span>
+            <span class="font-body text-body-sm text-on-surface-subtle-text">Consultar operaciones sensibles</span>
+          </div>
+        </div>
+        <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text shrink-0" aria-hidden="true">chevron_right</span>
+      </a>
+
+      <a href="{{ url_for('documents.index') }}" class="p-3.5 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle transition-colors duration-state-change flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="inline-flex items-center justify-center w-9 h-9 rounded bg-success-container text-success shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+          </span>
+          <div class="flex flex-col min-w-0">
+            <span class="font-label text-label-lg text-on-surface">Documentos</span>
+            <span class="font-body text-body-sm text-on-surface-subtle-text">Plantillas y documentos generados</span>
+          </div>
+        </div>
+        <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text shrink-0" aria-hidden="true">chevron_right</span>
+      </a>
+    </div>
+  </div>
+</section>
 {% endblock %}

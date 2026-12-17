@@ -1,13 +1,33 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-jardines}
+      POSTGRES_USER: ${POSTGRES_USER:-jardines}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia-esta-clave-pg}
+    volumes:
+      - erp_pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-jardines} -d ${POSTGRES_DB:-jardines}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   erp:
     build: .
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "5000:5000"
     env_file:
       - .env
     environment:
-      DATABASE: /app/instance/jardines.db
+      DATABASE_URL: postgresql://${POSTGRES_USER:-jardines}:${POSTGRES_PASSWORD:-cambia-esta-clave-pg}@postgres:5432/${POSTGRES_DB:-jardines}
       FLASK_DEBUG: "0"
     volumes:
       - erp_instance:/app/instance
@@ -18,4 +38,5 @@ services:
       retries: 3
 
 volumes:
+  erp_pgdata:
   erp_instance:

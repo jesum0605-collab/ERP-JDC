@@ -1,6 +1,42 @@
 {% extends 'base.html' %}
 {% block title %}Paneles de conductores{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Operación</span><h1 class="h2 mb-1">Paneles de conductores</h1><p class="text-muted mb-0">Selecciona el conductor que deseas consultar o administrar.</p></div></div>
-<div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Conductores activos</h2></div><div class="list-group list-group-flush">{% for driver in drivers %}<a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" href="{{ url_for('main.driver_dashboard', driver_employee_id=driver.id) }}"><span><strong>{{ driver.name }}</strong><small class="d-block text-muted"><code>{{ driver.identification_number }}</code> · {{ driver.position or 'Conductor' }}</small></span><i class="bi bi-arrow-right"></i></a>{% else %}<div class="p-4 text-muted">No hay conductores activos registrados.</div>{% endfor %}</div></div>
+<section class="flex flex-col gap-1">
+  <span class="font-label text-label-sm uppercase text-primary">OPERACIÓN</span>
+  <h1 class="font-headline text-headline-lg text-on-surface text-balance">Paneles de conductores</h1>
+  <p class="font-body text-body-md text-on-surface-muted">Selecciona el conductor que deseas consultar o administrar.</p>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+    <h2 class="font-headline text-headline-md text-on-surface">Conductores activos</h2>
+    <span class="font-label text-label-sm text-on-surface-subtle-text tabular-nums">{{ drivers|length }} habilitado{{ '' if drivers|length == 1 else 's' }}</span>
+  </div>
+
+  <ul class="divide-y divide-outline-subtle">
+    {% for driver in drivers %}
+    <li>
+      <a href="{{ url_for('main.driver_dashboard', driver_employee_id=driver.id) }}" class="p-5 flex items-center justify-between gap-4 hover:bg-surface-subtle/60 transition-colors duration-state-change">
+        <div class="flex items-center gap-4 min-w-0">
+          <span class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary-container text-on-primary-container shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">local_shipping</span>
+          </span>
+          <div class="flex flex-col gap-1 min-w-0">
+            <span class="font-label text-label-lg text-on-surface">{{ driver.name }}</span>
+            <div class="flex items-center gap-2">
+              <span class="inline-flex items-center px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle text-on-surface-muted">
+                <code class="font-mono text-mono-sm tabular-nums">{{ driver.identification_number }}</code>
+              </span>
+              <span class="font-body text-body-sm text-on-surface-subtle-text">{{ driver.position or 'Conductor' }}</span>
+            </div>
+          </div>
+        </div>
+        <span class="material-symbols-outlined text-[20px] text-on-surface-subtle-text shrink-0" aria-hidden="true">arrow_forward</span>
+      </a>
+    </li>
+    {% else %}
+    <li class="p-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay conductores activos registrados.</li>
+    {% endfor %}
+  </ul>
+</section>
 {% endblock %}

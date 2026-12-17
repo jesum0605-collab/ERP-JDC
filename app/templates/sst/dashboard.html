@@ -1,8 +1,300 @@
 {% extends 'base.html' %}
-{% block title %}SST / HSE · Dashboard{% endblock %}
+{% block title %}Panel SST / HSE{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Seguridad y salud en el trabajo</span><h1 class="h2 mb-1">Dashboard SST / HSE</h1><p class="text-muted mb-0">Cumplimiento, incidentes y eventos recibidos desde campo.</p></div>{% if has_role('sst','operaciones') %}<div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-danger" href="{{ url_for('sst.incident_create') }}"><i class="bi bi-exclamation-triangle me-1"></i>Reportar incidente</a><a class="btn btn-primary" href="{{ url_for('sst.inspection_create') }}"><i class="bi bi-clipboard2-check me-1"></i>Nueva inspección</a></div>{% endif %}</div>
-<div class="row g-3 mb-4"><div class="col-6 col-xl-3"><a class="metric-card text-decoration-none" href="{{ url_for('resources.audits_list') }}"><div class="metric-icon bg-teal"><i class="bi bi-clipboard2-check"></i></div><div><div class="metric-label">Cumplimiento</div><div class="metric-value">{{ data.compliance_percent }}%</div><div class="metric-note">promedio de inspecciones</div></div></a></div><div class="col-6 col-xl-3"><a class="metric-card text-decoration-none" href="{{ url_for('sst.dashboard') }}#incidentes"><div class="metric-icon bg-orange"><i class="bi bi-exclamation-triangle"></i></div><div><div class="metric-label">Incidentes abiertos</div><div class="metric-value">{{ data.open_incidents }}</div><div class="metric-note">requieren seguimiento</div></div></a></div><div class="col-6 col-xl-3"><a class="metric-card text-decoration-none" href="{{ url_for('sst.dashboard') }}#telemetria"><div class="metric-icon bg-red"><i class="bi bi-broadcast-pin"></i></div><div><div class="metric-label">Eventos críticos</div><div class="metric-value">{{ data.critical_events_30d }}</div><div class="metric-note">últimos 30 días</div></div></a></div><div class="col-6 col-xl-3"><a class="metric-card text-decoration-none" href="{{ url_for('sst.dashboard') }}#inspecciones"><div class="metric-icon bg-blue"><i class="bi bi-calendar2-check"></i></div><div><div class="metric-label">Inspecciones</div><div class="metric-value">{{ data.inspections_30d }}</div><div class="metric-note">últimos 30 días</div></div></a></div></div>
-<div class="row g-4 mb-4"><div class="col-12 col-xl-6" id="inspecciones"><div class="card border-0 shadow-sm h-100"><div class="card-header bg-white"><h2 class="h5 mb-0">Inspecciones recientes</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Fecha</th><th>Proyecto</th><th>Cumplimiento</th><th>Estado</th></tr></thead><tbody>{% for inspection in data.recent_inspections %}<tr><td>{{ inspection.inspection_date }}</td><td>{{ inspection.project_code or 'Transversal' }}</td><td class="fw-semibold">{{ inspection.compliance_percent }}%</td><td><span class="status-pill status-{{ inspection.status }}">{{ inspection.status|title }}</span></td></tr>{% else %}<tr><td colspan="4" class="text-center text-muted py-4">Sin inspecciones registradas.</td></tr>{% endfor %}</tbody></table></div></div></div><div class="col-12 col-xl-6" id="incidentes"><div class="card border-0 shadow-sm h-100"><div class="card-header bg-white"><h2 class="h5 mb-0">Novedades recientes</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Fecha</th><th>Tipo</th><th>Prioridad</th><th>Estado</th></tr></thead><tbody>{% for incident in data.recent_incidents %}<tr><td>{{ incident.occurred_at }}</td><td>{{ report_types.get(incident.report_type, incident.report_type|replace('_',' ')|title) }}</td><td><span class="severity severity-{{ incident.severity }}">{{ incident.severity }}</span></td><td>{% if has_role('sst','operaciones','coordinador_operativo','admin','gerencia') %}<form method="post" action="{{ url_for('sst.incident_status', incident_id=incident.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-select form-select-sm" name="status" onchange="this.form.submit()"><option value="open" {% if incident.status == 'open' %}selected{% endif %}>Abierto</option><option value="investigating" {% if incident.status == 'investigating' %}selected{% endif %}>En investigación</option><option value="closed" {% if incident.status == 'closed' %}selected{% endif %}>Cerrado</option></select></form>{% else %}<span class="status-pill status-{{ incident.status }}">{{ incident.status|replace('_',' ')|title }}</span>{% endif %}</td></tr>{% else %}<tr><td colspan="4" class="text-center text-muted py-4">Sin novedades registradas.</td></tr>{% endfor %}</tbody></table></div></div></div></div>
-<div class="card border-0 shadow-sm" id="telemetria"><div class="card-header bg-white"><h2 class="h5 mb-0">Eventos de telemetría en vivo</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Origen</th><th>Evento</th><th>Severidad</th><th>Ocurrió</th><th>Recibido</th></tr></thead><tbody>{% for event in data.recent_events %}<tr><td>{{ event.source_type }}{% if event.device_id %}<div class="small text-muted">{{ event.device_id }}</div>{% endif %}</td><td class="fw-semibold">{{ event.event_type }}</td><td><span class="severity severity-{{ event.severity }}">{{ event.severity }}</span></td><td>{{ event.occurred_at }}</td><td>{{ event.received_at }}</td></tr>{% else %}<tr><td colspan="5" class="text-center text-muted py-5">No se han recibido eventos de campo todavía.</td></tr>{% endfor %}</tbody></table></div></div>
+{% set severity_labels = {'critical': 'Crítica', 'high': 'Alta', 'medium': 'Media', 'low': 'Baja', 'info': 'Informativa'} %}
+{% set sst_status_labels = {'completed': 'Completada', 'open': 'Abierto', 'investigating': 'En investigación', 'closed': 'Cerrado', 'pending': 'Pendiente'} %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">SEGURIDAD Y SALUD EN EL TRABAJO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Panel SST / HSE</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Cumplimiento, incidentes y eventos recibidos desde campo.</p>
+  </div>
+  {% if has_role('sst','operaciones') %}
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="{{ url_for('sst.incident_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px] text-error" aria-hidden="true">warning</span>
+      <span class="font-label text-label-lg">Reportar incidente</span>
+    </a>
+    <a href="{{ url_for('sst.inspection_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">fact_check</span>
+      <span class="font-label text-label-lg">Nueva inspección</span>
+    </a>
+  </div>
+  {% endif %}
+</section>
+
+<section aria-label="Indicadores SST" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+  <a href="{{ url_for('resources.audits_list') }}" class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs hover:border-primary/40 transition-colors flex items-center gap-4 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-primary-container text-primary shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">verified_user</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">CUMPLIMIENTO</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ data.compliance_percent }}%</span>
+      <span class="font-body text-body-sm text-on-surface-muted">promedio de inspecciones</span>
+    </div>
+  </a>
+
+  <a href="{{ url_for('sst.dashboard') }}#incidentes" class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs hover:border-warning/40 transition-colors flex items-center gap-4 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-warning-container text-warning shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">report_problem</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">INCIDENTES ABIERTOS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ data.open_incidents }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted">requieren seguimiento</span>
+    </div>
+  </a>
+
+  <a href="{{ url_for('sst.dashboard') }}#telemetria" class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs hover:border-error/40 transition-colors flex items-center gap-4 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-error-container text-error shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">sensors</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">EVENTOS CRÍTICOS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ data.critical_events_30d }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted">últimos 30 días</span>
+    </div>
+  </a>
+
+  <a href="{{ url_for('sst.dashboard') }}#inspecciones" class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs hover:border-info/40 transition-colors flex items-center gap-4 h-full">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-info-container text-info shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">assignment_turned_in</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">INSPECCIONES</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ data.inspections_30d }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted">últimos 30 días</span>
+    </div>
+  </a>
+</section>
+
+<!-- Validación SST: Incapacidades pendientes -->
+<section id="validaciones-sst" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+  <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-2">
+    <div>
+      <h2 class="font-headline text-title-md text-on-surface">Incapacidades por validar ({{ data.pending_incapacities|length }})</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Asistente Administrativo/a sube el documento soporte; SST valida o rechaza la incapacidad.</p>
+    </div>
+    <span class="px-2.5 py-0.5 rounded-full {{ 'bg-warning-container text-on-warning-container' if data.pending_incapacities else 'bg-success-container text-on-success-container' }} font-label text-label-sm">
+      {{ data.pending_incapacities|length }} pendientes
+    </span>
+  </div>
+  <div class="divide-y divide-outline-subtle">
+    {% for inc in data.pending_incapacities %}
+    <div class="p-4 flex flex-col gap-2.5">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <div class="font-label text-label-md text-on-surface">{{ inc.employee_name }} <span class="font-mono text-mono-sm text-on-surface-subtle-text">({{ inc.identification_number }})</span></div>
+          <div class="font-body text-body-sm text-on-surface-muted">{{ inc.event_date }} · {{ inc.notes or 'Incapacidad reportada' }}</div>
+        </div>
+        {% if inc.support_stored_name %}
+        <a href="{{ url_for('hr.download_support', stored_name=inc.support_stored_name) }}" target="_blank"
+           class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary-container text-on-primary-container font-label text-label-sm hover:opacity-90 shrink-0">
+          <span class="material-symbols-outlined text-[15px]">attach_file</span>
+          <span>Ver soporte</span>
+        </a>
+        {% else %}
+        <span class="px-2 py-0.5 rounded bg-warning-container text-on-warning-container font-label text-label-sm shrink-0">Sin soporte</span>
+        {% endif %}
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        {% if can_upload_support %}
+        <form method="post" enctype="multipart/form-data"
+              action="{{ url_for('attendance.upload_support', record_id=inc.id) if inc.origin == 'attendance' else url_for('hr.cutoff_novelty_upload_support', novelty_id=inc.id) }}"
+              class="flex flex-wrap items-center gap-1.5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('sst.dashboard') }}#validaciones-sst">
+          <input type="file" name="support_file" accept=".pdf,.png,.jpg,.jpeg,.webp" required class="text-[12px] text-on-surface-muted max-w-[200px]">
+          <button type="submit" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm text-on-surface">
+            Subir soporte
+          </button>
+        </form>
+        {% endif %}
+
+        {% if can_validate_incapacity %}
+        <div class="flex items-center gap-1.5">
+          {% if inc.origin == 'attendance' %}
+          <form method="post" action="{{ url_for('attendance.validate_record', record_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('sst.dashboard') }}#validaciones-sst">
+            <input type="hidden" name="decision" value="validated">
+            <button type="submit" class="px-3 py-1 rounded bg-success text-on-primary hover:opacity-90 font-label text-label-sm">Validar</button>
+          </form>
+          <form method="post" action="{{ url_for('attendance.validate_record', record_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('sst.dashboard') }}#validaciones-sst">
+            <input type="hidden" name="decision" value="rejected">
+            <button type="submit" class="px-3 py-1 rounded border border-error text-error hover:bg-error-container font-label text-label-sm">Rechazar</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('sst.dashboard') }}#validaciones-sst">
+            <input type="hidden" name="status" value="approved">
+            <button type="submit" class="px-3 py-1 rounded bg-success text-on-primary hover:opacity-90 font-label text-label-sm">Validar</button>
+          </form>
+          <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('sst.dashboard') }}#validaciones-sst">
+            <input type="hidden" name="status" value="rejected">
+            <button type="submit" class="px-3 py-1 rounded border border-error text-error hover:bg-error-container font-label text-label-sm">Rechazar</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="p-6 text-center font-body text-body-sm text-on-surface-muted">No hay incapacidades pendientes de validación.</div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+  <div id="inspecciones" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+      <h2 class="font-headline text-headline-md text-on-surface">Inspecciones recientes</h2>
+      <span class="font-label text-label-sm text-on-surface-subtle-text">Últimos 30 días</span>
+    </div>
+    <div class="overflow-x-auto flex-1 flex flex-col">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted">FECHA</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">PROYECTO</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">CUMPLIMIENTO</th>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted text-right">ESTADO</th>
+          </tr>
+        </thead>
+        {% if data.recent_inspections %}
+        <tbody class="divide-y divide-outline-subtle">
+          {% for inspection in data.recent_inspections %}
+          <tr class="bg-surface hover:bg-surface-subtle/60">
+            <td class="px-5 py-3 font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ inspection.inspection_date }}</td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface">{{ inspection.project_code or 'Transversal' }}</td>
+            <td class="px-4 py-3 font-mono text-mono-sm font-semibold text-primary tabular-nums">{{ inspection.compliance_percent }}%</td>
+            <td class="px-5 py-3 text-right">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">{{ sst_status_labels.get(inspection.status, inspection.status|title) }}</span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        {% endif %}
+      </table>
+      {% if not data.recent_inspections %}
+      <div class="flex-1 py-10 px-6 flex flex-col items-center justify-center text-center gap-2">
+        <span class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-subtle text-on-surface-subtle-text">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fact_check</span>
+        </span>
+        <span class="font-label text-label-lg text-on-surface">Sin inspecciones registradas</span>
+        <p class="font-body text-body-sm text-on-surface-subtle-text">Crea una nueva inspección para iniciar el seguimiento de cumplimiento en obra.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div id="incidentes" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+      <h2 class="font-headline text-headline-md text-on-surface">Novedades recientes</h2>
+      <span class="font-label text-label-sm text-on-surface-subtle-text">Incidentes y reportes</span>
+    </div>
+    <div class="overflow-x-auto flex-1 flex flex-col">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted">FECHA</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">TIPO</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">PRIORIDAD</th>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted text-right">ESTADO</th>
+          </tr>
+        </thead>
+        {% if data.recent_incidents %}
+        <tbody class="divide-y divide-outline-subtle">
+          {% for incident in data.recent_incidents %}
+          <tr class="bg-surface hover:bg-surface-subtle/60">
+            <td class="px-5 py-3 font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ (incident.occurred_at or '')[:16]|replace('T',' ') }}</td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface">{{ report_types.get(incident.report_type, incident.report_type|replace('_',' ')|title) }}</td>
+            <td class="px-4 py-3">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full {{ 'bg-error-container text-on-error-container' if incident.severity in ['critical','high'] else 'bg-warning-container text-on-warning-container' if incident.severity == 'medium' else 'bg-info-container text-on-info-container' }} font-label text-label-sm">{{ severity_labels.get(incident.severity, incident.severity|title) }}</span>
+            </td>
+            <td class="px-5 py-3 text-right">
+              {% if has_role('sst','operaciones','coordinador_operativo','admin','gerencia') %}
+              <form method="post" action="{{ url_for('sst.incident_status', incident_id=incident.id) }}" class="inline-block">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <select name="status" onchange="this.form.submit()" class="rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+                  <option value="open" {% if incident.status == 'open' %}selected{% endif %}>Abierto</option>
+                  <option value="investigating" {% if incident.status == 'investigating' %}selected{% endif %}>En investigación</option>
+                  <option value="closed" {% if incident.status == 'closed' %}selected{% endif %}>Cerrado</option>
+                </select>
+              </form>
+              {% else %}
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm">{{ sst_status_labels.get(incident.status, incident.status|replace('_',' ')|title) }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        {% endif %}
+      </table>
+      {% if not data.recent_incidents %}
+      <div class="flex-1 py-10 px-6 flex flex-col items-center justify-center text-center gap-2">
+        <span class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-subtle text-on-surface-subtle-text">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">shield</span>
+        </span>
+        <span class="font-label text-label-lg text-on-surface">Sin novedades registradas</span>
+        <p class="font-body text-body-sm text-on-surface-subtle-text">No hay incidentes ni condiciones inseguras reportadas en este periodo.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section id="telemetria" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
+    <h2 class="font-headline text-headline-md text-on-surface">Eventos de telemetría en vivo</h2>
+    <span class="font-label text-label-sm text-on-surface-subtle-text">Canal de campo</span>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted">ORIGEN</th>
+          <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">EVENTO</th>
+          <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">SEVERIDAD</th>
+          <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">OCURRIÓ</th>
+          <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted text-right">RECIBIDO</th>
+        </tr>
+      </thead>
+      {% if data.recent_events %}
+      <tbody class="divide-y divide-outline-subtle">
+        {% for event in data.recent_events %}
+        <tr class="bg-surface hover:bg-surface-subtle/60">
+          <td class="px-5 py-3">
+            <div class="font-label text-label-md text-on-surface">{{ event.source_type }}</div>
+            {% if event.device_id %}<div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ event.device_id }}</div>{% endif %}
+          </td>
+          <td class="px-4 py-3 font-label text-label-md text-on-surface">{{ event.event_type }}</td>
+          <td class="px-4 py-3">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full {{ 'bg-error-container text-on-error-container' if event.severity in ['critical','high'] else 'bg-warning-container text-on-warning-container' if event.severity == 'medium' else 'bg-info-container text-on-info-container' }} font-label text-label-sm">{{ severity_labels.get(event.severity, event.severity|title) }}</span>
+          </td>
+          <td class="px-4 py-3 font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ event.occurred_at }}</td>
+          <td class="px-5 py-3 text-right font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ event.received_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endif %}
+    </table>
+    {% if not data.recent_events %}
+    <div class="py-10 px-6 flex flex-col items-center justify-center text-center gap-2">
+      <span class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-surface-subtle text-on-surface-subtle-text">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">sensors</span>
+      </span>
+      <span class="font-label text-label-lg text-on-surface">No se han recibido eventos de campo todavía</span>
+      <p class="font-body text-body-sm text-on-surface-subtle-text">Los registros enviados desde el panel móvil o cuadrillas aparecerán aquí en tiempo real.</p>
+    </div>
+    {% endif %}
+  </div>
+</section>
 {% endblock %}

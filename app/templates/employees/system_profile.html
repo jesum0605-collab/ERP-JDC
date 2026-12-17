@@ -1,6 +1,59 @@
 {% extends 'base.html' %}
 {% block title %}Mi perfil{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Cuenta del sistema</span><h1 class="h2 mb-1">Mi perfil</h1><p class="text-muted mb-0">Datos de acceso y administración.</p></div><a class="btn btn-outline-primary" href="{{ url_for('auth.change_password') }}">Cambiar contraseña</a></div>
-<div class="row g-3"><div class="col-12 col-lg-7"><div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Información del usuario</h2></div><div class="card-body"><dl class="row mb-0"><dt class="col-sm-4">Nombre</dt><dd class="col-sm-8">{{ user.full_name }}</dd><dt class="col-sm-4">Usuario</dt><dd class="col-sm-8"><code>{{ user.username }}</code></dd><dt class="col-sm-4">Correo</dt><dd class="col-sm-8">{{ user.email or 'No registrado' }}</dd><dt class="col-sm-4">Tipo de cuenta</dt><dd class="col-sm-8">Administrador del sistema</dd></dl></div></div></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CUENTA DEL SISTEMA</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Mi perfil</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Datos de acceso y administración.</p>
+  </div>
+  <div class="flex items-center gap-3">
+    <a href="{{ url_for('auth.change_password') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">key</span>
+      <span class="font-label text-label-lg">Cambiar contraseña</span>
+    </a>
+  </div>
+</section>
+
+{% set parts = (user.full_name or 'US').split() %}
+{% set initials = ((parts[0][0] if parts else 'U') ~ (parts[1][0] if parts|length > 1 else ''))|upper %}
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden max-w-2xl">
+  <div class="px-5 py-4 border-b border-outline-subtle flex items-center gap-3">
+    <div class="w-10 h-10 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+      <span class="font-title text-title-md">{{ initials }}</span>
+    </div>
+    <div class="flex flex-col">
+      <h2 class="font-headline text-headline-md text-on-surface">Información del usuario</h2>
+      <span class="font-body text-body-sm text-on-surface-subtle-text">Credenciales verificadas en la plataforma</span>
+    </div>
+  </div>
+
+  <dl class="divide-y divide-outline-subtle">
+    <div class="px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+      <dt class="font-label text-label-md text-on-surface-muted">Nombre</dt>
+      <dd class="sm:col-span-2 font-label text-label-lg text-on-surface">{{ user.full_name }}</dd>
+    </div>
+    <div class="px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+      <dt class="font-label text-label-md text-on-surface-muted">Usuario</dt>
+      <dd class="sm:col-span-2">
+        <span class="inline-flex items-center px-2.5 py-0.5 rounded bg-surface-subtle border border-outline-subtle">
+          <code class="font-mono text-mono-sm text-on-surface">{{ user.username }}</code>
+        </span>
+      </dd>
+    </div>
+    <div class="px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+      <dt class="font-label text-label-md text-on-surface-muted">Correo</dt>
+      <dd class="sm:col-span-2 font-body text-body-md text-on-surface">{{ user.email or 'No registrado' }}</dd>
+    </div>
+    <div class="px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+      <dt class="font-label text-label-md text-on-surface-muted">Tipo de cuenta</dt>
+      <dd class="sm:col-span-2">
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container">
+          <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+          <span class="font-label text-label-sm">Administrador del sistema</span>
+        </span>
+      </dd>
+    </div>
+  </dl>
+</section>
 {% endblock %}

@@ -1,75 +1,107 @@
 {% extends 'base.html' %}
 {% block title %}Integración contable{% endblock %}
 {% block content %}
-<div class="page-heading">
-  <div>
-    <span class="eyebrow">Contabilidad</span>
-    <h1 class="h2 mb-1">Integración contable y comprobantes</h1>
-    <p class="text-muted mb-0">Causación de nómina, costos operativos, partida doble y exportación CSV.</p>
+<section class="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTABILIDAD</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Integración contable y comprobantes</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Causación de nómina, costos operativos, partida doble y exportación CSV.</p>
   </div>
-  <div class="d-flex flex-wrap gap-2">
-    <a class="btn btn-outline-secondary" href="{{ url_for('accounting.accounts_list') }}"><i class="bi bi-journal-bookmark me-1"></i>Plan de cuentas</a>
-    <a class="btn btn-outline-primary" href="{{ url_for('accounting.export_all_csv') }}"><i class="bi bi-filetype-csv me-1"></i>Exportar contabilizados</a>
-    <a class="btn btn-primary" href="{{ url_for('accounting.entry_create') }}"><i class="bi bi-plus-lg me-1"></i>Nuevo comprobante</a>
+  <div class="flex flex-wrap items-center gap-2.5">
+    <a href="{{ url_for('accounting.accounts_list') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+      <span class="material-symbols-outlined text-[17px] text-on-surface-muted" aria-hidden="true">list_alt</span>
+      <span class="font-label text-label-md">Plan de cuentas</span>
+    </a>
+    <a href="{{ url_for('accounting.reports') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+      <span class="material-symbols-outlined text-[17px] text-on-surface-muted" aria-hidden="true">picture_as_pdf</span>
+      <span class="font-label text-label-md">Reportes y PDF</span>
+    </a>
+    <a href="{{ url_for('accounting.export_all_csv') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded bg-primary-container text-on-primary-container border border-primary/20 hover:bg-emerald-tint transition-colors duration-state-change">
+      <span class="material-symbols-outlined text-[17px]" aria-hidden="true">download</span>
+      <span class="font-label text-label-md">Exportar contabilizados</span>
+    </a>
+    <a href="{{ url_for('accounting.entry_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nuevo comprobante</span>
+    </a>
   </div>
-</div>
+</section>
 
-<div class="row g-3 mb-4">
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Borradores</div><div class="metric-value">{{ summary.draft_count or 0 }}</div></div></div>
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Contabilizados</div><div class="metric-value">{{ summary.posted_count or 0 }}</div></div></div>
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Exportados</div><div class="metric-value">{{ summary.exported_count or 0 }}</div></div></div>
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Total causado</div><div class="metric-value">${{ '{:,.0f}'.format(summary.posted_debit or 0) }}</div></div></div>
-</div>
+<section aria-label="Resumen contable" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+  <article class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col justify-between gap-2 h-full">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">BORRADORES</span>
+    <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ summary.draft_count or 0 }}</span>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col justify-between gap-2 h-full">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">CONTABILIZADOS</span>
+    <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ summary.posted_count or 0 }}</span>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col justify-between gap-2 h-full">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">EXPORTADOS</span>
+    <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ summary.exported_count or 0 }}</span>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col justify-between gap-2 h-full">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">TOTAL CAUSADO</span>
+    <span class="font-kpi text-kpi-value text-on-surface tabular-nums">${{ '{:,.0f}'.format(summary.posted_debit or 0) }}</span>
+  </article>
+</section>
 
 {% if pending_payrolls or pending_movements or pending_maintenances %}
-<div class="card border-0 shadow-sm mb-4">
-  <div class="card-header bg-white d-flex justify-content-between align-items-center">
-    <h2 class="h5 mb-0">Pendientes por causar</h2>
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+    <h2 class="font-headline text-headline-md text-on-surface">Pendientes por causar</h2>
     {% if pending_movements or pending_maintenances %}
     <form method="post" action="{{ url_for('accounting.generate_operational_entries') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-sm btn-outline-primary">Causar operación ({{ pending_movements + pending_maintenances }})</button>
+      <button type="submit" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded bg-primary-container text-on-primary-container border border-primary/20 hover:bg-emerald-tint transition-colors duration-state-change">
+        <span class="font-label text-label-md">Causar operación ({{ pending_movements + pending_maintenances }})</span>
+      </button>
     </form>
     {% endif %}
   </div>
-  <div class="card-body">
+  <div class="p-4 flex flex-col gap-3">
     {% if pending_payrolls %}
-    <div class="d-flex flex-column gap-2">
-      {% for period in pending_payrolls %}
-      <div class="d-flex flex-wrap justify-content-between align-items-center border rounded p-2">
-        <div>
-          <strong>Nómina {{ period.period_start }} → {{ period.period_end }}</strong>
-          <span class="badge text-bg-light ms-2">{{ period.status }}</span>
-        </div>
-        <form method="post" action="{{ url_for('accounting.generate_from_payroll', period_id=period.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn-sm btn-primary">Generar comprobante de nómina</button>
-        </form>
+    {% for period in pending_payrolls %}
+    <div class="px-4 py-3 rounded border border-outline-subtle bg-surface-canvas flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="font-label text-label-lg text-on-surface tabular-nums">Nómina {{ period.period_start }} → {{ period.period_end }}</span>
+        <span class="inline-flex items-center px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle text-on-surface-muted font-mono text-mono-sm">
+          {{ {'draft':'Borrador','calculated':'Calculado','paid':'Pagado','closed':'Cerrado'}.get(period.status, period.status) }}
+        </span>
       </div>
-      {% endfor %}
+      <form method="post" action="{{ url_for('accounting.generate_from_payroll', period_id=period.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs shrink-0">
+          <span class="font-label text-label-md">Generar comprobante de nómina</span>
+        </button>
+      </form>
     </div>
+    {% endfor %}
     {% endif %}
     {% if pending_movements or pending_maintenances %}
-    <p class="text-muted small mb-0 {% if pending_payrolls %}mt-3{% endif %}">
+    <p class="font-body text-body-sm text-on-surface-muted">
       Hay {{ pending_movements }} movimientos de inventario y {{ pending_maintenances }} mantenimientos con costo listos para generar comprobante.
     </p>
     {% endif %}
   </div>
-</div>
+</section>
 {% endif %}
 
-<div class="card border-0 shadow-sm">
-  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <h2 class="h5 mb-0">Comprobantes contables</h2>
-    <form method="get" class="d-flex flex-wrap gap-2">
-      <select class="form-select form-select-sm" name="modulo" onchange="this.form.submit()">
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <h2 class="font-headline text-headline-md text-on-surface">Comprobantes contables</h2>
+    <form method="get" class="flex flex-wrap items-center gap-2.5">
+      <select name="modulo" onchange="this.form.submit()" aria-label="Filtrar por módulo" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
         <option value="">Todos los módulos</option>
         <option value="payroll" {% if module_filter == 'payroll' %}selected{% endif %}>Nómina</option>
         <option value="inventory" {% if module_filter == 'inventory' %}selected{% endif %}>Inventario</option>
         <option value="maintenance" {% if module_filter == 'maintenance' %}selected{% endif %}>Mantenimiento</option>
         <option value="manual" {% if module_filter == 'manual' %}selected{% endif %}>Manual</option>
       </select>
-      <select class="form-select form-select-sm" name="estado" onchange="this.form.submit()">
+      <select name="estado" onchange="this.form.submit()" aria-label="Filtrar por estado" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
         <option value="">Todos los estados</option>
         <option value="draft" {% if status_filter == 'draft' %}selected{% endif %}>Borrador</option>
         <option value="posted" {% if status_filter == 'posted' %}selected{% endif %}>Contabilizado</option>
@@ -78,45 +110,56 @@
       </select>
     </form>
   </div>
-  <div class="table-responsive">
-    <table class="table align-middle mb-0">
-      <thead>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
         <tr>
-          <th>Comprobante</th>
-          <th>Fecha</th>
-          <th>Módulo</th>
-          <th>Descripción</th>
-          <th>Centro de costo</th>
-          <th class="text-end">Débito</th>
-          <th class="text-end">Crédito</th>
-          <th>Estado</th>
-          <th></th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">COMPROBANTE</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">FECHA</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">MÓDULO</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted">DESCRIPCIÓN</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">C. COSTO</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">DÉBITO</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">CRÉDITO</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">ESTADO</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">ACCIONES</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody class="divide-y divide-outline-subtle">
         {% for entry in entries %}
-        <tr>
-          <td><strong>{{ entry.entry_number }}</strong></td>
-          <td>{{ entry.entry_date }}</td>
-          <td><span class="badge text-bg-light">{{ entry.source_module }}</span></td>
-          <td>{{ entry.description }}</td>
-          <td>{{ entry.project_code or '—' }}</td>
-          <td class="text-end">${{ '{:,.2f}'.format(entry.total_debit or 0) }}</td>
-          <td class="text-end">${{ '{:,.2f}'.format(entry.total_credit or 0) }}</td>
-          <td>
-            <span class="badge text-bg-{% if entry.status == 'posted' %}success{% elif entry.status == 'exported' %}primary{% elif entry.status == 'void' %}secondary{% else %}warning{% endif %}">
-              {{ entry.status }}
-            </span>
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm font-semibold text-primary tabular-nums">{{ entry.entry_number }}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ entry.entry_date }}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-label text-label-md text-on-surface">{{ {'payroll':'Nómina','inventory':'Inventario','maintenance':'Mantenimiento','manual':'Manual'}.get(entry.source_module, entry.source_module) }}</span></td>
+          <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">{{ entry.description }}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface-muted">{{ entry.project_code or '—' }}</span></td>
+          <td class="px-3 py-3 text-right whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface tabular-nums">${{ '{:,.2f}'.format(entry.total_debit or 0) }}</span></td>
+          <td class="px-3 py-3 text-right whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface tabular-nums">${{ '{:,.2f}'.format(entry.total_credit or 0) }}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap">
+            {% if entry.status == 'posted' %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">Contabilizado</span>
+            {% elif entry.status == 'exported' %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">Exportado</span>
+            {% elif entry.status == 'void' %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm">Anulado</span>
+            {% else %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">Borrador</span>
+            {% endif %}
           </td>
-          <td class="text-end">
-            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('accounting.entry_detail', entry_id=entry.id) }}">Ver</a>
+          <td class="px-5 py-4 text-right">
+            <a href="{{ url_for('accounting.entry_detail', entry_id=entry.id) }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+              <span class="font-label text-label-md">Ver</span>
+            </a>
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="9" class="text-center text-muted py-5">No hay comprobantes contables registrados todavía.</td></tr>
+        <tr>
+          <td colspan="9" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay comprobantes contables registrados todavía.</td>
+        </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</section>
 {% endblock %}

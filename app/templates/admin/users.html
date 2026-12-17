@@ -1,8 +1,208 @@
 {% extends 'base.html' %}
 {% block title %}Usuarios y roles{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Administración</span><h1 class="h2 mb-1">Usuarios y roles</h1><p class="text-muted mb-0">Administra roles, accesos y credenciales.</p></div><a class="btn btn-primary" href="{{ url_for('admin.user_create') }}">Nuevo usuario</a></div>
-<div class="card border-0 shadow-sm mb-3"><div class="card-body"><div class="row g-2"><div class="col-12 col-lg-6"><label class="form-label small mb-1">Buscar</label><input id="user-search" class="form-control" placeholder="Nombre, documento o usuario"></div><div class="col-6 col-lg-3"><label class="form-label small mb-1">Rol</label><select id="role-filter" class="form-select"><option value="">Todos los roles</option>{% for role in roles %}<option value="{{ role.name }}">{{ role.name|replace('_',' ')|title }}</option>{% endfor %}</select></div><div class="col-6 col-lg-3"><label class="form-label small mb-1">Estado</label><select id="status-filter" class="form-select"><option value="">Todos</option><option value="active">Activos</option><option value="inactive">Inactivos</option></select></div></div></div></div>
-<div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Perfil</th><th>Usuario</th><th>Rol asignado</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead><tbody id="users-body">{% for user in users %}<tr data-search="{{ (user.full_name ~ ' ' ~ (user.username or '') ~ ' ' ~ (user.email or ''))|lower }}" data-role="{{ user.role_names.split(', ')[0] }}" data-status="{{ 'active' if user.is_active else 'inactive' }}"><td><div class="fw-semibold">{{ user.full_name }}</div>{% if user.email and not user.email.endswith('@jdc.local') %}<div class="small text-muted">{{ user.email }}</div>{% endif %}</td><td><code>{{ user.username or user.email }}</code></td><td><form method="post" action="{{ url_for('admin.user_roles_update', user_id=user.id) }}" class="d-flex gap-2 align-items-center"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-select form-select-sm user-role-select" name="role_ids" required>{% for role in roles %}<option value="{{ role.id }}" {% if role.name == user.role_names.split(', ')[0] %}selected{% endif %}>{{ role.name|replace('_',' ')|title }}</option>{% endfor %}</select><button class="btn btn-sm btn-outline-primary">Guardar</button></form></td><td><span class="status-pill {% if user.is_active %}status-active{% else %}status-inactive{% endif %}">{{ 'Activo' if user.is_active else 'Inactivo' }}</span></td><td class="text-end"><div class="d-flex justify-content-end gap-2 flex-wrap">{% if user.is_active %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.user_password_reset', user_id=user.id) }}">Restablecer contraseña</a>{% if user.id != g.user.id %}<form method="post" action="{{ url_for('admin.user_delete', user_id=user.id) }}" onsubmit="return confirm('¿Eliminar este perfil de los accesos? El historial se conservará.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Eliminar</button></form>{% endif %}{% endif %}</div></td></tr>{% else %}<tr><td colspan="5" class="text-center text-muted py-5">No hay usuarios registrados.</td></tr>{% endfor %}</tbody></table></div></div>
-<script>function filterUsers(){const q=document.getElementById('user-search').value.toLowerCase().trim(),role=document.getElementById('role-filter').value,status=document.getElementById('status-filter').value;document.querySelectorAll('#users-body tr[data-search]').forEach(row=>{row.hidden=!!((q&&!row.dataset.search.includes(q))||(role&&row.dataset.role!==role)||(status&&row.dataset.status!==status));});}['user-search','role-filter','status-filter'].forEach(id=>document.getElementById(id).addEventListener('input',filterUsers));</script><style>.user-role-select{min-width:220px}</style>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center gap-2">
+      <a href="{{ url_for('admin.console') }}" class="text-label-sm font-label uppercase text-on-surface-subtle-text hover:text-primary transition-colors">ADMINISTRACIÓN</a>
+      <span class="text-on-surface-subtle-text text-label-sm font-label" aria-hidden="true">/</span>
+      <span class="font-label text-label-sm uppercase text-primary">USUARIOS Y ROLES</span>
+    </div>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Usuarios y roles</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Administra roles, accesos y credenciales de la plataforma.</p>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+    <a href="{{ url_for('admin.audit_list') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">policy</span>
+      <span class="font-label text-label-lg">Auditoría</span>
+    </a>
+    <a href="{{ url_for('admin.user_create') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">person_add</span>
+      <span class="font-label text-label-lg">Nuevo usuario</span>
+    </a>
+  </div>
+</section>
+
+<section aria-label="Filtros de usuarios" class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+  <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+    <div class="md:col-span-5 flex flex-col gap-1.5">
+      <label for="user-search" class="font-label text-label-md text-on-surface">Buscar</label>
+      <div class="relative flex items-center">
+        <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 pointer-events-none" aria-hidden="true">search</span>
+        <input id="user-search" type="search" placeholder="Nombre, documento o usuario" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-2 text-body-md font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+    </div>
+
+    <div class="md:col-span-4 flex flex-col gap-1.5">
+      <label for="role-filter" class="font-label text-label-md text-on-surface">Rol</label>
+{% set role_labels = {
+  'admin': 'Administrador',
+  'gerencia': 'Gerencia',
+  'rrhh': 'RR.HH.',
+  'asistente_administrativa': 'Asistente administrativa',
+  'contabilidad': 'Contabilidad',
+  'coordinador_operativo': 'Coordinador operativo',
+  'supervisor_operaciones': 'Supervisor de operaciones',
+  'sst': 'SST',
+  'supervisor_sst': 'Supervisor SST',
+  'conductor': 'Conductor',
+  'jardinero': 'Jardinero'
+} %}
+      <select id="role-filter" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        <option value="">Todos los roles</option>
+        {% for role in roles %}
+        <option value="{{ role.name }}">{{ role_labels.get(role.name, role.name|replace('_',' ')|title) }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="md:col-span-3 flex flex-col gap-1.5">
+      <label for="status-filter" class="font-label text-label-md text-on-surface">Estado</label>
+      <select id="status-filter" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+        <option value="">Todos</option>
+        <option value="active">Activos</option>
+        <option value="inactive">Inactivos</option>
+      </select>
+    </div>
+  </div>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <h2 class="font-headline text-headline-md text-on-surface">Directorio de accesos</h2>
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted tabular-nums">
+        <span id="user-count-label" class="font-label text-label-sm">{{ users|length }} usuarios</span>
+      </span>
+    </div>
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">PERFIL</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">USUARIO</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">ROL ASIGNADO</th>
+          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">ESTADO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right whitespace-nowrap">ACCIONES</th>
+        </tr>
+      </thead>
+      <tbody id="users-body" class="divide-y divide-outline-subtle">
+        {% for user in users %}
+        {% set primary_role = (user.role_names or '').split(', ')[0] %}
+        {% set parts = (user.full_name or 'US').split() %}
+        {% set initials = ((parts[0][0] if parts else 'U') ~ (parts[1][0] if parts|length > 1 else ''))|upper %}
+        <tr class="bg-surface hover:bg-surface-subtle/60 transition-colors duration-state-change"
+            data-search="{{ (user.full_name ~ ' ' ~ (user.username or '') ~ ' ' ~ (user.email or ''))|lower }}"
+            data-role="{{ primary_role }}"
+            data-status="{{ 'active' if user.is_active else 'inactive' }}">
+          <td class="px-5 py-3.5">
+            <div class="flex items-center gap-3">
+              <span class="w-8 h-8 rounded-full {{ 'bg-primary-container text-on-primary-container' if user.is_active else 'bg-surface-subtle text-on-surface-muted' }} flex items-center justify-center shrink-0">
+                <span class="font-label text-label-sm">{{ initials }}</span>
+              </span>
+              <div class="flex flex-col min-w-0">
+                <span class="font-title text-body-md font-semibold text-on-surface">{{ user.full_name }}</span>
+                {% if user.email and not user.email.endswith('@jdc.local') %}
+                <span class="font-body text-body-sm text-on-surface-subtle-text truncate">{{ user.email }}</span>
+                {% endif %}
+              </div>
+            </div>
+          </td>
+          <td class="px-4 py-3.5">
+            <span class="inline-flex items-center px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle">
+              <span class="font-mono text-mono-sm text-on-surface tabular-nums">{{ user.username or user.email }}</span>
+            </span>
+          </td>
+          <td class="px-3 py-3">
+            <form method="post" action="{{ url_for('admin.user_roles_update', user_id=user.id) }}" class="flex items-center gap-1.5">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <select name="role_ids" data-no-filter required aria-label="Rol de {{ user.full_name }}" class="rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none max-w-[190px]">
+                {% for role in roles %}
+                <option value="{{ role.id }}" {% if role.name == primary_role %}selected{% endif %}>{{ role_labels.get(role.name, role.name|replace('_',' ')|title) }}</option>
+                {% endfor %}
+              </select>
+              <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+                <span class="font-label text-label-md">Guardar</span>
+              </button>
+            </form>
+          </td>
+          <td class="px-4 py-3.5">
+            {% if user.is_active %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container">
+              <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">Activo</span>
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted">
+              <span class="w-1.5 h-1.5 rounded-full bg-outline" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">Inactivo</span>
+            </span>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 text-right">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              {% if user.is_active %}
+              <a href="{{ url_for('admin.user_password_reset', user_id=user.id) }}" title="Restablecer contraseña" class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors whitespace-nowrap shrink-0">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">lock_reset</span>
+                <span class="font-label text-label-md">Clave</span>
+              </a>
+              {% if user.id != g.user.id %}
+              <form method="post" action="{{ url_for('admin.user_delete', user_id=user.id) }}" onsubmit="return confirm('¿Eliminar este perfil de los accesos? El historial se conservará.');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" aria-label="Eliminar usuario" title="Eliminar usuario" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-error-container hover:text-error transition-colors">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+              {% else %}
+              <span class="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-subtle text-on-surface-subtle-text" title="Cuenta actual protegida">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">shield_lock</span>
+              </span>
+              {% endif %}
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="5" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay usuarios registrados.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+  (function () {
+    const searchEl = document.getElementById('user-search');
+    const roleEl = document.getElementById('role-filter');
+    const statusEl = document.getElementById('status-filter');
+    const countLabel = document.getElementById('user-count-label');
+
+    function filterUsers() {
+      const q = (searchEl.value || '').toLowerCase().trim();
+      const role = roleEl.value;
+      const status = statusEl.value;
+      let visible = 0;
+      document.querySelectorAll('#users-body tr[data-search]').forEach(function (row) {
+        const hide = !!((q && !row.dataset.search.includes(q)) || (role && row.dataset.role !== role) || (status && row.dataset.status !== status));
+        row.hidden = hide;
+        if (!hide) visible += 1;
+      });
+      if (countLabel) {
+        countLabel.textContent = visible + ' usuario' + (visible === 1 ? '' : 's');
+      }
+    }
+
+    [searchEl, roleEl, statusEl].forEach(function (el) {
+      if (el) {
+        el.addEventListener('input', filterUsers);
+        el.addEventListener('change', filterUsers);
+      }
+    });
+  })();
+</script>
 {% endblock %}

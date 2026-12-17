@@ -1,9 +1,207 @@
 {% extends 'base.html' %}
 {% block title %}Evaluación de desempeño y potencial (9-Box){% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Talento humano</span><h1 class="h2 mb-1">Evaluación de desempeño y potencial (9-Box)</h1><p class="text-muted mb-0">Herramienta para valorar el desempeño actual y el potencial de crecimiento de cada colaborador.</p></div>{% if has_role('rrhh','gerencia','coordinador_operativo','supervisor_operaciones') %}<a class="btn btn-primary" href="{{ url_for('hr.evaluation_create') }}"><i class="bi bi-plus-lg me-1"></i>Nueva evaluación</a>{% endif %}</div>
-<div class="card border-0 shadow-sm mb-4"><div class="card-body p-3 p-md-4"><h2 class="h5 mb-2"><i class="bi bi-info-circle text-primary me-2"></i>¿Cómo funciona?</h2><p>El 9-Box cruza dos valoraciones para orientar desarrollo, acompañamiento y sucesión:</p><ol class="mb-0"><li>Selecciona el colaborador y el periodo.</li><li>Valora el <strong>desempeño actual</strong>: resultados, calidad, cumplimiento, seguridad y trabajo en equipo.</li><li>Valora el <strong>potencial de crecimiento</strong>: aprendizaje, autonomía, liderazgo y proyección.</li><li>Registra fortalezas y un plan de desarrollo.</li><li>El sistema cruza ambas calificaciones y ubica a la persona en una de nueve celdas.</li></ol><div class="alert alert-light border mt-3 mb-0"><i class="bi bi-chat-square-text me-1"></i>No es una calificación salarial automática; apoya la retroalimentación y las decisiones de desarrollo.</div></div></div>
-<div class="row g-4 mb-4"><div class="col-12 col-lg-7"><div class="card border-0 shadow-sm h-100"><div class="card-header bg-white"><h2 class="h5 mb-0">Matriz de talento</h2></div><div class="card-body"><div class="nine-box"><div class="nine-axis nine-axis-y">Desempeño</div><div class="nine-cell cell-low">Bajo desempeño<br><strong>Bajo potencial</strong></div><div class="nine-cell cell-medium">Bajo desempeño<br><strong>Potencial medio</strong></div><div class="nine-cell cell-high">Bajo desempeño<br><strong>Alto potencial</strong></div><div class="nine-cell cell-low">Desempeño medio<br><strong>Bajo potencial</strong></div><div class="nine-cell cell-medium">Desempeño medio<br><strong>Potencial medio</strong></div><div class="nine-cell cell-high">Desempeño medio<br><strong>Alto potencial</strong></div><div class="nine-cell cell-low">Alto desempeño<br><strong>Bajo potencial</strong></div><div class="nine-cell cell-medium">Alto desempeño<br><strong>Potencial medio</strong></div><div class="nine-cell cell-high">Alto desempeño<br><strong>Alto potencial</strong></div><div class="nine-axis nine-axis-x">Potencial →</div></div></div></div></div><div class="col-12 col-lg-5"><div class="card border-0 shadow-sm h-100"><div class="card-header bg-white"><h2 class="h5 mb-0">Escala</h2></div><div class="card-body small"><p><span class="badge text-bg-danger me-1">1</span> Bajo: requiere plan de mejora y seguimiento.</p><p><span class="badge text-bg-warning me-1">2</span> Medio: cumple parcialmente o está en desarrollo.</p><p><span class="badge text-bg-success me-1">3</span> Alto: desempeño sólido o potencial destacado.</p><p class="text-muted mb-0">La celda queda almacenada en cada evaluación para conservar el histórico.</p></div></div></div></div>
-<div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Persona</th><th>Fecha</th><th>Desempeño</th><th>Potencial</th><th>Celda 9-Box</th><th>Evaluador</th></tr></thead><tbody>{% for evaluation in evaluations %}<tr><td class="fw-semibold">{{ evaluation.employee_name }}</td><td>{{ evaluation.evaluation_date }}</td><td>{{ evaluation.performance_score }}/3</td><td>{{ evaluation.potential_score }}/3</td><td><span class="status-pill status-{% if evaluation.performance_score == 3 and evaluation.potential_score == 3 %}active{% elif evaluation.performance_score == 1 and evaluation.potential_score == 1 %}cancelled{% else %}planning{% endif %}">{{ evaluation.nine_box_cell }}</span></td><td>{{ evaluation.evaluator_name or '—' }}</td></tr>{% else %}<tr><td colspan="6" class="text-center text-muted py-5">No hay evaluaciones registradas.</td></tr>{% endfor %}</tbody></table></div></div>
-{% if history %}<div class="card border-0 shadow-sm mt-4"><div class="card-header bg-white"><h2 class="h5 mb-0">Evolución mensual</h2><p class="small text-muted mb-0">El historial se conserva por fecha y permite comparar la evolución de cada colaborador.</p></div><div class="card-body"><div class="row g-3">{% for employee_id, records in history.items() %}<div class="col-12 col-xl-6"><div class="border rounded p-3"><div class="fw-semibold mb-2">{{ records[0].employee_name }}</div><div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Mes</th><th>Desempeño</th><th>Potencial</th><th>Resultado</th></tr></thead><tbody>{% for record in records[:12] %}<tr><td>{{ record.evaluation_date[:7] }}</td><td>{{ record.performance_score }}/3</td><td>{{ record.potential_score }}/3</td><td>{{ record.nine_box_cell }}</td></tr>{% endfor %}</tbody></table></div></div></div>{% endfor %}</div></div></div>{% endif %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">TALENTO HUMANO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Evaluación de desempeño y potencial (9-Box)</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Herramienta para valorar el desempeño actual y el potencial de crecimiento de cada colaborador.</p>
+  </div>
+  {% if has_role('rrhh','gerencia','coordinador_operativo','supervisor_operaciones') %}
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="{{ url_for('hr.evaluation_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nueva evaluación</span>
+    </a>
+  </div>
+  {% endif %}
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col gap-3">
+  <div class="flex items-center gap-2">
+    <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">info</span>
+    <h2 class="font-title text-title-md text-on-surface">¿Cómo funciona?</h2>
+  </div>
+  <p class="font-body text-body-sm text-on-surface-muted">El 9-Box cruza dos valoraciones para orientar desarrollo, acompañamiento y sucesión:</p>
+  <ol class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+    <li class="p-3 rounded border border-outline-subtle bg-surface-canvas flex flex-col gap-1">
+      <span class="font-label text-label-sm text-primary tabular-nums">Paso 1</span>
+      <span class="font-body text-body-sm text-on-surface">Selecciona el colaborador y el periodo.</span>
+    </li>
+    <li class="p-3 rounded border border-outline-subtle bg-surface-canvas flex flex-col gap-1">
+      <span class="font-label text-label-sm text-primary tabular-nums">Paso 2</span>
+      <span class="font-body text-body-sm text-on-surface">Valora el <strong>desempeño actual</strong>: resultados, calidad y seguridad.</span>
+    </li>
+    <li class="p-3 rounded border border-outline-subtle bg-surface-canvas flex flex-col gap-1">
+      <span class="font-label text-label-sm text-primary tabular-nums">Paso 3</span>
+      <span class="font-body text-body-sm text-on-surface">Valora el <strong>potencial de crecimiento</strong>: aprendizaje, autonomía y liderazgo.</span>
+    </li>
+    <li class="p-3 rounded border border-outline-subtle bg-surface-canvas flex flex-col gap-1">
+      <span class="font-label text-label-sm text-primary tabular-nums">Paso 4</span>
+      <span class="font-body text-body-sm text-on-surface">Registra fortalezas y un plan de desarrollo.</span>
+    </li>
+    <li class="p-3 rounded border border-outline-subtle bg-surface-canvas flex flex-col gap-1">
+      <span class="font-label text-label-sm text-primary tabular-nums">Paso 5</span>
+      <span class="font-body text-body-sm text-on-surface">El sistema ubica a la persona en una de nueve celdas.</span>
+    </li>
+  </ol>
+  <div class="px-3.5 py-2.5 rounded border border-outline-subtle bg-surface-subtle flex items-center gap-2.5">
+    <span class="material-symbols-outlined text-[16px] text-on-surface-muted shrink-0" aria-hidden="true">chat_bubble_outline</span>
+    <span class="font-body text-body-sm text-on-surface-muted">No es una calificación salarial automática; apoya la retroalimentación y las decisiones de desarrollo.</span>
+  </div>
+</section>
+
+<section class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+  <div class="lg:col-span-2 bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col gap-4">
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="font-headline text-headline-md text-on-surface">Matriz de talento</h2>
+      <span class="font-label text-label-sm text-on-surface-subtle-text uppercase">Desempeño × Potencial</span>
+    </div>
+
+    {% set cell_defs = [
+      (1, 1, 'Bajo desempeño', 'Bajo potencial', 'border-error/20 bg-error-container text-on-error-container'),
+      (1, 2, 'Bajo desempeño', 'Potencial medio', 'border-warning/20 bg-warning-container text-on-warning-container'),
+      (1, 3, 'Bajo desempeño', 'Alto potencial', 'border-success/20 bg-success-container text-on-success-container'),
+      (2, 1, 'Desempeño medio', 'Bajo potencial', 'border-error/20 bg-error-container text-on-error-container'),
+      (2, 2, 'Desempeño medio', 'Potencial medio', 'border-warning/20 bg-warning-container text-on-warning-container'),
+      (2, 3, 'Desempeño medio', 'Alto potencial', 'border-success/20 bg-success-container text-on-success-container'),
+      (3, 1, 'Alto desempeño', 'Bajo potencial', 'border-error/20 bg-error-container text-on-error-container'),
+      (3, 2, 'Alto desempeño', 'Potencial medio', 'border-warning/20 bg-warning-container text-on-warning-container'),
+      (3, 3, 'Alto desempeño', 'Alto potencial', 'border-2 border-primary bg-primary-container text-on-primary-container'),
+    ] %}
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {% for perf, pot, perf_lbl, pot_lbl, cls in cell_defs %}
+      {% set ns = namespace(cnt=0) %}
+      {% for ev in evaluations %}
+        {% if ev.performance_score == perf and ev.potential_score == pot %}
+          {% set ns.cnt = ns.cnt + 1 %}
+        {% endif %}
+      {% endfor %}
+      <div class="p-3.5 rounded border {{ cls }} flex flex-col items-center justify-center text-center gap-1 min-h-[84px]">
+        <span class="font-label text-label-md">{{ perf_lbl }}</span>
+        <span class="font-label text-label-sm font-semibold">{{ pot_lbl }}</span>
+        {% if ns.cnt > 0 %}
+        <span class="mt-1 inline-flex items-center px-2 py-0.5 rounded-full bg-surface text-on-surface border border-outline-subtle tabular-nums">
+          <span class="font-label text-label-sm">{{ ns.cnt }} colaborador{{ '' if ns.cnt == 1 else 'es' }}</span>
+        </span>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="flex items-center justify-between pt-2 border-t border-outline-subtle">
+      <span class="font-label text-label-sm text-on-surface-subtle-text">Eje vertical: Desempeño</span>
+      <span class="font-label text-label-sm text-on-surface-subtle-text">Eje horizontal: Potencial →</span>
+    </div>
+  </div>
+
+  <div class="lg:col-span-1 bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col gap-4">
+    <h2 class="font-headline text-headline-md text-on-surface">Escala</h2>
+    <ul class="flex flex-col gap-3">
+      <li class="flex items-start gap-3">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-error-container text-on-error-container shrink-0 tabular-nums font-label text-label-sm">1</span>
+        <span class="font-body text-body-sm text-on-surface">Bajo: requiere plan de mejora y seguimiento.</span>
+      </li>
+      <li class="flex items-start gap-3">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-warning-container text-on-warning-container shrink-0 tabular-nums font-label text-label-sm">2</span>
+        <span class="font-body text-body-sm text-on-surface">Medio: cumple parcialmente o está en desarrollo.</span>
+      </li>
+      <li class="flex items-start gap-3">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-success-container text-on-success-container shrink-0 tabular-nums font-label text-label-sm">3</span>
+        <span class="font-body text-body-sm text-on-surface">Alto: desempeño sólido o potencial destacado.</span>
+      </li>
+    </ul>
+    <p class="font-body text-body-sm text-on-surface-subtle-text pt-2 border-t border-outline-subtle">La celda queda almacenada en cada evaluación para conservar el histórico.</p>
+  </div>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted min-w-[200px]">PERSONA</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">FECHA</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">DESEMPEÑO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">POTENCIAL</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[240px]">CELDA 9-BOX</th>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">EVALUADOR</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for evaluation in evaluations %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+          <td class="px-5 py-4"><span class="font-label text-label-lg text-on-surface">{{ evaluation.employee_name }}</span></td>
+          <td class="px-4 py-4"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ evaluation.evaluation_date }}</span></td>
+          <td class="px-4 py-4"><span class="font-mono text-mono-sm text-on-surface tabular-nums">{{ evaluation.performance_score }}/3</span></td>
+          <td class="px-4 py-4"><span class="font-mono text-mono-sm text-on-surface tabular-nums">{{ evaluation.potential_score }}/3</span></td>
+          <td class="px-4 py-4">
+            {% if evaluation.performance_score == 3 and evaluation.potential_score == 3 %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ evaluation.nine_box_cell }}</span>
+            </span>
+            {% elif evaluation.performance_score == 1 and evaluation.potential_score == 1 %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-error" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ evaluation.nine_box_cell }}</span>
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full bg-info" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ evaluation.nine_box_cell }}</span>
+            </span>
+            {% endif %}
+          </td>
+          <td class="px-5 py-4"><span class="font-body text-body-md text-on-surface-muted">{{ evaluation.evaluator_name or '—' }}</span></td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay evaluaciones registradas.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if history %}
+<section class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col gap-4">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <h2 class="font-headline text-headline-md text-on-surface">Evolución mensual</h2>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">El historial se conserva por fecha y permite comparar la evolución de cada colaborador.</span>
+  </div>
+  <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+    {% for employee_id, records in history.items() %}
+    <div class="border border-outline-subtle rounded-lg overflow-hidden">
+      <div class="px-4 py-3 bg-surface-canvas border-b border-outline-subtle">
+        <span class="font-label text-label-lg text-on-surface">{{ records[0].employee_name }}</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead class="bg-surface-subtle border-b border-outline-subtle">
+            <tr>
+              <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">MES</th>
+              <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">DESEMPEÑO</th>
+              <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">POTENCIAL</th>
+              <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">RESULTADO</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-outline-subtle">
+            {% for record in records[:12] %}
+            <tr class="bg-surface">
+              <td class="px-4 py-2.5 font-mono text-mono-sm text-on-surface tabular-nums">{{ record.evaluation_date[:7] }}</td>
+              <td class="px-4 py-2.5 font-mono text-mono-sm text-on-surface tabular-nums">{{ record.performance_score }}/3</td>
+              <td class="px-4 py-2.5 font-mono text-mono-sm text-on-surface tabular-nums">{{ record.potential_score }}/3</td>
+              <td class="px-4 py-2.5 font-body text-body-sm text-on-surface-muted">{{ record.nine_box_cell }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

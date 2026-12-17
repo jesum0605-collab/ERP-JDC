@@ -24,11 +24,11 @@ class ErpCoreTestCase(unittest.TestCase):
         with self.app.app_context():
             admin_role = fetch_one("SELECT id FROM roles WHERE name = 'admin'")
             execute(
-                "INSERT INTO users (email, password_hash, full_name) VALUES (?, ?, ?)",
+                "INSERT INTO users (email, password_hash, full_name) VALUES (%s, %s, %s)",
                 ("admin@test.local", generate_password_hash("admin-password-123"), "Admin Test"),
             )
             admin_id = fetch_one("SELECT id FROM users WHERE email = 'admin@test.local'")['id']
-            execute("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", (admin_id, admin_role['id']))
+            execute("INSERT INTO user_roles (user_id, role_id) VALUES (%s, %s)", (admin_id, admin_role['id']))
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -81,7 +81,7 @@ class ErpCoreTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         with self.app.app_context():
             self.assertIsNotNone(
-                fetch_one("SELECT 1 FROM user_roles WHERE user_id = 1 AND role_id = ?", (admin_role["id"],))
+                fetch_one("SELECT 1 FROM user_roles WHERE user_id = 1 AND role_id = %s", (admin_role["id"],))
             )
         token = self.csrf()
         response = self.client.post(
@@ -109,18 +109,18 @@ class ErpCoreTestCase(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 201)
         with self.app.app_context():
-            self.assertIsNotNone(fetch_one("SELECT id FROM telemetry_events WHERE device_id = ?", ("cuadrilla-test",)))
+            self.assertIsNotNone(fetch_one("SELECT id FROM telemetry_events WHERE device_id = %s", ("cuadrilla-test",)))
 
     def test_lookup_and_related_context_cross_records(self):
         self.login_admin()
         with self.app.app_context():
             execute(
-                "INSERT INTO employees (identification_number, first_name, last_name, position, status) VALUES (?, ?, ?, ?, 'active')",
+                "INSERT INTO employees (identification_number, first_name, last_name, position, status) VALUES (%s, %s, %s, %s, 'active')",
                 ("EMP-001", "Carlos", "Jardines", "Supervisor",),
             )
             employee_id = fetch_one("SELECT id FROM employees WHERE identification_number='EMP-001'")["id"]
             execute(
-                "INSERT INTO projects (code, name, client_name, location, status, project_manager_employee_id) VALUES (?, ?, ?, ?, 'active', ?)",
+                "INSERT INTO projects (code, name, client_name, location, status, project_manager_employee_id) VALUES (%s, %s, %s, %s, 'active', %s)",
                 ("PR-001", "Parque Costero", "Cliente Costa", "Cartagena", employee_id),
             )
             project_id = fetch_one("SELECT id FROM projects WHERE code='PR-001'")["id"]
@@ -135,7 +135,7 @@ class ErpCoreTestCase(unittest.TestCase):
         self.login_admin()
         with self.app.app_context():
             execute(
-                "INSERT INTO employees (identification_number, first_name, last_name, status) VALUES (?, ?, ?, 'active')",
+                "INSERT INTO employees (identification_number, first_name, last_name, status) VALUES (%s, %s, %s, 'active')",
                 ("TEST-001", "Empleado", "Prueba"),
             )
             employee_id = fetch_one("SELECT id FROM employees WHERE identification_number = 'TEST-001'")["id"]
@@ -147,9 +147,9 @@ class ErpCoreTestCase(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         with self.app.app_context():
-            employee = fetch_one("SELECT deleted_at FROM employees WHERE id = ?", (employee_id,))
+            employee = fetch_one("SELECT deleted_at FROM employees WHERE id = %s", (employee_id,))
             audit = fetch_one(
-                "SELECT id FROM audit_log WHERE entity_type = 'employees' AND entity_id = ?",
+                "SELECT id FROM audit_log WHERE entity_type = 'employees' AND entity_id = %s",
                 (employee_id,),
             )
             self.assertIsNotNone(employee["deleted_at"])

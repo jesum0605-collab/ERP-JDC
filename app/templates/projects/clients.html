@@ -1,0 +1,110 @@
+{% extends 'base.html' %}
+{% block title %}Clientes · Proyectos y Obras{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">PROYECTOS Y OBRAS · NIVEL 1</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">Clientes</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Directorio maestro de clientes vinculados a proyectos, contratos y frentes de obra.</p>
+  </div>
+  <a href="{{ url_for('projects.project_list') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver a proyectos</span>
+  </a>
+</section>
+
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  <section class="lg:col-span-8 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between">
+      <h2 class="font-headline text-title-md text-on-surface">Clientes registrados ({{ clients|length }})</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">CLIENTE / NIT</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">CONTACTO</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right">PROYECTOS</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right">CONTRATOS</th>
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">VALOR CONTRATADO</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for client in clients %}
+          <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors">
+            <td class="px-5 py-3.5">
+              <div class="flex flex-col gap-0.5">
+                <a href="{{ url_for('projects.project_list', client_id=client.id) }}" class="font-label text-label-lg text-primary hover:underline">{{ client.name }}</a>
+                <span class="font-mono text-mono-sm text-on-surface-subtle-text">{{ client.tax_id or 'NIT sin registrar' }}</span>
+              </div>
+            </td>
+            <td class="px-4 py-3.5">
+              <div class="flex flex-col gap-0.5">
+                <span class="font-body text-body-sm text-on-surface">{{ client.contact_name or '—' }}</span>
+                <span class="font-body text-body-sm text-on-surface-muted">{{ client.contact_phone or client.contact_email or '' }}</span>
+              </div>
+            </td>
+            <td class="px-4 py-3.5 text-right font-mono text-mono-sm text-on-surface tabular-nums">{{ client.project_count }}</td>
+            <td class="px-4 py-3.5 text-right font-mono text-mono-sm text-on-surface tabular-nums">{{ client.contract_count }}</td>
+            <td class="px-5 py-3.5 text-right font-mono text-mono-sm text-on-surface tabular-nums">${{ '{:,.0f}'.format(client.total_contract_value or 0) }}</td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5" class="px-5 py-8 text-center font-body text-body-md text-on-surface-muted">No hay clientes registrados.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
+  <section class="lg:col-span-4 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle">
+      <h2 class="font-headline text-title-md text-on-surface">Registrar cliente</h2>
+    </div>
+    <div class="p-5">
+      <form method="post" action="{{ url_for('projects.client_create') }}" class="flex flex-col gap-3.5">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="flex flex-col gap-1">
+          <label for="c_name" class="font-label text-label-sm text-on-surface">Razón social o nombre *</label>
+          <input id="c_name" name="name" required placeholder="Ej. Constructora del Caribe S.A.S."
+                 class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="c_tax" class="font-label text-label-sm text-on-surface">NIT / Identificación</label>
+          <input id="c_tax" name="tax_id" placeholder="900.123.456-7"
+                 class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="c_contact" class="font-label text-label-sm text-on-surface">Contacto principal</label>
+          <input id="c_contact" name="contact_name" placeholder="Nombre del interventor o contacto"
+                 class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="flex flex-col gap-1">
+            <label for="c_phone" class="font-label text-label-sm text-on-surface">Teléfono</label>
+            <input id="c_phone" name="contact_phone"
+                   class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          </div>
+          <div class="flex flex-col gap-1">
+            <label for="c_email" class="font-label text-label-sm text-on-surface">Correo</label>
+            <input id="c_email" type="email" name="contact_email"
+                   class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          </div>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="c_address" class="font-label text-label-sm text-on-surface">Dirección / Ciudad</label>
+          <input id="c_address" name="address"
+                 class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        <button type="submit" class="mt-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add_business</span>
+          <span>Guardar cliente</span>
+        </button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,6 +1,420 @@
 {% extends 'base.html' %}
-{% block title %}Maquinaria · Recursos{% endblock %}
+{% block title %}Maquinaria y equipos · Operaciones{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Control de recursos</span><h1 class="h2 mb-1">Maquinaria y equipos</h1><p class="text-muted mb-0">Estado, ubicación y mantenimiento preventivo.</p></div>{% if has_role('operaciones') %}<a class="btn btn-primary" href="{{ url_for('resources.equipment_create') }}"><i class="bi bi-plus-lg me-1"></i>Nuevo equipo</a>{% endif %}</div>
-<div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Activo</th><th>Tipo / marca</th><th>Estado</th><th>Ubicación</th><th>Próximo servicio</th>{% if has_role('operaciones') %}<th class="text-end">Programar</th>{% endif %}</tr></thead><tbody>{% for item in equipment %}<tr><td><div class="fw-semibold">{{ item.name }}</div><div class="small text-muted">{{ item.asset_code }}{% if item.serial_number %} · {{ item.serial_number }}{% endif %}</div></td><td>{{ item.equipment_type or '—' }}{% if item.brand %}<div class="small text-muted">{{ item.brand }} {{ item.model or '' }}</div>{% endif %}</td><td><span class="status-pill status-{{ item.status }}">{{ item.status|replace('_',' ')|title }}</span></td><td>{{ item.location or item.project_code or 'Sin asignar' }}</td><td>{{ item.next_service_date or 'Sin fecha' }}</td>{% if has_role('operaciones') %}<td class="text-end"><form class="d-flex flex-column flex-sm-row gap-1 justify-content-end" method="post" action="{{ url_for('resources.maintenance_create', equipment_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input class="form-control form-control-sm" type="date" name="scheduled_date" required><select class="form-select form-select-sm" name="maintenance_type"><option value="preventive">Preventivo</option><option value="corrective">Correctivo</option><option value="inspection">Inspección</option></select><button class="btn btn-sm btn-outline-primary" type="submit">Programar</button></form></td>{% endif %}</tr>{% else %}<tr><td colspan="{% if has_role('operaciones') %}6{% else %}5{% endif %}" class="text-center text-muted py-5">No hay maquinaria registrada.</td></tr>{% endfor %}</tbody></table></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTROL DE RECURSOS · FLOTA Y EQUIPOS</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Maquinaria y equipos</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Asignación a obra, responsables y hoja de vida de mantenimientos preventivos y correctivos.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2.5">
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo', 'asistente_administrativa') %}
+    <a href="{{ url_for('resources.equipment_export_csv') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+      <span class="font-label text-label-md">Exportar CSV</span>
+    </a>
+    {% endif %}
+    {% if has_role('operaciones') %}
+    <a href="{{ url_for('resources.equipment_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nuevo equipo</span>
+    </a>
+    {% endif %}
+  </div>
+</section>
+
+<!-- KPIs -->
+<section aria-label="Indicadores de maquinaria" class="grid grid-cols-2 lg:grid-cols-5 gap-4">
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Total activos</span>
+    <span class="font-headline text-headline-md text-on-surface tabular-nums">{{ kpis.total_assets }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Disponibles</span>
+    <span class="font-headline text-headline-md text-success tabular-nums">{{ kpis.available_count }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">En obra</span>
+    <span class="font-headline text-headline-md text-primary tabular-nums">{{ kpis.assigned_count }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">En taller</span>
+    <span class="font-headline text-headline-md text-warning tabular-nums">{{ kpis.maintenance_count }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Servicios vencidos</span>
+    <span class="font-headline text-headline-md {{ 'text-error' if kpis.overdue_count > 0 else 'text-on-surface' }} tabular-nums">{{ kpis.overdue_count }}</span>
+  </div>
+</section>
+
+<!-- Pestañas Activos / Hoja de vida -->
+<div class="inline-flex rounded-lg bg-surface-subtle p-1 border border-outline-subtle w-fit" role="tablist">
+  <button type="button" data-eq-tab="assets" role="tab" aria-selected="true" class="eq-tab-btn px-4 py-1.5 rounded bg-surface text-on-surface shadow-xs font-label text-label-md transition-colors">
+    Activos ({{ equipment|length }})
+  </button>
+  <button type="button" data-eq-tab="maintenance" role="tab" aria-selected="false" class="eq-tab-btn px-4 py-1.5 rounded text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors">
+    Hoja de vida y mantenimientos ({{ maintenances|length }})
+  </button>
+</div>
+
+<!-- TAB 1: ACTIVOS -->
+<div id="tab-assets" class="flex flex-col gap-4">
+  <section class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" data-eq-status="all" class="eq-filter-btn px-3 py-1.5 rounded bg-primary-container text-on-primary-container border border-primary/20 font-label text-label-sm">Todos</button>
+      {% for skey, slabel in equipment_statuses.items() %}
+      <button type="button" data-eq-status="{{ skey }}" class="eq-filter-btn px-3 py-1.5 rounded bg-surface text-on-surface-muted border border-outline-subtle hover:bg-surface-subtle font-label text-label-sm">{{ slabel }}</button>
+      {% endfor %}
+    </div>
+    <div class="relative w-full md:w-72">
+      <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+      <input id="eq-search" type="search" placeholder="Buscar por código, placa, tipo o proyecto..." class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+    </div>
+  </section>
+
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">ACTIVO / PLACA</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">TIPO / MARCA</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">ESTADO</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">OBRA / RESPONSABLE</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">PRÓXIMO SERVICIO</th>
+            {% if has_role('operaciones') %}
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
+            {% endif %}
+          </tr>
+        </thead>
+        {% if equipment %}
+        <tbody class="divide-y divide-outline-subtle">
+          {% for item in equipment %}
+          {% set is_overdue = item.next_service_date and item.next_service_date <= today_iso and item.status != 'out_of_service' %}
+          <tr class="eq-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors"
+              data-status="{{ item.status }}"
+              data-search="{{ (item.name ~ ' ' ~ item.asset_code ~ ' ' ~ (item.equipment_type or '') ~ ' ' ~ (item.brand or '') ~ ' ' ~ (item.project_code or '') ~ ' ' ~ (item.driver_name or ''))|lower }}">
+            <td class="px-5 py-3.5">
+              <div class="font-label text-label-lg text-on-surface">{{ item.name }}</div>
+              <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ item.asset_code }}{% if item.serial_number %} · S/N {{ item.serial_number }}{% endif %}</div>
+            </td>
+            <td class="px-4 py-3.5">
+              <div class="font-body text-body-md text-on-surface">{{ item.equipment_type or '—' }}</div>
+              {% if item.brand or item.model %}
+              <div class="font-body text-body-sm text-on-surface-subtle-text">{{ item.brand or '' }} {{ item.model or '' }}</div>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3.5">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-label text-label-sm
+                {{ 'bg-success-container text-on-success-container' if item.status == 'available'
+                   else ('bg-primary-container text-on-primary-container' if item.status == 'assigned'
+                   else ('bg-warning-container text-on-warning-container' if item.status == 'maintenance'
+                   else 'bg-error-container text-on-error-container')) }}">
+                {{ equipment_statuses.get(item.status, item.status) }}
+              </span>
+            </td>
+            <td class="px-4 py-3.5">
+              <div class="font-body text-body-sm text-on-surface">{{ item.project_code ~ ' · ' ~ item.project_name if item.project_code else (item.location or 'Bodega central') }}</div>
+              {% if item.driver_name %}
+              <div class="font-body text-body-sm text-on-surface-subtle-text">Resp: {{ item.driver_name }}</div>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3.5">
+              {% if is_overdue %}
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-error-container text-on-error-container font-mono text-mono-sm tabular-nums">
+                <span class="material-symbols-outlined text-[14px]">warning</span>
+                <span>{{ item.next_service_date }}</span>
+              </span>
+              {% else %}
+              <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ item.next_service_date or 'Sin programar' }}</span>
+              {% endif %}
+            </td>
+            {% if has_role('operaciones') %}
+            <td class="px-5 py-3.5 text-right">
+              <div class="inline-flex items-center justify-end gap-1.5">
+                <button type="button"
+                        data-open-maint
+                        data-name="{{ item.name }} ({{ item.asset_code }})"
+                        data-action="{{ url_for('resources.maintenance_create', equipment_id=item.id) }}"
+                        class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-primary/40 bg-primary-container/50 text-on-primary-container hover:bg-primary hover:text-on-primary transition-colors font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">build</span>
+                  <span>Mantenimiento</span>
+                </button>
+                <a href="{{ url_for('resources.equipment_edit', equipment_id=item.id) }}" aria-label="Editar {{ item.name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
+                </a>
+              </div>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+        {% endif %}
+      </table>
+
+      {% if not equipment %}
+      <div class="py-16 px-6 flex flex-col items-center justify-center text-center gap-3">
+        <span class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-subtle text-on-surface-subtle-text">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">construction</span>
+        </span>
+        <div class="flex flex-col gap-1 max-w-md">
+          <span class="font-title text-title-md text-on-surface">No hay maquinaria registrada</span>
+          <p class="font-body text-body-sm text-on-surface-subtle-text">Agrega guadañas, motosierras, podadoras o vehículos para controlar su asignación y hoja de vida.</p>
+        </div>
+        {% if has_role('operaciones') %}
+        <a href="{{ url_for('resources.equipment_create') }}" class="mt-1 inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+          <span>Registrar primer equipo</span>
+        </a>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<!-- TAB 2: HOJA DE VIDA Y MANTENIMIENTOS -->
+<div id="tab-maintenance" class="hidden">
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Hoja de vida de mantenimientos</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Gasto acumulado completado: <strong class="font-mono text-on-surface">${{ '{:,.0f}'.format(kpis.total_maint_cost or 0) }}</strong></p>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">EQUIPO</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">TIPO / FECHA</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">PROVEEDOR / DETALLE</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right">COSTO</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">ESTADO</th>
+            {% if has_role('operaciones') %}
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">CIERRE</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for m in maintenances %}
+          <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+            <td class="px-5 py-3.5">
+              <div class="font-label text-label-md text-on-surface">{{ m.equipment_name }}</div>
+              <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ m.asset_code }}</div>
+            </td>
+            <td class="px-4 py-3.5">
+              <div class="font-label text-label-sm text-on-surface">{{ maintenance_types.get(m.maintenance_type, m.maintenance_type) }}</div>
+              <div class="font-mono text-mono-sm text-on-surface-muted tabular-nums">Prog: {{ m.scheduled_date }}{% if m.completed_date %} · Fin: {{ m.completed_date }}{% endif %}</div>
+            </td>
+            <td class="px-4 py-3.5">
+              <div class="font-body text-body-sm text-on-surface">{{ m.provider or 'Taller interno' }}</div>
+              {% if m.description %}<div class="font-body text-body-sm text-on-surface-subtle-text">{{ m.description }}</div>{% endif %}
+            </td>
+            <td class="px-4 py-3.5 text-right font-mono text-mono-sm text-on-surface tabular-nums">${{ '{:,.0f}'.format(m.cost or 0) }}</td>
+            <td class="px-4 py-3.5">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-label text-label-sm {{ 'bg-success-container text-on-success-container' if m.status == 'completed' else 'bg-warning-container text-on-warning-container' }}">
+                {{ {'scheduled':'Programado','in_progress':'En curso','completed':'Completado','cancelled':'Cancelado'}.get(m.status, m.status) }}
+              </span>
+            </td>
+            {% if has_role('operaciones') %}
+            <td class="px-5 py-3.5 text-right">
+              {% if m.status in ['scheduled', 'in_progress'] %}
+              <button type="button"
+                      data-open-complete
+                      data-name="{{ m.equipment_name }} ({{ m.asset_code }})"
+                      data-cost="{{ m.cost or 0 }}"
+                      data-action="{{ url_for('resources.maintenance_complete', maint_id=m.id) }}"
+                      class="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-success text-on-primary hover:opacity-90 font-label text-label-sm">
+                <span class="material-symbols-outlined text-[15px]">task_alt</span>
+                <span>Cerrar</span>
+              </button>
+              {% else %}
+              <span class="font-body text-body-sm text-on-surface-subtle-text">Cerrado</span>
+              {% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="6" class="px-5 py-10 text-center font-body text-body-md text-on-surface-muted">Sin mantenimientos registrados todavía.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<!-- Modal Programar Mantenimiento -->
+{% if has_role('operaciones') %}
+<div id="maint-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-on-surface/40 p-4" role="dialog" aria-modal="true">
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-lg max-w-lg w-full overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between">
+      <div>
+        <h3 class="font-headline text-title-md text-on-surface">Programar mantenimiento</h3>
+        <p id="maint-modal-sub" class="font-body text-body-sm text-on-surface-muted"></p>
+      </div>
+      <button type="button" data-close-modal="maint-modal" class="w-8 h-8 rounded hover:bg-surface-subtle inline-flex items-center justify-center text-on-surface-muted">
+        <span class="material-symbols-outlined text-[20px]">close</span>
+      </button>
+    </div>
+    <form id="maint-modal-form" method="post" class="p-5 flex flex-col gap-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Tipo *</label>
+          <select name="maintenance_type" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+            {% for key, label in maintenance_types.items() %}
+            <option value="{{ key }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Fecha programada *</label>
+          <input type="date" name="scheduled_date" value="{{ today_iso }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Taller / Proveedor</label>
+          <input name="provider" placeholder="Ej. Taller Central / STIHL" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Costo estimado (COP)</label>
+          <input type="number" min="0" step="0.01" name="cost" value="0" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+        </div>
+      </div>
+      <div class="flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface">Trabajo a realizar / Falla reportada</label>
+        <textarea name="description" rows="3" placeholder="Cambio de bujía, cuchillas, aceite, revisión de frenos..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface"></textarea>
+      </div>
+      <div class="pt-2 border-t border-outline-subtle flex items-center justify-end gap-2">
+        <button type="button" data-close-modal="maint-modal" class="px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted font-label text-label-md">Cancelar</button>
+        <button type="submit" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">Guardar y enviar a taller</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Cerrar Mantenimiento -->
+<div id="complete-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-on-surface/40 p-4" role="dialog" aria-modal="true">
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-lg max-w-lg w-full overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between">
+      <div>
+        <h3 class="font-headline text-title-md text-on-surface">Cerrar mantenimiento</h3>
+        <p id="complete-modal-sub" class="font-body text-body-sm text-on-surface-muted"></p>
+      </div>
+      <button type="button" data-close-modal="complete-modal" class="w-8 h-8 rounded hover:bg-surface-subtle inline-flex items-center justify-center text-on-surface-muted">
+        <span class="material-symbols-outlined text-[20px]">close</span>
+      </button>
+    </div>
+    <form id="complete-modal-form" method="post" class="p-5 flex flex-col gap-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Fecha de cierre *</label>
+          <input type="date" name="completed_date" value="{{ today_iso }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="font-label text-label-sm text-on-surface">Costo final (COP)</label>
+          <input id="complete-cost" type="number" min="0" step="0.01" name="cost" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+        </div>
+      </div>
+      <div class="flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface">Próximo servicio recomendado (opcional)</label>
+        <input type="date" name="next_service_date" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+      </div>
+      <div class="flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface">Observaciones de cierre</label>
+        <textarea name="description" rows="2" placeholder="Trabajo verificado, equipo operativo..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface"></textarea>
+      </div>
+      <div class="pt-2 border-t border-outline-subtle flex items-center justify-end gap-2">
+        <button type="button" data-close-modal="complete-modal" class="px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted font-label text-label-md">Cancelar</button>
+        <button type="submit" class="px-4 py-2 rounded bg-success text-on-primary hover:opacity-90 font-label text-label-md">Completar y liberar equipo</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const tabBtns = document.querySelectorAll('.eq-tab-btn');
+  const tabAssets = document.getElementById('tab-assets');
+  const tabMaint = document.getElementById('tab-maintenance');
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.eqTab;
+      tabBtns.forEach(b => {
+        const active = b.dataset.eqTab === target;
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+        b.classList.toggle('bg-surface', active);
+        b.classList.toggle('text-on-surface', active);
+        b.classList.toggle('shadow-xs', active);
+        b.classList.toggle('text-on-surface-muted', !active);
+      });
+      tabAssets.classList.toggle('hidden', target !== 'assets');
+      tabMaint.classList.toggle('hidden', target !== 'maintenance');
+    });
+  });
+
+  let statusFilter = 'all';
+  const rows = [...document.querySelectorAll('.eq-row')];
+  const searchInput = document.getElementById('eq-search');
+  const filterBtns = document.querySelectorAll('.eq-filter-btn');
+  function applyFilters() {
+    const q = (searchInput?.value || '').trim().toLowerCase();
+    rows.forEach(row => {
+      const matchS = statusFilter === 'all' || row.dataset.status === statusFilter;
+      const matchQ = !q || row.dataset.search.includes(q);
+      row.classList.toggle('hidden', !(matchS && matchQ));
+    });
+  }
+  searchInput?.addEventListener('input', applyFilters);
+  filterBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      statusFilter = btn.dataset.eqStatus;
+      filterBtns.forEach(b => {
+        const active = b.dataset.eqStatus === statusFilter;
+        b.classList.toggle('bg-primary-container', active);
+        b.classList.toggle('text-on-primary-container', active);
+        b.classList.toggle('border-primary/20', active);
+        b.classList.toggle('bg-surface', !active);
+        b.classList.toggle('text-on-surface-muted', !active);
+      });
+      applyFilters();
+    });
+  });
+
+  function openModal(id) {
+    const m = document.getElementById(id);
+    m?.classList.remove('hidden');
+    m?.classList.add('flex');
+  }
+  function closeModal(id) {
+    const m = document.getElementById(id);
+    m?.classList.add('hidden');
+    m?.classList.remove('flex');
+  }
+  document.querySelectorAll('[data-close-modal]').forEach(btn => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+  });
+  document.querySelectorAll('[data-open-maint]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.getElementById('maint-modal-form').action = btn.dataset.action;
+      document.getElementById('maint-modal-sub').textContent = btn.dataset.name;
+      openModal('maint-modal');
+    });
+  });
+  document.querySelectorAll('[data-open-complete]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.getElementById('complete-modal-form').action = btn.dataset.action;
+      document.getElementById('complete-modal-sub').textContent = btn.dataset.name;
+      document.getElementById('complete-cost').value = btn.dataset.cost || '0';
+      openModal('complete-modal');
+    });
+  });
+})();
+</script>
 {% endblock %}

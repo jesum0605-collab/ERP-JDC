@@ -1,75 +1,104 @@
 {% extends 'base.html' %}
 {% block title %}Notificaciones automáticas{% endblock %}
 {% block content %}
-<div class="page-heading">
-  <div>
-    <span class="eyebrow">Alertas del sistema</span>
-    <h1 class="h2 mb-1">Centro de notificaciones</h1>
-    <p class="text-muted mb-0">Tienes {{ unread_count }} notificaciones sin leer.</p>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">ALERTAS DEL SISTEMA</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Centro de notificaciones</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Tienes {{ unread_count }} {{ 'notificación' if unread_count == 1 else 'notificaciones' }} sin leer.</p>
   </div>
-  <div class="d-flex flex-wrap gap-2">
-    {% if has_role('admin', 'gerencia', 'rrhh', 'asistente_administrativa', 'coordinador_operativo', 'supervisor_operaciones', 'sst', 'supervisor_sst') %}
-    <form method="post" action="{{ url_for('notifications.evaluate_now') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-primary"><i class="bi bi-arrow-repeat me-1"></i>Evaluar alertas ahora</button>
-    </form>
-    {% endif %}
+  <div class="flex flex-wrap items-center gap-3">
     {% if unread_count > 0 %}
     <form method="post" action="{{ url_for('notifications.mark_all_read') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-outline-secondary">Marcar todas como leídas</button>
+      <button type="submit" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change shadow-xs">
+        <span class="font-label text-label-lg">Marcar todas como leídas</span>
+      </button>
+    </form>
+    {% endif %}
+    {% if has_role('admin', 'gerencia', 'rrhh', 'asistente_administrativa', 'coordinador_operativo', 'supervisor_operaciones', 'sst', 'supervisor_sst') %}
+    <form method="post" action="{{ url_for('notifications.evaluate_now') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+        <span class="font-label text-label-lg">Evaluar alertas ahora</span>
+      </button>
     </form>
     {% endif %}
   </div>
-</div>
+</section>
 
-<div class="card border-0 shadow-sm">
-  <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <h2 class="h5 mb-0">Alertas registradas</h2>
-    <form method="get" class="d-flex flex-wrap gap-2">
-      <select class="form-select form-select-sm" name="estado" onchange="this.form.submit()">
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <h2 class="font-headline text-headline-md text-on-surface">Alertas registradas</h2>
+    <form method="get" class="flex flex-wrap items-center gap-2.5">
+      <select name="estado" onchange="this.form.submit()" aria-label="Filtrar por estado de lectura" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
         <option value="all" {% if not only_unread %}selected{% endif %}>Todas</option>
         <option value="unread" {% if only_unread %}selected{% endif %}>Solo no leídas</option>
       </select>
-      <select class="form-select form-select-sm" name="categoria" onchange="this.form.submit()">
+      <select name="categoria" onchange="this.form.submit()" aria-label="Filtrar por categoría" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
         <option value="">Todas las categorías</option>
         <option value="inventory" {% if selected_category == 'inventory' %}selected{% endif %}>Inventario</option>
         <option value="equipment" {% if selected_category == 'equipment' %}selected{% endif %}>Maquinaria</option>
         <option value="sst" {% if selected_category == 'sst' %}selected{% endif %}>SST / HSE</option>
         <option value="payroll" {% if selected_category == 'payroll' %}selected{% endif %}>Nómina y RRHH</option>
         <option value="accounting" {% if selected_category == 'accounting' %}selected{% endif %}>Contabilidad</option>
+        <option value="attendance" {% if selected_category == 'attendance' %}selected{% endif %}>Asistencia</option>
         <option value="projects" {% if selected_category == 'projects' %}selected{% endif %}>Proyectos y auditorías</option>
       </select>
     </form>
   </div>
-  <div class="list-group list-group-flush">
+
+  <ul class="divide-y divide-outline-subtle">
+    {% set severity_labels = {'critical': 'Crítica', 'warning': 'Advertencia', 'info': 'Informativa'} %}
+    {% set category_labels = {'inventory': 'Inventario', 'equipment': 'Maquinaria', 'sst': 'SST / HSE', 'payroll': 'Nómina', 'accounting': 'Contabilidad', 'attendance': 'Asistencia', 'projects': 'Proyectos', 'system': 'Sistema'} %}
     {% for item in notifications %}
-    <div class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-3 {% if not item.is_read %}bg-light{% endif %}">
-      <div>
-        <div class="d-flex align-items-center gap-2 mb-1">
-          <span class="badge text-bg-{% if item.severity == 'critical' %}danger{% elif item.severity == 'warning' %}warning{% else %}info{% endif %}">{{ item.severity }}</span>
-          <span class="badge text-bg-light">{{ item.category }}</span>
-          {% if not item.is_read %}<span class="badge text-bg-primary">Nueva</span>{% endif %}
-          <small class="text-muted">{{ item.created_at[:16]|replace('T', ' ') }}</small>
+    <li class="p-5 {{ 'bg-primary-container/30' if not item.is_read else 'bg-surface' }} flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div class="flex flex-col gap-1.5 min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          {% if item.severity == 'critical' %}
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-error-container text-on-error-container">
+            <span class="font-label text-label-sm">{{ severity_labels.get(item.severity, item.severity|title) }}</span>
+          </span>
+          {% elif item.severity == 'warning' %}
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container">
+            <span class="font-label text-label-sm">{{ severity_labels.get(item.severity, item.severity|title) }}</span>
+          </span>
+          {% else %}
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-info-container text-on-info-container">
+            <span class="font-label text-label-sm">{{ severity_labels.get(item.severity, item.severity|title) }}</span>
+          </span>
+          {% endif %}
+          <span class="inline-flex items-center px-2 py-0.5 rounded bg-surface-subtle text-on-surface-muted font-label text-label-sm">{{ category_labels.get(item.category, item.category|title) }}</span>
+          {% if not item.is_read %}
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container border border-primary/20">
+            <span class="font-label text-label-sm">Nueva</span>
+          </span>
+          {% endif %}
+          <span class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums">{{ (item.created_at or '')[:16]|replace('T', ' ') }}</span>
         </div>
-        <h3 class="h6 mb-1">{{ item.title }}</h3>
-        <p class="mb-0 text-muted small">{{ item.message }}</p>
+        <span class="font-label text-label-lg text-on-surface">{{ item.title }}</span>
+        <p class="font-body text-body-sm text-on-surface-muted">{{ item.message }}</p>
       </div>
-      <div class="d-flex gap-2">
+      <div class="flex items-center gap-2 shrink-0">
         {% if item.link_url %}
-        <a class="btn btn-sm btn-outline-primary" href="{{ item.link_url }}">Ir al módulo</a>
+        <a href="{{ item.link_url }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-primary border border-primary/30 hover:bg-primary-container transition-colors duration-state-change">
+          <span class="font-label text-label-md">Ir al módulo</span>
+        </a>
         {% endif %}
         {% if not item.is_read %}
         <form method="post" action="{{ url_for('notifications.mark_read', notification_id=item.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn-sm btn-outline-secondary">Marcar leída</button>
+          <button type="submit" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+            <span class="font-label text-label-md">Marcar leída</span>
+          </button>
         </form>
         {% endif %}
       </div>
-    </div>
+    </li>
     {% else %}
-    <div class="list-group-item text-center text-muted py-5">No hay notificaciones para mostrar.</div>
+    <li class="p-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay notificaciones para mostrar.</li>
     {% endfor %}
-  </div>
-</div>
+  </ul>
+</section>
 {% endblock %}

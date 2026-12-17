@@ -1,6 +1,99 @@
 {% extends 'base.html' %}
 {% block title %}Nómina{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Recursos humanos</span><h1 class="h2 mb-1">Nómina y seguridad social</h1><p class="text-muted mb-0">Liquidaciones quincenales y planillas de aportes separadas.</p></div>{% if has_role('rrhh','asistente_administrativa','gerencia','coordinador_operativo') %}<a class="btn btn-primary" href="{{ url_for('hr.payroll_create') }}">Nuevo período</a>{% endif %}</div>
-<div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Período</th><th>Fecha de pago</th><th>Registros</th><th>Total neto</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead><tbody>{% for period in periods %}<tr><td class="fw-semibold">{{ period.period_start }} → {{ period.period_end }}</td><td>{{ period.payment_date or 'Pendiente' }}</td><td>{{ period.item_count }}</td><td>${{ '{:,.0f}'.format(period.total_net or 0) }}</td><td><span class="status-pill status-{{ period.status }}">{{ period.status|title }}</span></td><td class="text-end"><div class="d-flex gap-1 justify-content-end flex-wrap"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('hr.payroll_detail', period_id=period.id) }}">Nómina</a><a class="btn btn-sm btn-outline-primary" href="{{ url_for('hr.payroll_contributions', period_id=period.id) }}">Planilla aportes</a>{% if has_role('admin','gerencia','rrhh','asistente_administrativa') %}<form method="post" action="{{ url_for('hr.payroll_delete', period_id=period.id) }}" onsubmit="return confirm('¿Eliminar este período, sus liquidaciones, planilla y volantes? Esta acción no se puede deshacer.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Eliminar</button></form>{% endif %}</div></td></tr>{% else %}<tr><td colspan="6" class="text-center text-muted py-5">No hay períodos de nómina.</td></tr>{% endfor %}</tbody></table></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">RECURSOS HUMANOS</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Nómina y seguridad social</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Liquidaciones quincenales y planillas de aportes separadas.</p>
+  </div>
+  {% if has_role('rrhh','asistente_administrativa','gerencia') %}
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="{{ url_for('hr.payroll_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nuevo período</span>
+    </a>
+  </div>
+  {% endif %}
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted min-w-[200px]">PERÍODO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">FECHA DE PAGO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">REGISTROS</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right">TOTAL NETO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[130px]">ESTADO</th>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for period in periods %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+          <td class="px-5 py-4">
+            <span class="font-mono text-mono-sm font-medium text-on-surface tabular-nums">{{ period.period_start }} → {{ period.period_end }}</span>
+          </td>
+          <td class="px-4 py-4">
+            <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ period.payment_date or 'Pendiente' }}</span>
+          </td>
+          <td class="px-4 py-4">
+            <span class="font-mono text-mono-sm text-on-surface tabular-nums">{{ period.item_count }}</span>
+          </td>
+          <td class="px-4 py-4 text-right">
+            <span class="font-mono text-mono-sm font-semibold text-on-surface tabular-nums">${{ '{:,.0f}'.format(period.total_net or 0) }}</span>
+          </td>
+          <td class="px-4 py-4">
+            {% if period.status == 'closed' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle text-on-surface-muted shrink-0">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">lock</span>
+              <span class="font-label text-label-sm">Cerrado</span>
+            </span>
+            {% elif period.status == 'paid' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container shrink-0">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+              <span class="font-label text-label-sm">Pagado</span>
+            </span>
+            {% elif period.status == 'calculated' %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container shrink-0">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">schedule</span>
+              <span class="font-label text-label-sm">Calculado</span>
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container shrink-0">
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">edit_note</span>
+              <span class="font-label text-label-sm">{{ {'draft':'Borrador'}.get(period.status, period.status|title) }}</span>
+            </span>
+            {% endif %}
+          </td>
+          <td class="px-5 py-4 text-right">
+            <div class="inline-flex items-center justify-end gap-2 flex-wrap">
+              <a href="{{ url_for('hr.payroll_detail', period_id=period.id) }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+                <span class="font-label text-label-md">Nómina</span>
+              </a>
+              <a href="{{ url_for('hr.payroll_contributions', period_id=period.id) }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-primary-container text-on-primary-container border border-primary/20 hover:bg-emerald-tint transition-colors duration-state-change">
+                <span class="font-label text-label-md">Planilla aportes</span>
+              </a>
+              {% if has_role('admin','gerencia') %}
+              <form method="post" action="{{ url_for('hr.payroll_delete', period_id=period.id) }}" onsubmit="return confirm('¿Eliminar este período, sus liquidaciones, planilla y volantes? Esta acción no se puede deshacer.');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" aria-label="Eliminar período {{ period.period_start }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-error-container hover:text-error transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay períodos de nómina.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

@@ -1,0 +1,93 @@
+{% extends 'base.html' %}
+{% block title %}Mi asistencia{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">MI CUENTA · ASISTENCIA</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Mi registro de asistencia</h1>
+    <p class="font-body text-body-md text-on-surface-muted">{{ employee.first_name }} {{ employee.last_name }} · Últimos 30 días</p>
+  </div>
+  <a href="{{ url_for('notifications.notification_list') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+    <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">notifications</span>
+    <span class="font-label text-label-md">Ver mis notificaciones</span>
+  </a>
+</section>
+
+{% if warnings %}
+<section aria-label="Advertencias de asistencia" class="rounded-lg border border-error/30 bg-error-container text-on-error-container p-4 flex flex-col gap-2">
+  <div class="flex items-center gap-2">
+    <span class="material-symbols-outlined text-[22px]" aria-hidden="true">warning</span>
+    <h2 class="font-title text-title-md">Advertencia de asistencia (últimos 15 días)</h2>
+  </div>
+  <p class="font-body text-body-sm">
+    Tienes <strong>{{ warnings|length }} novedad{{ '' if warnings|length == 1 else 'es' }}</strong> registrada{{ '' if warnings|length == 1 else 's' }} (inasistencia sin justificar o llegada tarde). Si cuentas con soporte o incapacidad médica, preséntalo a tu supervisor o a Recursos Humanos.
+  </p>
+  <ul class="list-disc pl-5 font-body text-body-sm space-y-1">
+    {% for w in warnings %}
+    <li><span class="font-mono">{{ w.attendance_date }}</span> — <strong>{{ status_labels.get(w.status, w.status) }}</strong>{% if w.notes %}: {{ w.notes }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section aria-label="Resumen personal" class="grid grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">ASISTENCIAS</span>
+    <span class="font-kpi text-kpi-value text-success tabular-nums">{{ summary.present }}</span>
+  </article>
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">LLEGADAS TARDE</span>
+    <span class="font-kpi text-kpi-value text-warning tabular-nums">{{ summary.late }}</span>
+  </article>
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">INASISTENCIAS</span>
+    <span class="font-kpi text-kpi-value text-error tabular-nums">{{ summary.absent }}</span>
+  </article>
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">JUSTIF. / INCAP. / PERM.</span>
+    <span class="font-kpi text-kpi-value text-info tabular-nums">{{ summary.justified + summary.incapacity + summary.permission }}</span>
+  </article>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle">
+    <h2 class="font-headline text-headline-md text-on-surface">Historial reciente</h2>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">FECHA</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">ESTADO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">HORA ENTRADA</th>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">OBSERVACIÓN</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for rec in records %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+          <td class="px-5 py-3 font-mono text-mono-sm text-on-surface tabular-nums whitespace-nowrap">{{ rec.attendance_date }}</td>
+          <td class="px-4 py-3 whitespace-nowrap">
+            {% if rec.status == 'present' %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">Asistió</span>
+            {% elif rec.status == 'absent' %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container font-label text-label-sm">Inasistencia</span>
+            {% elif rec.status in ['late', 'incapacity'] %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">{{ status_labels.get(rec.status, rec.status) }}</span>
+            {% else %}
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">{{ status_labels.get(rec.status, rec.status) }}</span>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ rec.check_in_time or '—' }}</td>
+          <td class="px-5 py-3 font-body text-body-sm text-on-surface-muted">{{ rec.notes or '—' }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="4" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No tienes registros de asistencia en los últimos 30 días.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

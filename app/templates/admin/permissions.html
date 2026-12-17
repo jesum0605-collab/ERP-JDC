@@ -1,0 +1,203 @@
+{% extends 'base.html' %}
+{% block title %}Matriz de permisos · Administración{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center gap-2">
+      <a href="{{ url_for('admin.console') }}" class="text-label-sm font-label uppercase text-on-surface-subtle-text hover:text-primary transition-colors">ADMINISTRACIÓN</a>
+      <span class="text-on-surface-subtle-text text-label-sm font-label" aria-hidden="true">/</span>
+      <span class="font-label text-label-sm uppercase text-primary">SEGURIDAD</span>
+    </div>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Matriz de permisos</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Configura permisos por cargo general o asigna excepciones directamente a un colaborador específico sin importar su cargo.</p>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+    <a href="{{ url_for('admin.functions_matrix') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-primary/40 bg-primary-container/50 text-on-primary-container hover:bg-primary hover:text-on-primary transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">checklist</span>
+      <span class="font-label text-label-md">Matriz de funciones</span>
+    </a>
+    <a href="{{ url_for('admin.audit_list', resultado='rejected') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">gpp_maybe</span>
+      <span class="font-label text-label-md">Ver rechazos</span>
+    </a>
+  </div>
+</section>
+
+<!-- Pestañas: Por cargo / Por colaborador específico -->
+<div class="inline-flex rounded-lg bg-surface-subtle p-1 border border-outline-subtle w-fit" role="tablist">
+  <button type="button" data-perm-tab="roles" role="tab" aria-selected="{{ 'true' if active_tab != 'individual' else 'false' }}"
+          class="perm-tab-btn px-4 py-1.5 rounded font-label text-label-md {{ 'bg-surface text-on-surface shadow-xs' if active_tab != 'individual' else 'text-on-surface-muted hover:text-on-surface' }}">
+    Por cargo / rol ({{ roles|length }})
+  </button>
+  <button type="button" data-perm-tab="individual" role="tab" aria-selected="{{ 'true' if active_tab == 'individual' else 'false' }}"
+          class="perm-tab-btn px-4 py-1.5 rounded font-label text-label-md {{ 'bg-surface text-on-surface shadow-xs' if active_tab == 'individual' else 'text-on-surface-muted hover:text-on-surface' }}">
+    Por colaborador específico ({{ active_users|length }})
+  </button>
+</div>
+
+<!-- TAB 1: POR CARGO / ROL -->
+<div id="tab-perm-roles" class="{{ 'hidden' if active_tab == 'individual' else '' }}">
+  <form method="post" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <h2 class="font-headline text-title-md text-on-surface">Permisos base por cargo / rol</h2>
+        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted tabular-nums font-label text-label-sm">
+          {{ roles|length }} roles · {{ permissions|length }} acciones
+        </span>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-4 py-3 font-label text-label-sm text-on-surface-muted min-w-[110px] whitespace-nowrap">MÓDULO</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-sm text-on-surface-muted min-w-[230px] whitespace-nowrap sticky left-0 z-10 bg-surface-subtle border-r border-outline-subtle">PERMISO / ACCIÓN</th>
+            {% for role in roles %}
+            <th scope="col" class="px-3 py-3 font-label text-label-sm text-on-surface-muted text-center whitespace-nowrap uppercase">{{ role.name|replace('_', ' ') }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for perm in permissions %}
+          <tr class="bg-surface hover:bg-surface-subtle/60 transition-colors">
+            <td class="px-4 py-3">
+              <span class="inline-flex items-center px-2 py-0.5 rounded bg-surface-subtle text-on-surface-subtle font-label text-label-md">{{ perm.module }}</span>
+            </td>
+            <td class="px-4 py-3 sticky left-0 z-10 bg-surface border-r border-outline-subtle">
+              <div class="flex flex-col gap-0.5">
+                <span class="inline-flex w-fit px-1.5 py-0.5 rounded bg-surface-subtle border border-outline-subtle">
+                  <code class="font-mono text-mono-sm text-on-surface">{{ perm.code }}</code>
+                </span>
+                <span class="font-body text-body-sm text-on-surface-subtle-text">{{ perm.description }}</span>
+              </div>
+            </td>
+            {% for role in roles %}
+            <td class="px-3 py-3 text-center">
+              {% if role.name == 'admin' %}
+              <input type="checkbox" checked disabled title="Administrador siempre tiene acceso total" aria-label="{{ role.name }} {{ perm.code }}" class="h-4 w-4 rounded border-outline text-primary opacity-60 cursor-not-allowed">
+              {% else %}
+              <input type="checkbox" name="perm_{{ role.id }}" value="{{ perm.id }}" {% if (role.id, perm.id) in assigned %}checked{% endif %} aria-label="{{ role.name }} {{ perm.code }}" class="h-4 w-4 rounded border-outline text-primary focus:ring-primary/20">
+              {% endif %}
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="px-5 py-4 border-t border-outline-subtle bg-surface-canvas flex flex-wrap items-center justify-between gap-3">
+      <span class="font-body text-body-sm text-on-surface-subtle-text">Los cambios se registran automáticamente en la auditoría del sistema.</span>
+      <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span class="font-label text-label-lg">Guardar matriz por rol</span>
+      </button>
+    </div>
+  </form>
+</div>
+
+<!-- TAB 2: POR COLABORADOR ESPECÍFICO (SIN IMPORTAR EL CARGO) -->
+<div id="tab-perm-individual" class="{{ '' if active_tab == 'individual' else 'hidden' }} flex flex-col gap-4">
+  <section class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <form method="get" class="flex flex-col sm:flex-row sm:items-end gap-3">
+      <input type="hidden" name="tab" value="individual">
+      <div class="flex-1 flex flex-col gap-1">
+        <label for="sel-perm-user" class="font-label text-label-sm text-on-surface-muted">Seleccionar colaborador / usuario</label>
+        <select id="sel-perm-user" name="user_id" onchange="this.form.submit()" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+          {% for u in active_users %}
+          <option value="{{ u.id }}" {% if selected_user and selected_user.id == u.id %}selected{% endif %}>
+            {{ u.full_name }} ({{ u.username or 'sin doc.' }}){% if u.position %} · {{ u.position }}{% endif %}{% if u.override_count %} — {{ u.override_count }} excepción(es){% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="px-4 py-2 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-md text-on-surface">Cargar</button>
+    </form>
+  </section>
+
+  {% if selected_user %}
+  <form method="post" action="{{ url_for('admin.user_permissions_update', user_id=selected_user.id) }}" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Permisos individuales de {{ selected_user.full_name }}</h2>
+        <p class="font-body text-body-sm text-on-surface-muted"><strong>Conceder</strong> otorga el permiso aunque su cargo no lo tenga; <strong>Denegar</strong> lo bloquea aunque su cargo sí lo tenga.</p>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">MÓDULO</th>
+            <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">PERMISO / ACCIÓN</th>
+            <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted text-center">HEREDA DEL CARGO</th>
+            <th class="px-5 py-3 font-label text-label-sm text-on-surface-muted text-right">REGLA INDIVIDUAL</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for perm in permissions %}
+          {% set current_eff = user_overrides.get(perm.id, 'inherit') %}
+          {% set has_from_role = perm.id in selected_user_role_perms %}
+          <tr class="bg-surface hover:bg-surface-subtle/50">
+            <td class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-surface-subtle font-label text-label-sm text-on-surface-muted">{{ perm.module }}</span></td>
+            <td class="px-4 py-3">
+              <code class="font-mono text-mono-sm text-on-surface">{{ perm.code }}</code>
+              <div class="font-body text-body-sm text-on-surface-subtle-text">{{ perm.description }}</div>
+            </td>
+            <td class="px-4 py-3 text-center">
+              <span class="px-2.5 py-0.5 rounded-full font-label text-label-sm {{ 'bg-success-container text-on-success-container' if has_from_role else 'bg-surface-subtle text-on-surface-muted' }}">
+                {{ 'Sí' if has_from_role else 'No' }}
+              </span>
+            </td>
+            <td class="px-5 py-3 text-right">
+              <select name="uperm_{{ perm.id }}" data-no-filter class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body {{ 'border-success text-success font-semibold' if current_eff == 'allow' else ('border-error text-error font-semibold' if current_eff == 'deny' else 'text-on-surface') }}">
+                <option value="inherit" {% if current_eff == 'inherit' %}selected{% endif %}>Heredar del cargo</option>
+                <option value="allow" {% if current_eff == 'allow' %}selected{% endif %}>Conceder (individual)</option>
+                <option value="deny" {% if current_eff == 'deny' %}selected{% endif %}>Denegar (individual)</option>
+              </select>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="px-5 py-4 border-t border-outline-subtle bg-surface-canvas flex items-center justify-between gap-3">
+      <span class="font-body text-body-sm text-on-surface-subtle-text">Se aplica de inmediato sin cambiar el cargo del colaborador.</span>
+      <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]">save</span>
+        <span>Guardar permisos de {{ selected_user.full_name }}</span>
+      </button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const btns = document.querySelectorAll('.perm-tab-btn');
+  const rTab = document.getElementById('tab-perm-roles');
+  const iTab = document.getElementById('tab-perm-individual');
+  btns.forEach(b => {
+    b.addEventListener('click', () => {
+      const t = b.dataset.permTab;
+      btns.forEach(x => {
+        const active = x.dataset.permTab === t;
+        x.setAttribute('aria-selected', active ? 'true' : 'false');
+        x.classList.toggle('bg-surface', active);
+        x.classList.toggle('text-on-surface', active);
+        x.classList.toggle('shadow-xs', active);
+        x.classList.toggle('text-on-surface-muted', !active);
+      });
+      rTab.classList.toggle('hidden', t !== 'roles');
+      iTab.classList.toggle('hidden', t !== 'individual');
+    });
+  });
+})();
+</script>
+{% endblock %}

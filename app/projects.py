@@ -1,48 +1,279 @@
-import sqlite3
+from datetime import date
 
 from flask import Blueprint, flash, g, redirect, render_template, request, url_for
 
-from .db import execute, fetch_all, fetch_one
+from .db import IntegrityError, execute, fetch_all, fetch_one
 from .utils import audit_event, delete_confirmation, login_required, roles_required, soft_delete_entity
 
 bp = Blueprint("projects", __name__, url_prefix="/proyectos")
 
+PROGRESS_MODES = {
+    "quantity": "Cantidades ejecutadas",
+    "time": "Tiempo pactado",
+}
+
+CONTRACT_TYPES = {
+    "main": "Contrato principal",
+    "addendum": "Otrosí / Adición",
+    "maintenance": "Mantenimiento",
+    "obra": "Obra",
+}
+
+CONTRACT_STATUSES = {
+    "draft": "Borrador",
+    "active": "Activo",
+    "paused": "En pausa",
+    "completed": "Completado",
+    "cancelled": "Cancelado",
+}
+
+
+def _is_admin_user():
+    return "admin" in {row["name"] for row in g.get("user_roles", [])}
+
+
+def _normalize_progress_mode(raw):
+    value = (raw or "quantity").strip().lower()
+    return value if value in PROGRESS_MODES else "quantity"
+
+
+def _resolve_client(data):
+    """Resuelve o crea un registro en clients y retorna (client_id, client_name, client_contact)."""
+    raw_client_id = (data.get("client_id") or "").strip()
+    raw_name = (data.get("client_name") or "").strip()
+    raw_contact = (data.get("client_contact") or "").strip() or None
+
+    if raw_client_id:
+        client = fetch_one("SELECT * FROM clients WHERE id = %s AND deleted_at IS NULL", (raw_client_id,))
+        if client:
+            contact = raw_contact or client["contact_phone"] or client["contact_name"]
+            return client["id"], client["name"], contact
+
+    if raw_name:
+        existing = fetch_one(
+            "SELECT * FROM clients WHERE LOWER(TRIM(name)) = LOWER(%s) AND deleted_at IS NULL LIMIT 1",
+            (raw_name,),
+        )
+        if existing:
+            contact = raw_contact or existing["contact_phone"] or existing["contact_name"]
+            return existing["id"], existing["name"], contact
+        client_id = execute(
+            "INSERT INTO clients (name, contact_phone) VALUES (%s, %s) RETURNING id",
+            (raw_name, raw_contact),
+        ).lastrowid
+        audit_event("create", "projects", "clients", client_id, after={"name": raw_name})
+        return client_id, raw_name, raw_contact
+
+    default_name = "Cliente por definir"
+    existing = fetch_one(
+        "SELECT * FROM clients WHERE LOWER(TRIM(name)) = LOWER(%s) AND deleted_at IS NULL LIMIT 1",
+        (default_name,),
+    )
+    if existing:
+        return existing["id"], existing["name"], raw_contact
+    client_id = execute(
+        "INSERT INTO clients (name, contact_phone) VALUES (%s, %s) RETURNING id",
+        (default_name, raw_contact),
+    ).lastrowid
+    return client_id, default_name, raw_contact
+
+
+def _get_primary_contract(project_id):
+    return fetch_one(
+        """
+        SELECT * FROM project_contracts
+        WHERE project_id = %s AND deleted_at IS NULL
+        ORDER BY CASE contract_type WHEN 'main' THEN 0 ELSE 1 END, id ASC
+        LIMIT 1
+        """,
+        (project_id,),
+    )
+
+
+def _compute_time_progress(planned_start, planned_end, executed_days=None):
+    """Calcula avance por tiempo pactado: fechas pactadas y días ejecutados o transcurridos."""
+    if not planned_start or not planned_end:
+        raise ValueError("En proyectos por tiempo pactado debes indicar fecha de inicio y fecha fin pactadas.")
+    start_d = date.fromisoformat(str(planned_start).strip())
+    end_d = date.fromisoformat(str(planned_end).strip())
+    if end_d < start_d:
+        raise ValueError("La fecha fin pactada no puede ser anterior a la fecha de inicio.")
+    planned_days = max(1, (end_d - start_d).days + 1)
+    if executed_days is not None and str(executed_days).strip() != "":
+        exec_d = float(executed_days)
+        if exec_d < 0:
+            raise ValueError("Los días ejecutados no pueden ser negativos.")
+    else:
+        today = date.today()
+        if today < start_d:
+            exec_d = 0.0
+        elif today >= end_d:
+            exec_d = float(planned_days)
+        else:
+            exec_d = float((today - start_d).days + 1)
+    progress = min(100.0, max(0.0, (exec_d / planned_days) * 100.0))
+    return progress, float(planned_days), exec_d
+
+
+# ── CLIENTES (Nivel 1: Cliente -> Proyecto -> Contrato -> Fases/Frentes) ──────
+
+@bp.get("/clientes")
+@login_required
+@roles_required("admin", "gerencia", "coordinador_operativo", "asistente_administrativa")
+def clients_list():
+    clients = fetch_all(
+        """
+        SELECT c.*,
+               (SELECT COUNT(*) FROM projects p WHERE p.client_id = c.id AND p.deleted_at IS NULL) AS project_count,
+               (SELECT COUNT(*) FROM project_contracts pc
+                JOIN projects p ON p.id = pc.project_id
+                WHERE p.client_id = c.id AND p.deleted_at IS NULL AND pc.deleted_at IS NULL) AS contract_count,
+               COALESCE((SELECT SUM(pc.contract_value) FROM project_contracts pc
+                JOIN projects p ON p.id = pc.project_id
+                WHERE p.client_id = c.id AND p.deleted_at IS NULL AND pc.deleted_at IS NULL), 0) AS total_contract_value
+        FROM clients c
+        WHERE c.deleted_at IS NULL
+        ORDER BY c.name
+        """
+    )
+    return render_template("projects/clients.html", clients=clients)
+
+
+@bp.post("/clientes")
+@login_required
+@roles_required("admin", "gerencia", "coordinador_operativo")
+def client_create():
+    data = request.form
+    name = (data.get("name") or "").strip()
+    if not name:
+        flash("El nombre o razón social del cliente es obligatorio.", "danger")
+        return redirect(url_for("projects.clients_list"))
+    try:
+        client_id = execute(
+            """
+            INSERT INTO clients (name, tax_id, contact_name, contact_phone, contact_email, address, status, notes)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                name,
+                (data.get("tax_id") or "").strip() or None,
+                (data.get("contact_name") or "").strip() or None,
+                (data.get("contact_phone") or "").strip() or None,
+                (data.get("contact_email") or "").strip() or None,
+                (data.get("address") or "").strip() or None,
+                data.get("status") if data.get("status") in {"active", "inactive"} else "active",
+                (data.get("notes") or "").strip() or None,
+            ),
+        ).lastrowid
+        audit_event("create", "projects", "clients", client_id, after={"name": name, "tax_id": data.get("tax_id")})
+        flash("Cliente registrado correctamente.", "success")
+    except IntegrityError:
+        flash("Ya existe un cliente registrado con ese nombre.", "danger")
+    return redirect(url_for("projects.clients_list"))
+
+
+@bp.post("/clientes/<int:client_id>/editar")
+@login_required
+@roles_required("admin", "gerencia", "coordinador_operativo")
+def client_edit(client_id):
+    client = fetch_one("SELECT * FROM clients WHERE id = %s AND deleted_at IS NULL", (client_id,))
+    if client is None:
+        return render_template("error.html", code=404, message="Cliente no encontrado."), 404
+    data = request.form
+    name = (data.get("name") or "").strip()
+    if not name:
+        flash("El nombre o razón social del cliente es obligatorio.", "danger")
+        return redirect(url_for("projects.clients_list"))
+    contact_phone = (data.get("contact_phone") or "").strip() or None
+    contact_name = (data.get("contact_name") or "").strip() or None
+    try:
+        execute(
+            """
+            UPDATE clients
+            SET name = %s, tax_id = %s, contact_name = %s, contact_phone = %s,
+                contact_email = %s, address = %s, status = %s, notes = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s
+            """,
+            (
+                name,
+                (data.get("tax_id") or "").strip() or None,
+                contact_name,
+                contact_phone,
+                (data.get("contact_email") or "").strip() or None,
+                (data.get("address") or "").strip() or None,
+                data.get("status") if data.get("status") in {"active", "inactive"} else "active",
+                (data.get("notes") or "").strip() or None,
+                client_id,
+            ),
+        )
+        # Mantener sincronizado client_name en proyectos vinculados (compatibilidad)
+        execute(
+            "UPDATE projects SET client_name = %s, client_contact = COALESCE(%s, client_contact) WHERE client_id = %s",
+            (name, contact_phone or contact_name, client_id),
+        )
+        audit_event("update", "projects", "clients", client_id, after={"name": name})
+        flash("Cliente actualizado correctamente.", "success")
+    except IntegrityError:
+        flash("Ya existe otro cliente con ese nombre.", "danger")
+    return redirect(url_for("projects.clients_list"))
+
+
+# ── PROYECTOS (Nivel 2) ───────────────────────────────────────────────────────
 
 @bp.get("")
 @login_required
-@roles_required("admin", "gerencia", "coordinador_operativo", "supervisor_operaciones", "conductor")
+@roles_required("admin", "gerencia", "coordinador_operativo", "supervisor_operaciones", "asistente_administrativa", "conductor")
 def project_list():
     roles = {row["name"] for row in g.get("user_roles", [])}
     scope = ""
     args = []
     if "supervisor_operaciones" in roles and not roles.intersection({"admin", "gerencia", "coordinador_operativo"}):
-        employee = fetch_one("SELECT id FROM employees WHERE identification_number=? AND deleted_at IS NULL", (g.user["username"],))
+        employee = fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
         scope = """ AND EXISTS (SELECT 1 FROM crews c
-                         WHERE c.project_id=p.id AND c.supervisor_employee_id=? AND c.deleted_at IS NULL)"""
+                         WHERE c.project_id=p.id AND c.supervisor_employee_id=%s AND c.deleted_at IS NULL)"""
         args = [employee["id"] if employee else -1]
     elif roles.intersection({"conductor", "jardinero"}):
-        scope = """ AND (EXISTS (SELECT 1 FROM project_assignments pa WHERE pa.project_id=p.id AND pa.employee_id=?)
+        scope = """ AND (EXISTS (SELECT 1 FROM project_assignments pa WHERE pa.project_id=p.id AND pa.employee_id=%s)
                          OR EXISTS (SELECT 1 FROM crews c JOIN crew_members cm ON cm.crew_id=c.id
-                                    WHERE c.project_id=p.id AND cm.employee_id=? AND c.deleted_at IS NULL))"""
-        employee = fetch_one("SELECT id FROM employees WHERE identification_number=? AND deleted_at IS NULL", (g.user["username"],))
+                                    WHERE c.project_id=p.id AND cm.employee_id=%s AND c.deleted_at IS NULL))"""
+        employee = fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
         employee_id = employee["id"] if employee else -1
         args = [employee_id, employee_id]
+
+    client_filter = (request.args.get("client_id") or "").strip()
+    if client_filter.isdigit():
+        scope += " AND p.client_id = %s"
+        args.append(int(client_filter))
+
     projects = fetch_all(
         """
-        SELECT p.*, e.first_name || ' ' || e.last_name AS manager_name,
+        SELECT p.*,
+               COALESCE(cl.name, p.client_name) AS client_display_name,
+               e.first_name || ' ' || e.last_name AS manager_name,
+               (SELECT COUNT(*) FROM project_contracts pc WHERE pc.project_id = p.id AND pc.deleted_at IS NULL) AS contract_count,
                (SELECT COUNT(*) FROM project_phases ph WHERE ph.project_id = p.id) AS phase_count,
+               COALESCE((SELECT SUM(pc.contract_value) FROM project_contracts pc WHERE pc.project_id = p.id AND pc.deleted_at IS NULL), p.budget, 0) AS total_contract_value,
                COALESCE((SELECT CASE WHEN SUM(ph.planned_value) > 0
                    THEN SUM(COALESCE(ph.executed_value, 0)) * 100.0 / SUM(ph.planned_value)
                    ELSE AVG(ph.progress_percent) END
                  FROM project_phases ph WHERE ph.project_id = p.id), 0) AS progress
         FROM projects p
+        LEFT JOIN clients cl ON cl.id = p.client_id
         LEFT JOIN employees e ON e.id = p.project_manager_employee_id
         WHERE p.deleted_at IS NULL
         """ + scope + """
         ORDER BY CASE p.status WHEN 'active' THEN 0 WHEN 'planning' THEN 1 ELSE 2 END, p.planned_end_date
-        """ , args
+        """, args
     )
-    return render_template("projects/list.html", projects=projects)
+    clients = fetch_all("SELECT id, name FROM clients WHERE deleted_at IS NULL ORDER BY name")
+    return render_template(
+        "projects/list.html",
+        projects=projects,
+        clients=clients,
+        selected_client_id=int(client_filter) if client_filter.isdigit() else None,
+    )
 
 
 @bp.route("/nuevo", methods=("GET", "POST"))
@@ -55,78 +286,159 @@ def project_create():
             flash("Código y nombre del proyecto son obligatorios.", "danger")
         else:
             try:
+                progress_mode = _normalize_progress_mode(data.get("progress_mode"))
+                client_id, client_name, client_contact = _resolve_client(data)
+                code = data["code"].strip()
+                name = data["name"].strip()
+                start_date = data.get("start_date") or None
+                planned_end_date = data.get("planned_end_date") or None
+                budget = data.get("budget") or 0
+                status = data.get("status", "planning")
+
                 project_id = execute(
                     """
                     INSERT INTO projects
-                    (code, name, client_name, client_contact, description, location, start_date,
-                     planned_end_date, budget, status, project_manager_employee_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (client_id, code, name, client_name, client_contact, description, location, start_date,
+                     planned_end_date, budget, status, progress_mode, project_manager_employee_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
                     """,
                     (
-                        data["code"].strip(), data["name"].strip(), data.get("client_name", "").strip() or None,
-                        data.get("client_contact", "").strip() or None, data.get("description", "").strip() or None,
-                        data.get("location", "").strip() or None, data.get("start_date") or None,
-                        data.get("planned_end_date") or None, data.get("budget") or 0,
-                        data.get("status", "planning"), data.get("project_manager_employee_id") or None,
+                        client_id, code, name, client_name, client_contact,
+                        data.get("description", "").strip() or None,
+                        data.get("location", "").strip() or None,
+                        start_date, planned_end_date, budget, status, progress_mode,
+                        data.get("project_manager_employee_id") or None,
                     ),
                 ).lastrowid
-                audit_event("create", "projects", "projects", project_id, after={"code": data.get("code"), "name": data.get("name"), "status": data.get("status", "planning")})
-                flash("Proyecto creado correctamente.", "success")
+
+                # Crear contrato inicial vinculado al proyecto (Cliente -> Proyecto -> Contrato)
+                contract_number = (data.get("initial_contract_number") or "").strip() or code
+                contract_name = (data.get("initial_contract_name") or "").strip() or name
+                contract_type = data.get("initial_contract_type") if data.get("initial_contract_type") in CONTRACT_TYPES else "main"
+                contract_status = "draft" if status == "planning" else status
+                contract_id = execute(
+                    """
+                    INSERT INTO project_contracts
+                        (project_id, contract_number, name, contract_type, progress_mode,
+                         start_date, planned_end_date, contract_value, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        project_id, contract_number, contract_name, contract_type, progress_mode,
+                        start_date, planned_end_date, budget, contract_status,
+                    ),
+                ).lastrowid
+
+                audit_event(
+                    "create",
+                    "projects",
+                    "projects",
+                    project_id,
+                    after={
+                        "client_id": client_id,
+                        "code": code,
+                        "name": name,
+                        "status": status,
+                        "progress_mode": progress_mode,
+                        "initial_contract_id": contract_id,
+                    },
+                )
+                flash("Proyecto y contrato inicial creados correctamente.", "success")
                 return redirect(url_for("projects.project_detail", project_id=project_id))
-            except sqlite3.IntegrityError:
+            except IntegrityError:
                 flash("El código ya existe o los datos no son válidos.", "danger")
     managers = fetch_all(
         "SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE status='active' AND deleted_at IS NULL ORDER BY name"
     )
-    return render_template("projects/form.html", project=None, managers=managers)
+    clients = fetch_all("SELECT id, name, tax_id, contact_phone FROM clients WHERE deleted_at IS NULL ORDER BY name")
+    return render_template(
+        "projects/form.html",
+        project=None,
+        managers=managers,
+        clients=clients,
+        contract_types=CONTRACT_TYPES,
+    )
 
 
 @bp.route("/<int:project_id>/editar", methods=("GET", "POST"))
 @login_required
 @roles_required("admin", "gerencia", "coordinador_operativo")
 def project_edit(project_id):
-    project = fetch_one("SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL", (project_id,))
+    project = fetch_one("SELECT * FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,))
     if project is None:
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
     if request.method == "POST":
         data = request.form
+        current_mode = project["progress_mode"] if "progress_mode" in project.keys() and project["progress_mode"] else "quantity"
+        requested_mode = data.get("progress_mode")
+        new_mode = current_mode
+        if requested_mode and requested_mode != current_mode:
+            if not _is_admin_user():
+                audit_event(
+                    "progress_mode_change_rejected",
+                    "security",
+                    "projects",
+                    project_id,
+                    result="rejected",
+                    reason="Solo el administrador puede cambiar el método de avance del proyecto",
+                    metadata={"current_mode": current_mode, "requested_mode": requested_mode},
+                )
+                return render_template("error.html", code=403, message="Solo el administrador puede cambiar el método de avance de un proyecto."), 403
+            new_mode = _normalize_progress_mode(requested_mode)
         try:
+            client_id, client_name, client_contact = _resolve_client(data)
             execute(
                 """
-                UPDATE projects SET code=?, name=?, client_name=?, client_contact=?, description=?, location=?,
-                    start_date=?, planned_end_date=?, actual_end_date=?, budget=?, status=?,
-                    project_manager_employee_id=?, updated_at=CURRENT_TIMESTAMP
-                WHERE id = ? AND deleted_at IS NULL
+                UPDATE projects SET client_id=%s, code=%s, name=%s, client_name=%s, client_contact=%s, description=%s, location=%s,
+                    start_date=%s, planned_end_date=%s, actual_end_date=%s, budget=%s, status=%s,
+                    progress_mode=%s, project_manager_employee_id=%s, updated_at=CURRENT_TIMESTAMP
+                WHERE id = %s AND deleted_at IS NULL
                 """,
                 (
-                    data["code"].strip(), data["name"].strip(), data.get("client_name", "").strip() or None,
-                    data.get("client_contact", "").strip() or None, data.get("description", "").strip() or None,
+                    client_id, data["code"].strip(), data["name"].strip(), client_name, client_contact,
+                    data.get("description", "").strip() or None,
                     data.get("location", "").strip() or None, data.get("start_date") or None,
                     data.get("planned_end_date") or None, data.get("actual_end_date") or None,
-                    data.get("budget") or 0, data.get("status", "planning"),
+                    data.get("budget") or 0, data.get("status", "planning"), new_mode,
                     data.get("project_manager_employee_id") or None, project_id,
                 ),
             )
-            audit_event("update", "projects", "projects", project_id, after={"name": data.get("name"), "status": data.get("status"), "budget": data.get("budget"), "manager": data.get("project_manager_employee_id")})
+            audit_event("update", "projects", "projects", project_id, after={"client_id": client_id, "name": data.get("name"), "status": data.get("status"), "budget": data.get("budget"), "progress_mode": new_mode, "manager": data.get("project_manager_employee_id")})
             flash("Proyecto actualizado.", "success")
             return redirect(url_for("projects.project_detail", project_id=project_id))
-        except sqlite3.IntegrityError:
+        except IntegrityError:
             flash("El código ya existe o los datos no son válidos.", "danger")
     managers = fetch_all(
         "SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE status='active' AND deleted_at IS NULL ORDER BY name"
     )
-    return render_template("projects/form.html", project=project, managers=managers)
+    clients = fetch_all("SELECT id, name, tax_id, contact_phone FROM clients WHERE deleted_at IS NULL ORDER BY name")
+    return render_template(
+        "projects/form.html",
+        project=project,
+        managers=managers,
+        clients=clients,
+        contract_types=CONTRACT_TYPES,
+    )
 
 
 @bp.get("/<int:project_id>")
 @login_required
-@roles_required("admin", "gerencia", "coordinador_operativo", "supervisor_operaciones", "conductor")
+@roles_required("admin", "gerencia", "coordinador_operativo", "supervisor_operaciones", "asistente_administrativa", "conductor")
 def project_detail(project_id):
     project = fetch_one(
         """
-        SELECT p.*, e.first_name || ' ' || e.last_name AS manager_name
-        FROM projects p LEFT JOIN employees e ON e.id = p.project_manager_employee_id
-        WHERE p.id = ? AND p.deleted_at IS NULL
+        SELECT p.*,
+               COALESCE(cl.name, p.client_name) AS client_display_name,
+               cl.tax_id AS client_tax_id,
+               cl.contact_name AS client_contact_name,
+               cl.contact_phone AS client_contact_phone,
+               e.first_name || ' ' || e.last_name AS manager_name
+        FROM projects p
+        LEFT JOIN clients cl ON cl.id = p.client_id
+        LEFT JOIN employees e ON e.id = p.project_manager_employee_id
+        WHERE p.id = %s AND p.deleted_at IS NULL
         """,
         (project_id,),
     )
@@ -134,22 +446,55 @@ def project_detail(project_id):
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
     roles = {row["name"] for row in g.get("user_roles", [])}
     if "supervisor_operaciones" in roles and not roles.intersection({"admin", "gerencia", "coordinador_operativo"}):
-        employee = fetch_one("SELECT id FROM employees WHERE identification_number=? AND deleted_at IS NULL", (g.user["username"],))
-        allowed = fetch_one("SELECT 1 FROM crews WHERE project_id=? AND supervisor_employee_id=? AND deleted_at IS NULL", (project_id, employee["id"] if employee else -1))
+        employee = fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
+        allowed = fetch_one("SELECT 1 FROM crews WHERE project_id=%s AND supervisor_employee_id=%s AND deleted_at IS NULL", (project_id, employee["id"] if employee else -1))
         if allowed is None:
             return render_template("error.html", code=403, message="Este proyecto no está asignado a tus cuadrillas."), 403
     elif roles.intersection({"conductor", "jardinero"}):
-        employee = fetch_one("SELECT id FROM employees WHERE identification_number=? AND deleted_at IS NULL", (g.user["username"],))
+        employee = fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
         employee_id = employee["id"] if employee else -1
         allowed = fetch_one("""
-            SELECT 1 WHERE EXISTS (SELECT 1 FROM project_assignments WHERE project_id=? AND employee_id=?)
-            OR EXISTS (SELECT 1 FROM crews c JOIN crew_members cm ON cm.crew_id=c.id WHERE c.project_id=? AND cm.employee_id=? AND c.deleted_at IS NULL)
+            SELECT 1 WHERE EXISTS (SELECT 1 FROM project_assignments WHERE project_id=%s AND employee_id=%s)
+            OR EXISTS (SELECT 1 FROM crews c JOIN crew_members cm ON cm.crew_id=c.id WHERE c.project_id=%s AND cm.employee_id=%s AND c.deleted_at IS NULL)
         """, (project_id, employee_id, project_id, employee_id))
         if allowed is None:
             return render_template("error.html", code=403, message="Este proyecto no está asignado a tu operación."), 403
-    phases = fetch_all(
-        "SELECT * FROM project_phases WHERE project_id = ? ORDER BY sequence", (project_id,)
+
+    raw_contracts = fetch_all(
+        """
+        SELECT * FROM project_contracts
+        WHERE project_id = %s AND deleted_at IS NULL
+        ORDER BY CASE contract_type WHEN 'main' THEN 0 ELSE 1 END, id ASC
+        """,
+        (project_id,),
     )
+    phases = fetch_all(
+        "SELECT * FROM project_phases WHERE project_id = %s ORDER BY contract_id, sequence",
+        (project_id,),
+    )
+
+    phases_by_contract = {}
+    unassigned_phases = []
+    for ph in phases:
+        cid = ph["contract_id"] if "contract_id" in ph.keys() else None
+        if cid is not None:
+            phases_by_contract.setdefault(cid, []).append(ph)
+        else:
+            unassigned_phases.append(ph)
+
+    contracts = []
+    total_contract_value = 0.0
+    for c in raw_contracts:
+        c_dict = dict(c)
+        c_phases = phases_by_contract.get(c["id"], [])
+        if c_phases:
+            c_dict["progress"] = round(sum(float(p["progress_percent"] or 0) for p in c_phases) / len(c_phases), 1)
+        else:
+            c_dict["progress"] = 0.0
+        c_dict["phases"] = c_phases
+        total_contract_value += float(c["contract_value"] or 0)
+        contracts.append(c_dict)
+
     assignments = fetch_all(
         """
         SELECT pa.role, pa.assigned_from, pa.assigned_to,
@@ -160,25 +505,205 @@ def project_detail(project_id):
         LEFT JOIN employees e ON e.id = pa.employee_id
         LEFT JOIN contractors c ON c.id = pa.contractor_id
         LEFT JOIN crews cr ON cr.id = pa.crew_id
-        WHERE pa.project_id = ?
+        WHERE pa.project_id = %s
         ORDER BY pa.id DESC
         """,
         (project_id,),
     )
+    project_crews = fetch_all(
+        """
+        SELECT c.id, c.name, c.project_phase_id, c.status,
+               e.first_name || ' ' || e.last_name AS supervisor_name,
+               (SELECT COUNT(*) FROM crew_members cm WHERE cm.crew_id = c.id) AS member_count
+        FROM crews c
+        LEFT JOIN employees e ON e.id = c.supervisor_employee_id
+        WHERE c.project_id = %s AND c.deleted_at IS NULL
+        ORDER BY c.name
+        """,
+        (project_id,),
+    )
+    crews_by_phase = {}
+    for cr in project_crews:
+        pid = cr["project_phase_id"] if "project_phase_id" in cr.keys() else None
+        if pid is not None:
+            crews_by_phase.setdefault(pid, []).append(cr)
+
     employees = fetch_all(
         "SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE status='active' AND deleted_at IS NULL ORDER BY name"
     )
     contractors = fetch_all("SELECT id, legal_name AS name FROM contractors WHERE status='active' AND deleted_at IS NULL ORDER BY name")
     crews = fetch_all("SELECT id, name FROM crews WHERE status='active' AND deleted_at IS NULL ORDER BY name")
     return render_template(
-        "projects/detail.html", project=project, phases=phases, assignments=assignments,
-        employees=employees, contractors=contractors, crews=crews,
+        "projects/detail.html",
+        project=project,
+        contracts=contracts,
+        unassigned_phases=unassigned_phases,
+        phases=phases,
+        crews_by_phase=crews_by_phase,
+        total_contract_value=total_contract_value,
+        assignments=assignments,
+        employees=employees,
+        contractors=contractors,
+        crews=crews,
+        progress_modes=PROGRESS_MODES,
+        contract_types=CONTRACT_TYPES,
+        contract_statuses=CONTRACT_STATUSES,
+        project_progress_mode=(project["progress_mode"] if "progress_mode" in project.keys() and project["progress_mode"] else "quantity"),
     )
+
+
+# ── CONTRATOS (Nivel 3) ───────────────────────────────────────────────────────
+
+@bp.post("/<int:project_id>/contratos")
+@login_required
+@roles_required("admin", "gerencia", "coordinador_operativo")
+def contract_create(project_id):
+    project = fetch_one("SELECT id, progress_mode FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,))
+    if project is None:
+        return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
+    data = request.form
+    contract_number = (data.get("contract_number") or "").strip()
+    name = (data.get("name") or "").strip()
+    if not contract_number or not name:
+        flash("El número y nombre del contrato son obligatorios.", "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id))
+
+    contract_type = data.get("contract_type") if data.get("contract_type") in CONTRACT_TYPES else "main"
+    status = data.get("status") if data.get("status") in CONTRACT_STATUSES else "active"
+    progress_mode = _normalize_progress_mode(data.get("progress_mode") or project["progress_mode"])
+    try:
+        contract_value = float(data.get("contract_value") or 0)
+        if contract_value < 0:
+            raise ValueError("El valor del contrato no puede ser negativo.")
+        contract_id = execute(
+            """
+            INSERT INTO project_contracts
+                (project_id, contract_number, name, contract_type, progress_mode,
+                 start_date, planned_end_date, contract_value, status, notes)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                project_id,
+                contract_number,
+                name,
+                contract_type,
+                progress_mode,
+                data.get("start_date") or None,
+                data.get("planned_end_date") or None,
+                contract_value,
+                status,
+                (data.get("notes") or "").strip() or None,
+            ),
+        ).lastrowid
+        audit_event(
+            "create",
+            "projects",
+            "project_contracts",
+            contract_id,
+            after={
+                "project_id": project_id,
+                "contract_number": contract_number,
+                "contract_type": contract_type,
+                "progress_mode": progress_mode,
+                "contract_value": contract_value,
+            },
+        )
+        flash(f"Contrato {contract_number} agregado al proyecto.", "success")
+    except (IntegrityError, ValueError) as exc:
+        flash(f"No se pudo crear el contrato: {exc}", "danger")
+    return redirect(url_for("projects.project_detail", project_id=project_id))
+
+
+@bp.post("/<int:project_id>/contratos/<int:contract_id>/metodo-avance")
+@login_required
+def contract_progress_mode_update(project_id, contract_id):
+    if not _is_admin_user():
+        audit_event(
+            "progress_mode_change_rejected",
+            "security",
+            "project_contracts",
+            contract_id,
+            result="rejected",
+            reason="Solo el administrador puede cambiar el método de avance del contrato",
+            metadata={"project_id": project_id},
+        )
+        return render_template("error.html", code=403, message="Solo el administrador puede cambiar el método de avance de un contrato."), 403
+
+    contract = fetch_one(
+        "SELECT id, progress_mode FROM project_contracts WHERE id = %s AND project_id = %s AND deleted_at IS NULL",
+        (contract_id, project_id),
+    )
+    if contract is None:
+        return render_template("error.html", code=404, message="Contrato no encontrado."), 404
+
+    requested = (request.form.get("progress_mode") or "").strip().lower()
+    if requested not in PROGRESS_MODES:
+        flash("Selecciona un método de avance válido (Cantidades ejecutadas o Tiempo pactado).", "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id))
+
+    before_mode = contract["progress_mode"] or "quantity"
+    execute(
+        "UPDATE project_contracts SET progress_mode = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+        (requested, contract_id),
+    )
+    audit_event(
+        "change_progress_mode",
+        "projects",
+        "project_contracts",
+        contract_id,
+        metadata={"project_id": project_id, "before": before_mode, "after": requested},
+    )
+    flash(f"Método de avance del contrato actualizado a: {PROGRESS_MODES[requested]}.", "success")
+    return redirect(url_for("projects.project_detail", project_id=project_id))
+
+
+@bp.post("/<int:project_id>/metodo-avance")
+@login_required
+def project_progress_mode_update(project_id):
+    if not _is_admin_user():
+        audit_event(
+            "progress_mode_change_rejected",
+            "security",
+            "projects",
+            project_id,
+            result="rejected",
+            reason="Solo el administrador puede cambiar el método de avance del proyecto",
+        )
+        return render_template("error.html", code=403, message="Solo el administrador puede cambiar el método de avance de un proyecto."), 403
+
+    project = fetch_one("SELECT id, progress_mode FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,))
+    if project is None:
+        return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
+
+    requested = (request.form.get("progress_mode") or "").strip().lower()
+    if requested not in PROGRESS_MODES:
+        flash("Selecciona un método de avance válido (Cantidades ejecutadas o Tiempo pactado).", "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id))
+
+    before_mode = project["progress_mode"] or "quantity"
+    execute(
+        "UPDATE projects SET progress_mode = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+        (requested, project_id),
+    )
+    execute(
+        "UPDATE project_contracts SET progress_mode = %s, updated_at = CURRENT_TIMESTAMP WHERE project_id = %s AND deleted_at IS NULL",
+        (requested, project_id),
+    )
+    audit_event(
+        "change_progress_mode",
+        "projects",
+        "projects",
+        project_id,
+        metadata={"before": before_mode, "after": requested},
+    )
+    flash(f"Método de avance cambiado a: {PROGRESS_MODES[requested]}.", "success")
+    return redirect(url_for("projects.project_detail", project_id=project_id))
 
 
 @bp.post("/<int:project_id>/eliminar")
 @login_required
-@roles_required("admin", "gerencia", "coordinador_operativo")
+@roles_required("admin", "gerencia")
 def project_delete(project_id):
     if not delete_confirmation(request):
         flash("Debes confirmar la eliminación.", "warning")
@@ -189,50 +714,207 @@ def project_delete(project_id):
     return redirect(url_for("projects.project_list"))
 
 
+# ── FASES / FRENTES (Nivel 4) ─────────────────────────────────────────────────
+
 @bp.post("/<int:project_id>/fases")
 @login_required
-@roles_required("admin", "gerencia", "coordinador_operativo")
+@roles_required("admin", "gerencia", "coordinador_operativo", "supervisor_operaciones")
 def phase_create(project_id):
-    project = fetch_one("SELECT id FROM projects WHERE id = ? AND deleted_at IS NULL", (project_id,))
+    project = fetch_one("SELECT id, progress_mode FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,))
     if project is None:
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
     data = request.form
+
+    # Determinar contrato destino (explicito o contrato principal del proyecto)
+    raw_contract_id = (data.get("contract_id") or "").strip()
+    if raw_contract_id:
+        contract = fetch_one(
+            "SELECT * FROM project_contracts WHERE id = %s AND project_id = %s AND deleted_at IS NULL",
+            (raw_contract_id, project_id),
+        )
+        if contract is None:
+            flash("El contrato seleccionado no pertenece a este proyecto.", "danger")
+            return redirect(url_for("projects.project_detail", project_id=project_id))
+    else:
+        contract = _get_primary_contract(project_id)
+
+    contract_id = contract["id"] if contract else None
+    mode = (
+        contract["progress_mode"]
+        if contract and contract["progress_mode"] in PROGRESS_MODES
+        else (project["progress_mode"] if "progress_mode" in project.keys() and project["progress_mode"] else "quantity")
+    )
+
+    requested_method = (data.get("progress_method") or mode).strip().lower()
+    if requested_method != mode:
+        flash(
+            f"Este contrato/proyecto solo permite registrar avance por '{PROGRESS_MODES[mode]}'. No se pueden combinar ambos métodos.",
+            "danger",
+        )
+        return redirect(url_for("projects.project_detail", project_id=project_id))
+
     try:
-        method = data.get("progress_method", "manual")
-        planned_quantity = float(data.get("planned_quantity") or 0)
-        executed_quantity = float(data.get("executed_quantity") or 0)
-        planned_value = float(data.get("planned_value") or 0)
-        executed_value = float(data.get("executed_value") or 0)
-        if method == "quantity":
+        name = data.get("name", "").strip()
+        if not name:
+            raise ValueError("El nombre de la fase o frente es obligatorio.")
+
+        if mode == "quantity":
+            planned_quantity = float(data.get("planned_quantity") or 0)
+            executed_quantity = float(data.get("executed_quantity") or 0)
+            unit = data.get("unit", "").strip() or "und"
             if planned_quantity <= 0 or executed_quantity < 0:
-                raise ValueError("La cantidad contratada debe ser mayor que cero.")
-            progress = min(100, max(0, executed_quantity / planned_quantity * 100))
-        elif method == "value":
-            if planned_value <= 0 or executed_value < 0:
-                raise ValueError("El valor contractual debe ser mayor que cero.")
-            progress = min(100, max(0, executed_value / planned_value * 100))
+                raise ValueError("La cantidad contratada debe ser mayor que cero y la ejecutada no puede ser negativa.")
+            progress = min(100.0, max(0.0, (executed_quantity / planned_quantity) * 100.0))
+            planned_start = data.get("planned_start") or None
+            planned_end = data.get("planned_end") or None
         else:
-            progress = min(100, max(0, float(data.get("progress_percent") or 0)))
+            planned_start = data.get("planned_start") or None
+            planned_end = data.get("planned_end") or None
+            progress, planned_quantity, executed_quantity = _compute_time_progress(
+                planned_start, planned_end, data.get("executed_days")
+            )
+            unit = "días"
+
+        next_seq_row = fetch_one(
+            "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_seq FROM project_phases WHERE project_id = %s",
+            (project_id,),
+        )
+        default_seq = int(next_seq_row["next_seq"]) if next_seq_row else 1
+        raw_seq = (data.get("sequence") or "").strip()
+        sequence = int(raw_seq) if raw_seq.isdigit() and int(raw_seq) > 0 else default_seq
+        if fetch_one("SELECT 1 FROM project_phases WHERE project_id = %s AND sequence = %s", (project_id, sequence)):
+            sequence = default_seq
+
         phase_id = execute(
             """
             INSERT INTO project_phases
-            (project_id, name, sequence, planned_start, planned_end, progress_percent, status,
+            (project_id, contract_id, name, sequence, planned_start, planned_end, progress_percent, status,
              progress_method, unit, planned_quantity, executed_quantity, planned_value, executed_value)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL)
+            RETURNING id
             """,
             (
-                project_id, data.get("name", "").strip(), data.get("sequence") or 1,
-                data.get("planned_start") or None, data.get("planned_end") or None,
-                progress, "completed" if progress >= 100 else data.get("status", "pending"),
-                method, data.get("unit", "").strip() or None,
-                planned_quantity or None, executed_quantity or None,
-                planned_value or None, executed_value or None,
+                project_id, contract_id, name, sequence,
+                planned_start, planned_end,
+                round(progress, 2), "completed" if progress >= 100 else data.get("status", "in_progress"),
+                mode, unit,
+                planned_quantity, executed_quantity,
             ),
         ).lastrowid
-        audit_event("create", "projects", "project_phases", phase_id, metadata={"project_id": project_id, "progress_method": method, "progress_percent": round(progress, 2)})
-        flash("Fase agregada al cronograma.", "success")
-    except (sqlite3.IntegrityError, ValueError):
-        flash("No se pudo agregar la fase. Verifica los datos de avance y la información obligatoria.", "danger")
+        audit_event(
+            "create",
+            "projects",
+            "project_phases",
+            phase_id,
+            metadata={
+                "project_id": project_id,
+                "contract_id": contract_id,
+                "progress_method": mode,
+                "progress_percent": round(progress, 2),
+            },
+        )
+        flash("Fase/frente y avance registrados correctamente.", "success")
+    except (IntegrityError, ValueError) as exc:
+        flash(f"No se pudo agregar la fase: {exc}", "danger")
+    return redirect(url_for("projects.project_detail", project_id=project_id))
+
+
+@bp.post("/<int:project_id>/fases/<int:phase_id>/avance")
+@login_required
+@roles_required("admin", "gerencia", "coordinador_operativo", "supervisor_operaciones")
+def phase_update_progress(project_id, phase_id):
+    project = fetch_one("SELECT id, progress_mode FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,))
+    phase = fetch_one("SELECT * FROM project_phases WHERE id = %s AND project_id = %s", (phase_id, project_id))
+    if project is None or phase is None:
+        return render_template("error.html", code=404, message="Proyecto o fase no encontrados."), 404
+
+    contract = None
+    if "contract_id" in phase.keys() and phase["contract_id"]:
+        contract = fetch_one("SELECT progress_mode FROM project_contracts WHERE id = %s AND deleted_at IS NULL", (phase["contract_id"],))
+
+    mode = (
+        contract["progress_mode"]
+        if contract and contract["progress_mode"] in PROGRESS_MODES
+        else (project["progress_mode"] if "progress_mode" in project.keys() and project["progress_mode"] else "quantity")
+    )
+    data = request.form
+    try:
+        if mode == "quantity":
+            planned_quantity = float(data.get("planned_quantity") or phase["planned_quantity"] or 0)
+            executed_quantity = float(data.get("executed_quantity") or 0)
+            if planned_quantity <= 0 or executed_quantity < 0:
+                raise ValueError("La cantidad contratada debe ser mayor que cero y la ejecutada no puede ser negativa.")
+            progress = min(100.0, max(0.0, (executed_quantity / planned_quantity) * 100.0))
+            execute(
+                """
+                UPDATE project_phases
+                SET progress_method = 'quantity', planned_quantity = %s, executed_quantity = %s,
+                    progress_percent = %s, status = %s
+                WHERE id = %s
+                """,
+                (planned_quantity, executed_quantity, round(progress, 2), "completed" if progress >= 100 else "in_progress", phase_id),
+            )
+        else:
+            planned_start = data.get("planned_start") or phase["planned_start"]
+            planned_end = data.get("planned_end") or phase["planned_end"]
+            progress, planned_days, exec_days = _compute_time_progress(
+                planned_start, planned_end, data.get("executed_days")
+            )
+            execute(
+                """
+                UPDATE project_phases
+                SET progress_method = 'time', planned_start = %s, planned_end = %s,
+                    unit = 'días', planned_quantity = %s, executed_quantity = %s,
+                    progress_percent = %s, status = %s
+                WHERE id = %s
+                """,
+                (planned_start, planned_end, planned_days, exec_days, round(progress, 2), "completed" if progress >= 100 else "in_progress", phase_id),
+            )
+        audit_event(
+            "update_progress",
+            "projects",
+            "project_phases",
+            phase_id,
+            metadata={"project_id": project_id, "progress_method": mode, "progress_percent": round(progress, 2)},
+        )
+        flash("Avance actualizado correctamente.", "success")
+    except ValueError as exc:
+        flash(f"No se pudo actualizar el avance: {exc}", "danger")
+    return redirect(url_for("projects.project_detail", project_id=project_id))
+
+
+@bp.post("/<int:project_id>/fases/<int:phase_id>/vincular-cuadrilla")
+@login_required
+@roles_required("admin", "gerencia", "coordinador_operativo")
+def phase_assign_crew(project_id, phase_id):
+    phase = fetch_one(
+        """
+        SELECT ph.id, ph.name, ph.project_id
+        FROM project_phases ph
+        JOIN projects p ON p.id = ph.project_id AND p.deleted_at IS NULL
+        WHERE ph.id = %s AND ph.project_id = %s
+        """,
+        (phase_id, project_id),
+    )
+    if phase is None:
+        return render_template("error.html", code=404, message="Frente o proyecto no encontrado."), 404
+    crew_id = (request.form.get("crew_id") or "").strip()
+    crew = fetch_one("SELECT id, name FROM crews WHERE id = %s AND status = 'active' AND deleted_at IS NULL", (crew_id,)) if crew_id.isdigit() else None
+    if crew is None:
+        flash("Selecciona una cuadrilla activa válida.", "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id))
+    execute(
+        "UPDATE crews SET project_id = %s, project_phase_id = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+        (project_id, phase_id, crew["id"]),
+    )
+    audit_event(
+        "assign_crew_phase",
+        "projects",
+        "crews",
+        crew["id"],
+        after={"project_id": project_id, "project_phase_id": phase_id, "phase_name": phase["name"]},
+    )
+    flash(f"Cuadrilla '{crew['name']}' vinculada al frente '{phase['name']}'.", "success")
     return redirect(url_for("projects.project_detail", project_id=project_id))
 
 
@@ -240,7 +922,7 @@ def phase_create(project_id):
 @login_required
 @roles_required("admin", "gerencia", "coordinador_operativo")
 def assignment_create(project_id):
-    project = fetch_one("SELECT id FROM projects WHERE id=? AND deleted_at IS NULL", (project_id,))
+    project = fetch_one("SELECT id FROM projects WHERE id=%s AND deleted_at IS NULL", (project_id,))
     if project is None:
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
     resource_type = request.form.get("resource_type")
@@ -251,7 +933,7 @@ def assignment_create(project_id):
     column = {"employee": "employee_id", "contractor": "contractor_id", "crew": "crew_id"}[resource_type]
     source_table = {"employee": "employees", "contractor": "contractors", "crew": "crews"}[resource_type]
     resource = fetch_one(
-        f"SELECT id FROM {source_table} WHERE id=? AND status='active' AND deleted_at IS NULL",
+        f"SELECT id FROM {source_table} WHERE id=%s AND status='active' AND deleted_at IS NULL",
         (resource_id,),
     )
     if resource is None:
@@ -259,7 +941,7 @@ def assignment_create(project_id):
         return redirect(url_for("projects.project_detail", project_id=project_id))
     try:
         assignment_id = execute(
-            f"INSERT INTO project_assignments (project_id, {column}, role, assigned_from, assigned_to) VALUES (?, ?, ?, ?, ?)",
+            f"INSERT INTO project_assignments (project_id, {column}, role, assigned_from, assigned_to) VALUES (%s, %s, %s, %s, %s) RETURNING id",
             (
                 project_id, resource_id, request.form.get("role", "").strip() or None,
                 request.form.get("assigned_from") or None, request.form.get("assigned_to") or None,
@@ -267,6 +949,6 @@ def assignment_create(project_id):
         ).lastrowid
         audit_event("create", "projects", "project_assignments", assignment_id, metadata={"project_id": project_id, "resource_type": resource_type})
         flash("Recurso asignado al proyecto.", "success")
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         flash("No se pudo asignar el recurso. Verifica los datos.", "danger")
     return redirect(url_for("projects.project_detail", project_id=project_id))

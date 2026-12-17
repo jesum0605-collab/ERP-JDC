@@ -1,7 +1,95 @@
 {% extends 'base.html' %}
 {% block title %}Inicio{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Inicio</span><h1 class="h2 mb-1">Bienvenido, {{ employee.first_name }}</h1><p class="text-muted mb-0">Este es tu resumen de operación para hoy.</p></div><a class="btn btn-primary" href="{{ url_for('main.driver_dashboard') }}">Abrir panel operativo</a></div>
-<div class="row g-3 mb-4"><div class="col-6 col-lg-4"><div class="metric-card"><div class="metric-label">Proyectos vinculados</div><div class="metric-value">{{ counts.projects }}</div></div></div><div class="col-6 col-lg-4"><div class="metric-card"><div class="metric-label">Cuadrillas</div><div class="metric-value">{{ counts.crews }}</div></div></div><div class="col-6 col-lg-4"><div class="metric-card"><div class="metric-label">Vehículos asignados</div><div class="metric-value">{{ counts.vehicles }}</div></div></div></div>
-<div class="row g-3"><div class="col-12 col-lg-7"><div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Acciones rápidas</h2></div><div class="card-body d-flex flex-wrap gap-2"><a class="btn btn-outline-primary" href="{{ url_for('main.driver_dashboard') }}">Ver asignaciones</a><a class="btn btn-outline-danger" href="{{ url_for('sst.incident_create') }}">Reportar novedad</a><a class="btn btn-outline-secondary" href="{{ url_for('employees.my_profile') }}">Ver mi perfil</a></div></div></div><div class="col-12 col-lg-5"><div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Información</h2></div><div class="card-body"><p class="mb-0 text-muted">Consulta las instrucciones de tu vehículo, proyecto y cuadrilla desde el panel operativo.</p></div></div></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">INICIO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Bienvenido, {{ employee.first_name }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Este es tu resumen de operación para hoy.</p>
+  </div>
+  <a href="{{ url_for('main.driver_dashboard') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">local_shipping</span>
+    <span class="font-label text-label-lg">Abrir panel operativo</span>
+  </a>
+</section>
+
+{% if attendance_summary is defined and attendance_summary.warnings %}
+<section class="bg-error-container border border-error/30 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+  <div class="flex items-start gap-3">
+    <span class="material-symbols-outlined text-[20px] text-error shrink-0 mt-0.5" aria-hidden="true">warning</span>
+    <div class="flex flex-col gap-0.5 text-on-error-container">
+      <span class="font-label text-label-lg">Advertencia de asistencia: tienes {{ attendance_summary.warnings|length }} novedad(es) reciente(s)</span>
+      <span class="font-body text-body-sm">Última registrada: {{ attendance_summary.warnings[0].attendance_date }} ({{ attendance_status_labels.get(attendance_summary.warnings[0].status, attendance_summary.warnings[0].status) }}).</span>
+    </div>
+  </div>
+  <a href="{{ url_for('attendance.my_attendance') }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-error border border-error/30 hover:bg-surface-subtle font-label text-label-md shrink-0">Revisar</a>
+</section>
+{% endif %}
+
+<section aria-label="Resumen operativo" class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
+  <article class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex items-center gap-4">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-primary-container text-primary shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">forest</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">PROYECTOS VINCULADOS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ counts.projects }}</span>
+    </div>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex items-center gap-4">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-info-container text-info shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">groups</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">CUADRILLAS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ counts.crews }}</span>
+    </div>
+  </article>
+
+  <article class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex items-center gap-4">
+    <span class="inline-flex items-center justify-center w-11 h-11 rounded bg-success-container text-success shrink-0">
+      <span class="material-symbols-outlined text-[22px]" aria-hidden="true">local_shipping</span>
+    </span>
+    <div class="flex flex-col">
+      <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">VEHÍCULOS ASIGNADOS</span>
+      <span class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ counts.vehicles }}</span>
+    </div>
+  </article>
+</section>
+
+<section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  <div class="lg:col-span-7 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle">
+      <h2 class="font-headline text-headline-md text-on-surface">Acciones rápidas</h2>
+    </div>
+    <div class="p-5 flex flex-wrap gap-3">
+      <a href="{{ url_for('main.driver_dashboard') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">assignment</span>
+        <span class="font-label text-label-md">Ver asignaciones</span>
+      </a>
+      <a href="{{ url_for('sst.incident_create') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-error/30 bg-surface text-error hover:bg-error-container transition-colors">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">warning</span>
+        <span class="font-label text-label-md">Reportar novedad</span>
+      </a>
+      <a href="{{ url_for('employees.my_profile') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">person</span>
+        <span class="font-label text-label-md">Ver mi perfil</span>
+      </a>
+      <a href="{{ url_for('attendance.my_attendance') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+        <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">event_available</span>
+        <span class="font-label text-label-md">Mi asistencia</span>
+      </a>
+    </div>
+  </div>
+
+  <div class="lg:col-span-5 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle">
+      <h2 class="font-headline text-headline-md text-on-surface">Información</h2>
+    </div>
+    <div class="p-5">
+      <p class="font-body text-body-md text-on-surface-muted">Consulta las instrucciones de tu vehículo, proyecto y cuadrilla desde el panel operativo.</p>
+    </div>
+  </div>
+</section>
 {% endblock %}

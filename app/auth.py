@@ -8,7 +8,7 @@ from flask import Blueprint, flash, g, redirect, render_template, request, sessi
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import execute, fetch_all, fetch_one
-from .utils import MIN_PASSWORD_LENGTH, login_required
+from .utils import MIN_PASSWORD_LENGTH, audit_event, login_required
 
 bp = Blueprint("auth", __name__)
 
@@ -21,6 +21,9 @@ _DUMMY_PASSWORD_HASH = generate_password_hash("invalid-login-password")
 
 
 def _login_key():
+    cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+    if cf_ip:
+        return cf_ip
     return request.remote_addr or "unknown"
 
 
@@ -53,12 +56,12 @@ def load_logged_in_user():
         g.user_roles = []
         return
     user_id = session.get("user_id")
-    g.user = fetch_one("SELECT * FROM users WHERE id = ? AND is_active = 1", (user_id,)) if user_id else None
+    g.user = fetch_one("SELECT * FROM users WHERE id = %s AND is_active = 1", (user_id,)) if user_id else None
     g.user_roles = fetch_all(
         """
         SELECT r.name FROM roles r
         JOIN user_roles ur ON ur.role_id = r.id
-        WHERE ur.user_id = ?
+        WHERE ur.user_id = %s
         """,
         (user_id,),
     ) if user_id else []
@@ -73,7 +76,7 @@ def is_safe_redirect(target):
 
 
 def default_home_for(user_id):
-    roles = {row["name"] for row in fetch_all("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?", (user_id,))}
+    roles = {row["name"] for row in fetch_all("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=%s", (user_id,))}
     if "conductor" in roles and not (roles & {"admin", "gerencia"}):
         return url_for("main.driver_home")
     if roles and roles <= {"jardinero"}:
@@ -94,7 +97,10 @@ def login():
 
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        user = fetch_one("SELECT * FROM users WHERE (email = ? OR username = ?) AND is_active = 1", (email, email))
+        user = fetch_one(
+            "SELECT * FROM users WHERE (LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)) AND is_active = 1",
+            (email, email),
+        )
         error = None
         locked = False
         password_ok = check_password_hash(user["password_hash"] if user else _DUMMY_PASSWORD_HASH, password)
@@ -105,6 +111,7 @@ def login():
                 locked = False
         if locked:
             error = "La cuenta está bloqueada temporalmente. Intenta de nuevo más tarde."
+            audit_event("login_locked", "security", "users", user["id"] if user else None, result="rejected", reason="Cuenta bloqueada temporalmente", metadata={"identifier": email, "ip": _login_key()})
         elif user is None or not password_ok:
             error = "Correo o contraseña incorrectos."
             _record_ip_failure(now)
@@ -114,16 +121,20 @@ def login():
                 if attempts >= 5:
                     locked_until = (now + timedelta(minutes=15)).isoformat()
                 execute(
-                    "UPDATE users SET failed_login_attempts=?, locked_until=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    "UPDATE users SET failed_login_attempts=%s, locked_until=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
                     (attempts, locked_until, user["id"]),
                 )
+            audit_event("login_failed", "security", "users", user["id"] if user else None, result="rejected", reason="Credenciales inválidas", metadata={"identifier": email, "ip": _login_key()})
         if error is None:
             session.clear()
+            session.permanent = True
             session["user_id"] = user["id"]
+            g.user = user
             execute(
-                "UPDATE users SET last_login_at = ?, failed_login_attempts=0, locked_until=NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                "UPDATE users SET last_login_at = %s, failed_login_attempts=0, locked_until=NULL, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
                 (now.isoformat(), user["id"]),
             )
+            audit_event("login_success", "security", "users", user["id"], result="success", metadata={"ip": _login_key()})
             if user["must_change_password"]:
                 flash("Tu contraseña es provisional. Debes cambiarla para continuar.", "warning")
                 return redirect(url_for("auth.change_password"))
@@ -137,6 +148,7 @@ def login():
 @bp.post("/logout")
 @login_required
 def logout():
+    audit_event("logout", "security", "users", g.user["id"], result="success", metadata={"ip": _login_key()})
     session.clear()
     flash("Sesión cerrada.", "success")
     return redirect(url_for("auth.login"))
@@ -157,9 +169,10 @@ def change_password():
             flash("Las contraseñas nuevas no coinciden.", "danger")
         else:
             execute(
-                "UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                "UPDATE users SET password_hash = %s, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
                 (generate_password_hash(new_password), g.user["id"]),
             )
+            audit_event("password_changed", "security", "users", g.user["id"], result="success", metadata={"ip": _login_key()})
             flash("Contraseña actualizada correctamente.", "success")
             return redirect(default_home_for(g.user["id"]))
     return render_template("auth/change_password.html")
@@ -174,14 +187,14 @@ def create_admin_command(email, name, password):
     email = email.strip().lower()
     if len(password) < 12:
         raise click.ClickException("La contraseña debe tener al menos 12 caracteres.")
-    if fetch_one("SELECT id FROM users WHERE email = ?", (email,)):
+    if fetch_one("SELECT id FROM users WHERE LOWER(email) = LOWER(%s)", (email,)):
         raise click.ClickException("Ya existe un usuario con ese correo.")
     user_id = execute(
-        "INSERT INTO users (email, password_hash, full_name) VALUES (?, ?, ?)",
+        "INSERT INTO users (email, password_hash, full_name) VALUES (%s, %s, %s) RETURNING id",
         (email, generate_password_hash(password), name.strip()),
     ).lastrowid
     role_id = fetch_one("SELECT id FROM roles WHERE name = 'admin'")["id"]
-    execute("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", (user_id, role_id))
+    execute("INSERT INTO user_roles (user_id, role_id) VALUES (%s, %s)", (user_id, role_id))
     click.echo(f"Administrador creado: {email}")
 
 

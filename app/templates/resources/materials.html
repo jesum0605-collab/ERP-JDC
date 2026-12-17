@@ -1,6 +1,378 @@
 {% extends 'base.html' %}
-{% block title %}Materiales · Recursos{% endblock %}
+{% block title %}Materiales e inventario · Operaciones{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Control de recursos</span><h1 class="h2 mb-1">Materiales</h1><p class="text-muted mb-0">Inventario, existencias y movimientos por operación.</p></div>{% if has_role('operaciones') %}<a class="btn btn-primary" href="{{ url_for('resources.material_create') }}"><i class="bi bi-plus-lg me-1"></i>Nuevo material</a>{% endif %}</div>
-<div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Material</th><th>Unidad</th><th>Existencia</th><th>Mínimo</th><th>Costo unitario</th>{% if has_role('operaciones') %}<th class="text-end">Movimiento</th>{% endif %}</tr></thead><tbody>{% for material in materials %}<tr><td><div class="fw-semibold">{{ material.name }}</div><div class="small text-muted">{{ material.sku }}{% if material.supplier %} · {{ material.supplier }}{% endif %}</div></td><td>{{ material.unit }}</td><td><span class="status-pill {% if material.current_stock <= material.minimum_stock %}status-paused{% else %}status-active{% endif %}">{{ material.current_stock }}</span></td><td>{{ material.minimum_stock }}</td><td>${{ '{:,.0f}'.format(material.unit_cost or 0) }}</td>{% if has_role('operaciones') %}<td class="text-end"><form class="d-flex flex-column flex-sm-row gap-1 justify-content-end" method="post" action="{{ url_for('resources.material_movement', material_id=material.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-select form-select-sm" name="movement_type" aria-label="Tipo"><option value="in">Entrada</option><option value="out">Salida</option><option value="return">Devolución</option></select><input class="form-control form-control-sm movement-qty" type="number" min="0.01" step="0.01" name="quantity" placeholder="Cantidad" required><button class="btn btn-sm btn-outline-primary" type="submit">Aplicar</button></form></td>{% endif %}</tr>{% else %}<tr><td colspan="{% if has_role('operaciones') %}6{% else %}5{% endif %}" class="text-center text-muted py-5">No hay materiales registrados.</td></tr>{% endfor %}</tbody></table></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTROL DE RECURSOS · ABASTECIMIENTO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Materiales e inventario</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Valorización de existencias, salidas a obra y kárdex auditable de movimientos.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2.5">
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo', 'asistente_administrativa') %}
+    <a href="{{ url_for('resources.materials_export_csv') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+      <span class="font-label text-label-md">Exportar CSV</span>
+    </a>
+    {% endif %}
+    {% if has_role('operaciones') %}
+    <a href="{{ url_for('resources.material_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nuevo material</span>
+    </a>
+    {% endif %}
+  </div>
+</section>
+
+<!-- KPIs -->
+<section aria-label="Indicadores de inventario" class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Referencias activas</span>
+    <span class="font-headline text-headline-md text-on-surface tabular-nums">{{ kpis.total_items }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">ítems en catálogo</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Valorización total</span>
+    <span class="font-headline text-headline-md text-primary tabular-nums">${{ '{:,.0f}'.format(kpis.total_value or 0) }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">costo estimado en bodega</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Alertas de stock</span>
+    <span class="font-headline text-headline-md {{ 'text-error' if kpis.out_of_stock_count > 0 else ('text-warning' if kpis.low_stock_count > 0 else 'text-success') }} tabular-nums">{{ kpis.alert_count }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">{{ kpis.out_of_stock_count }} agotados · {{ kpis.low_stock_count }} bajo mínimo</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-muted">Movimientos (30 días)</span>
+    <span class="font-headline text-headline-md text-on-surface tabular-nums">{{ kpis.movements_30d }}</span>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">entradas, salidas y ajustes</span>
+  </div>
+</section>
+
+<!-- Pestañas Inventario / Kárdex -->
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div class="inline-flex rounded-lg bg-surface-subtle p-1 border border-outline-subtle" role="tablist">
+    <button type="button" data-mat-tab="inventory" role="tab" aria-selected="true" class="mat-tab-btn px-4 py-1.5 rounded bg-surface text-on-surface shadow-xs font-label text-label-md transition-colors">
+      Inventario ({{ materials|length }})
+    </button>
+    <button type="button" data-mat-tab="kardex" role="tab" aria-selected="false" class="mat-tab-btn px-4 py-1.5 rounded text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors">
+      Kárdex de movimientos ({{ movements|length }})
+    </button>
+  </div>
+</div>
+
+<!-- TAB 1: INVENTARIO -->
+<div id="tab-inventory" class="flex flex-col gap-4">
+  <section class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" data-stock-filter="all" class="stock-filter-btn px-3 py-1.5 rounded bg-primary-container text-on-primary-container border border-primary/20 font-label text-label-sm">Todos</button>
+      <button type="button" data-stock-filter="alert" class="stock-filter-btn px-3 py-1.5 rounded bg-surface text-on-surface-muted border border-outline-subtle hover:bg-surface-subtle font-label text-label-sm">Bajo mínimo / Agotados ({{ kpis.alert_count }})</button>
+      <select id="mat-category-filter" data-no-filter aria-label="Filtrar por categoría" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        <option value="all">Todas las categorías</option>
+        {% for key, label in categories.items() %}
+        <option value="{{ key }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="relative w-full md:w-72">
+      <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+      <input id="mat-search" type="search" placeholder="Buscar por SKU, nombre o proveedor..." class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+    </div>
+  </section>
+
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">MATERIAL / SKU</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">CATEGORÍA</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">EXISTENCIA</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">COSTO UNIT.</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">VALOR TOTAL</th>
+            {% if has_role('operaciones') %}
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
+            {% endif %}
+          </tr>
+        </thead>
+        {% if materials %}
+        <tbody class="divide-y divide-outline-subtle">
+          {% for material in materials %}
+          {% set qty = material.current_stock or 0 %}
+          {% set min_qty = material.minimum_stock or 0 %}
+          {% set cat_key = material.category if material.category else 'general' %}
+          {% set is_alert = qty <= min_qty %}
+          <tr class="mat-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors"
+              data-category="{{ cat_key }}"
+              data-alert="{{ '1' if is_alert else '0' }}"
+              data-search="{{ (material.name ~ ' ' ~ material.sku ~ ' ' ~ (material.supplier or '') ~ ' ' ~ categories.get(cat_key, ''))|lower }}">
+            <td class="px-5 py-3.5">
+              <div class="font-label text-label-lg text-on-surface">{{ material.name }}</div>
+              <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ material.sku }}{% if material.supplier %} · {{ material.supplier }}{% endif %}</div>
+            </td>
+            <td class="px-4 py-3.5">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-label-sm text-on-surface-muted">
+                {{ categories.get(cat_key, 'General') }}
+              </span>
+            </td>
+            <td class="px-4 py-3.5">
+              <div class="flex items-center gap-2">
+                {% if qty <= 0 %}
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container font-mono text-mono-sm tabular-nums">{{ qty }} {{ material.unit }}</span>
+                {% elif qty <= min_qty %}
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-mono text-mono-sm tabular-nums">{{ qty }} {{ material.unit }}</span>
+                {% else %}
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-mono text-mono-sm tabular-nums">{{ qty }} {{ material.unit }}</span>
+                {% endif %}
+                <span class="font-body text-body-sm text-on-surface-subtle-text">mín {{ min_qty }}</span>
+              </div>
+            </td>
+            <td class="px-4 py-3.5 font-mono text-mono-sm text-on-surface tabular-nums">${{ '{:,.0f}'.format(material.unit_cost or 0) }}</td>
+            <td class="px-4 py-3.5 font-mono text-mono-sm text-on-surface tabular-nums font-medium">${{ '{:,.0f}'.format((qty * (material.unit_cost or 0))) }}</td>
+            {% if has_role('operaciones') %}
+            <td class="px-5 py-3.5 text-right">
+              <div class="inline-flex items-center justify-end gap-1.5">
+                <button type="button"
+                        data-open-move
+                        data-id="{{ material.id }}"
+                        data-name="{{ material.name }}"
+                        data-unit="{{ material.unit }}"
+                        data-stock="{{ qty }}"
+                        data-cost="{{ material.unit_cost or 0 }}"
+                        data-action="{{ url_for('resources.material_movement', material_id=material.id) }}"
+                        class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-primary/40 bg-primary-container/50 text-on-primary-container hover:bg-primary hover:text-on-primary transition-colors font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">swap_vert</span>
+                  <span>Movimiento</span>
+                </button>
+                <a href="{{ url_for('resources.material_edit', material_id=material.id) }}" aria-label="Editar {{ material.name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
+                </a>
+              </div>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+        {% endif %}
+      </table>
+
+      {% if not materials %}
+      <div class="py-16 px-6 flex flex-col items-center justify-center text-center gap-3">
+        <span class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-surface-subtle text-on-surface-subtle-text">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">inventory_2</span>
+        </span>
+        <div class="flex flex-col gap-1 max-w-md">
+          <span class="font-title text-title-md text-on-surface">No hay materiales registrados</span>
+          <p class="font-body text-body-sm text-on-surface-subtle-text">Registra insumos, fertilizantes, plantas o herramientas menores para controlar existencias y salidas a obra.</p>
+        </div>
+        {% if has_role('operaciones') %}
+        <a href="{{ url_for('resources.material_create') }}" class="mt-1 inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+          <span>Registrar primer material</span>
+        </a>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<!-- TAB 2: KÁRDEX DE MOVIMIENTOS -->
+<div id="tab-kardex" class="hidden">
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between">
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Kárdex de movimientos recientes</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Trazabilidad completa de entradas, salidas a proyecto, devoluciones y ajustes.</p>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">FECHA</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">MATERIAL</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">TIPO</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">PROYECTO / REF.</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right">CANTIDAD</th>
+            <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted text-right">COSTO TOTAL</th>
+            <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">RESPONSABLE</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for mv in movements %}
+          <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+            <td class="px-5 py-3 font-mono text-mono-sm text-on-surface-muted tabular-nums whitespace-nowrap">{{ (mv.moved_at or '')[:16]|replace('T',' ') }}</td>
+            <td class="px-4 py-3">
+              <div class="font-label text-label-md text-on-surface">{{ mv.material_name }}</div>
+              <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ mv.material_sku }}</div>
+            </td>
+            <td class="px-4 py-3">
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-label text-label-sm {{ 'bg-success-container text-on-success-container' if mv.movement_type in ['in','return'] else ('bg-warning-container text-on-warning-container' if mv.movement_type == 'out' else 'bg-info-container text-on-info-container') }}">
+                {{ movement_types.get(mv.movement_type, mv.movement_type) }}
+              </span>
+            </td>
+            <td class="px-4 py-3">
+              <div class="font-body text-body-sm text-on-surface">{{ mv.project_code ~ ' · ' ~ mv.project_name if mv.project_code else 'Bodega general' }}</div>
+              {% if mv.reference %}<div class="font-body text-body-sm text-on-surface-subtle-text">Ref: {{ mv.reference }}</div>{% endif %}
+            </td>
+            <td class="px-4 py-3 text-right font-mono text-mono-sm text-on-surface tabular-nums">{{ mv.quantity }} {{ mv.material_unit }}</td>
+            <td class="px-4 py-3 text-right font-mono text-mono-sm text-on-surface tabular-nums">${{ '{:,.0f}'.format((mv.quantity or 0) * (mv.unit_cost or 0)) }}</td>
+            <td class="px-5 py-3 font-body text-body-sm text-on-surface-muted">{{ mv.actor_name or 'Sistema' }}</td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="7" class="px-5 py-10 text-center font-body text-body-md text-on-surface-muted">Aún no se han registrado movimientos en el kárdex.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<!-- Modal de Movimiento de Material -->
+{% if has_role('operaciones') %}
+<div id="move-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-on-surface/40 p-4" role="dialog" aria-modal="true" aria-labelledby="move-modal-title">
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-lg max-w-lg w-full overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between">
+      <div>
+        <h3 id="move-modal-title" class="font-headline text-title-md text-on-surface">Registrar movimiento</h3>
+        <p id="move-modal-sub" class="font-body text-body-sm text-on-surface-muted"></p>
+      </div>
+      <button type="button" id="move-modal-close" class="w-8 h-8 rounded hover:bg-surface-subtle inline-flex items-center justify-center text-on-surface-muted">
+        <span class="material-symbols-outlined text-[20px]">close</span>
+      </button>
+    </div>
+    <form id="move-modal-form" method="post" class="p-5 flex flex-col gap-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="flex flex-col gap-1">
+          <label for="mv_type" class="font-label text-label-sm text-on-surface">Tipo de movimiento *</label>
+          <select id="mv_type" name="movement_type" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="out">Salida a obra</option>
+            <option value="in">Entrada (compra)</option>
+            <option value="return">Devolución de obra</option>
+            <option value="adjustment">Ajuste (fijar existencia)</option>
+          </select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="mv_qty" class="font-label text-label-sm text-on-surface">Cantidad *</label>
+          <input id="mv_qty" type="number" min="0.01" step="0.01" name="quantity" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+      </div>
+      <div class="flex flex-col gap-1">
+        <label for="mv_project" class="font-label text-label-sm text-on-surface">Proyecto / obra destino</label>
+        <select id="mv_project" name="project_id" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="">Bodega general (sin proyecto)</option>
+          {% for p in projects %}
+          <option value="{{ p.id }}">{{ p.code }} · {{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="flex flex-col gap-1">
+          <label for="mv_cost" class="font-label text-label-sm text-on-surface">Costo unitario (COP)</label>
+          <input id="mv_cost" type="number" min="0" step="0.01" name="unit_cost" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="mv_ref" class="font-label text-label-sm text-on-surface">Remisión / Factura / Nota</label>
+          <input id="mv_ref" name="reference" placeholder="Ej. REM-104 / Entrega cuadrilla" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+      </div>
+      <div class="pt-2 border-t border-outline-subtle flex items-center justify-end gap-2">
+        <button type="button" id="move-modal-cancel" class="px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-md">Cancelar</button>
+        <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">
+          <span class="material-symbols-outlined text-[18px]">check</span>
+          <span>Aplicar movimiento</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  // Pestañas
+  const tabBtns = document.querySelectorAll('.mat-tab-btn');
+  const tabInv = document.getElementById('tab-inventory');
+  const tabKdx = document.getElementById('tab-kardex');
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.matTab;
+      tabBtns.forEach(b => {
+        const active = b.dataset.matTab === target;
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+        b.classList.toggle('bg-surface', active);
+        b.classList.toggle('text-on-surface', active);
+        b.classList.toggle('shadow-xs', active);
+        b.classList.toggle('text-on-surface-muted', !active);
+      });
+      tabInv.classList.toggle('hidden', target !== 'inventory');
+      tabKdx.classList.toggle('hidden', target !== 'kardex');
+    });
+  });
+
+  // Filtros de inventario
+  let stockMode = 'all';
+  const rows = [...document.querySelectorAll('.mat-row')];
+  const searchInput = document.getElementById('mat-search');
+  const catSelect = document.getElementById('mat-category-filter');
+  const stockBtns = document.querySelectorAll('.stock-filter-btn');
+
+  function applyFilters() {
+    const q = (searchInput?.value || '').trim().toLowerCase();
+    const cat = catSelect?.value || 'all';
+    rows.forEach(row => {
+      const matchSearch = !q || row.dataset.search.includes(q);
+      const matchCat = cat === 'all' || row.dataset.category === cat;
+      const matchStock = stockMode === 'all' || row.dataset.alert === '1';
+      row.classList.toggle('hidden', !(matchSearch && matchCat && matchStock));
+    });
+  }
+  searchInput?.addEventListener('input', applyFilters);
+  catSelect?.addEventListener('change', applyFilters);
+  stockBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      stockMode = btn.dataset.stockFilter;
+      stockBtns.forEach(b => {
+        const active = b.dataset.stockFilter === stockMode;
+        b.classList.toggle('bg-primary-container', active);
+        b.classList.toggle('text-on-primary-container', active);
+        b.classList.toggle('border-primary/20', active);
+        b.classList.toggle('bg-surface', !active);
+        b.classList.toggle('text-on-surface-muted', !active);
+      });
+      applyFilters();
+    });
+  });
+
+  // Modal de movimiento
+  const modal = document.getElementById('move-modal');
+  const form = document.getElementById('move-modal-form');
+  const sub = document.getElementById('move-modal-sub');
+  const costInput = document.getElementById('mv_cost');
+  const qtyInput = document.getElementById('mv_qty');
+  function closeModal() {
+    modal?.classList.add('hidden');
+    modal?.classList.remove('flex');
+  }
+  document.querySelectorAll('[data-open-move]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!modal || !form) return;
+      form.action = btn.dataset.action;
+      sub.textContent = `${btn.dataset.name} · Stock actual: ${btn.dataset.stock} ${btn.dataset.unit}`;
+      costInput.value = btn.dataset.cost || '0';
+      qtyInput.value = '';
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      qtyInput.focus();
+    });
+  });
+  document.getElementById('move-modal-close')?.addEventListener('click', closeModal);
+  document.getElementById('move-modal-cancel')?.addEventListener('click', closeModal);
+  modal?.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+})();
+</script>
 {% endblock %}

@@ -1,9 +1,528 @@
 {% extends 'base.html' %}
 {% block title %}{{ project.code }} · Proyecto{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Proyecto {{ project.code }}</span><h1 class="h2 mb-1">{{ project.name }}</h1><p class="text-muted mb-0">{{ project.client_name or 'Cliente sin registrar' }} · {{ project.location or 'Ubicación sin registrar' }}</p></div><div class="d-flex gap-2">{% if has_role('operaciones') %}<a class="btn btn-outline-secondary" href="{{ url_for('projects.project_edit', project_id=project.id) }}"><i class="bi bi-pencil me-1"></i>Editar</a>{% endif %}<a class="btn btn-outline-secondary" href="{{ url_for('projects.project_list') }}">Volver</a></div></div>
-<div class="row g-4"><div class="col-12 col-lg-7"><div class="card border-0 shadow-sm mb-4"><div class="card-header bg-white d-flex justify-content-between align-items-center"><h2 class="h5 mb-0">Cronograma y fases</h2><span class="status-pill status-{{ project.status }}">{{ project.status|replace('_',' ')|title }}</span></div><div class="card-body">{% for phase in phases %}<div class="timeline-item"><div class="d-flex justify-content-between gap-2"><div><div class="fw-semibold">{{ phase.sequence }}. {{ phase.name }}</div><div class="small text-muted">{{ phase.planned_start or 'Sin inicio' }} → {{ phase.planned_end or 'Sin fin' }}</div></div><span class="small fw-semibold">{{ phase.progress_percent|round(0)|int }}%</span></div><div class="progress mt-2"><div class="progress-bar bg-teal" style="width:{{ phase.progress_percent }}%"></div></div></div>{% else %}<p class="text-muted mb-0">No hay fases registradas.{% if has_role('operaciones') %} Añade la primera desde el formulario.{% endif %}</p>{% endfor %}</div></div>{% if has_role('operaciones') %}<div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Agregar fase</h2></div><div class="card-body"><form method="post" action="{{ url_for('projects.phase_create', project_id=project.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3"><div class="col-12 col-md-6"><label class="form-label">Nombre *</label><input class="form-control" name="name" required></div><div class="col-6 col-md-2"><label class="form-label">Orden</label><input class="form-control" type="number" min="1" name="sequence" value="{{ (phases|length)+1 }}"></div><div class="col-6 col-md-4"><label class="form-label">Estado</label><select class="form-select" name="status"><option value="pending">Pendiente</option><option value="in_progress">En curso</option><option value="blocked">Bloqueada</option><option value="completed">Completada</option></select></div><div class="col-6 col-md-4"><label class="form-label">Inicio previsto</label><input class="form-control" type="date" name="planned_start"></div><div class="col-6 col-md-4"><label class="form-label">Fin previsto</label><input class="form-control" type="date" name="planned_end"></div><div class="col-12 col-md-4"><label class="form-label">Avance %</label><input class="form-control" type="number" min="0" max="100" name="progress_percent" value="0"></div></div><button class="btn btn-primary mt-3" type="submit">Agregar fase</button></form></div></div>{% endif %}</div>
-<div class="col-12 col-lg-5"><div class="card border-0 shadow-sm mb-4"><div class="card-header bg-white"><h2 class="h5 mb-0">Resumen</h2></div><div class="card-body"><dl class="row mb-0"><dt class="col-5 text-muted">Responsable</dt><dd class="col-7">{{ project.manager_name or 'Sin asignar' }}</dd><dt class="col-5 text-muted">Inicio</dt><dd class="col-7">{{ project.start_date or '—' }}</dd><dt class="col-5 text-muted">Fin previsto</dt><dd class="col-7">{{ project.planned_end_date or '—' }}</dd><dt class="col-5 text-muted">Presupuesto</dt><dd class="col-7">${{ '{:,.0f}'.format(project.budget or 0) }}</dd></dl></div></div><div class="card border-0 shadow-sm mb-4"><div class="card-header bg-white"><h2 class="h5 mb-0">Recursos asignados</h2></div><div class="card-body p-0"><div class="list-group list-group-flush">{% for assignment in assignments %}<div class="list-group-item"><div class="fw-semibold">{{ assignment.resource_name }}</div><div class="small text-muted">{{ assignment.role or 'Sin rol definido' }}</div></div>{% else %}<div class="p-4 text-muted">No hay recursos asignados.</div>{% endfor %}</div></div></div>{% if has_role('operaciones') %}<div class="card border-0 shadow-sm"><div class="card-header bg-white"><h2 class="h5 mb-0">Asignar recurso</h2></div><div class="card-body"><form method="post" action="{{ url_for('projects.assignment_create', project_id=project.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="mb-2"><label class="form-label">Tipo</label><select class="form-select form-select-sm" name="resource_type" id="resource-type"><option value="employee">Empleado</option><option value="contractor">Contratista</option><option value="crew">Cuadrilla</option></select></div><div class="mb-2"><label class="form-label">Recurso</label><select class="form-select form-select-sm" name="resource_id" id="resource-id" required><optgroup label="Empleados" data-kind="employee">{% for item in employees %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</optgroup><optgroup label="Contratistas" data-kind="contractor">{% for item in contractors %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</optgroup><optgroup label="Cuadrillas" data-kind="crew">{% for item in crews %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</optgroup></select></div><div class="mb-2"><label class="form-label">Rol en el proyecto</label><input class="form-control form-control-sm" name="role" placeholder="Supervisor, operario, proveedor"></div><div class="row g-2"><div class="col-6"><label class="form-label">Desde</label><input class="form-control form-control-sm" type="date" name="assigned_from"></div><div class="col-6"><label class="form-label">Hasta</label><input class="form-control form-control-sm" type="date" name="assigned_to"></div></div><button class="btn btn-sm btn-primary mt-3" type="submit">Asignar</button></form></div></div>{% endif %}</div></div>
-{% if has_role('operaciones') %}<div class="card border-0 shadow-sm mt-4"><div class="card-header bg-white"><h2 class="h5 mb-0">Registrar avance calculado</h2></div><div class="card-body"><p class="small text-muted">Ingresa cantidades o valores ejecutados; el sistema calculará el porcentaje de la nueva fase.</p><form method="post" action="{{ url_for('projects.phase_create', project_id=project.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="sequence" value="{{ (phases|length)+1 }}"><input type="hidden" name="status" value="in_progress"><div class="row g-3"><div class="col-12 col-md-4"><label class="form-label">Frente o actividad *</label><input class="form-control" name="name" required placeholder="Ej. Siembra de árboles"></div><div class="col-12 col-md-3"><label class="form-label">Método</label><select class="form-select" name="progress_method"><option value="quantity">Por cantidad</option><option value="value">Por valor</option><option value="manual">Porcentaje manual</option></select></div><div class="col-6 col-md-2"><label class="form-label">Unidad</label><input class="form-control" name="unit" placeholder="m², und"></div><div class="col-6 col-md-3"><label class="form-label">Avance manual %</label><input class="form-control" type="number" min="0" max="100" step="0.01" name="progress_percent" value="0"></div><div class="col-6 col-md-3"><label class="form-label">Cantidad contratada</label><input class="form-control" type="number" min="0" step="0.01" name="planned_quantity"></div><div class="col-6 col-md-3"><label class="form-label">Cantidad ejecutada</label><input class="form-control" type="number" min="0" step="0.01" name="executed_quantity"></div><div class="col-6 col-md-3"><label class="form-label">Valor contractual</label><input class="form-control" type="number" min="0" step="0.01" name="planned_value"></div><div class="col-6 col-md-3"><label class="form-label">Valor ejecutado</label><input class="form-control" type="number" min="0" step="0.01" name="executed_value"></div></div><button class="btn btn-primary mt-3" type="submit">Calcular y guardar avance</button></form></div></div>{% endif %}
+{% set status_labels = {
+  'planning': 'Planeación',
+  'active': 'Activo',
+  'paused': 'En pausa',
+  'on_hold': 'En pausa',
+  'completed': 'Completado',
+  'cancelled': 'Cancelado'
+} %}
+{% set phase_status_labels = {
+  'pending': 'Pendiente',
+  'in_progress': 'En curso',
+  'blocked': 'Bloqueada',
+  'completed': 'Completada'
+} %}
+
+<!-- Encabezado con migas jerárquicas: Cliente -> Proyecto -> Contratos -> Fases -->
+<section class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+  <div class="flex flex-col gap-1.5">
+    <nav aria-label="Jerarquía del proyecto" class="flex flex-wrap items-center gap-1.5 font-label text-label-sm text-on-surface-muted">
+      {% if project.client_id %}
+      <a href="{{ url_for('projects.project_list', client_id=project.client_id) }}" class="text-primary hover:underline uppercase">{{ project.client_display_name or 'Cliente' }}</a>
+      {% else %}
+      <span class="uppercase">{{ project.client_display_name or 'Cliente sin registrar' }}</span>
+      {% endif %}
+      <span aria-hidden="true">→</span>
+      <span class="uppercase text-on-surface">PROYECTO {{ project.code }}</span>
+      <span aria-hidden="true">→</span>
+      <span>{{ contracts|length }} contrato{{ '' if (contracts|length) == 1 else 's' }}</span>
+      <span aria-hidden="true">→</span>
+      <span>{{ phases|length }} fase{{ '' if (phases|length) == 1 else 's' }}</span>
+    </nav>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">{{ project.name }}</h1>
+    <div class="flex flex-wrap items-center gap-2 text-body-md text-on-surface-muted">
+      <span>{{ project.location or 'Ubicación sin registrar' }}</span>
+      <span>·</span>
+      <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full {{ 'bg-info-container text-on-info-container' if project_progress_mode == 'time' else 'bg-primary-container text-on-primary-container' }} font-label text-label-sm">
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">{{ 'schedule' if project_progress_mode == 'time' else 'straighten' }}</span>
+        <span>Modo base: {{ progress_modes.get(project_progress_mode, 'Cantidades ejecutadas') }}</span>
+      </span>
+    </div>
+  </div>
+  <div class="flex flex-wrap items-center gap-2 shrink-0">
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
+    <a href="{{ url_for('projects.project_edit', project_id=project.id) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
+      <span class="font-label text-label-md">Editar</span>
+    </a>
+    {% endif %}
+    <a href="{{ url_for('projects.project_list') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+      <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_back</span>
+      <span class="font-label text-label-md">Volver</span>
+    </a>
+  </div>
+</section>
+
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  <!-- Columna principal: Contratos y sus Fases / Frentes -->
+  <div class="lg:col-span-8 flex flex-col gap-6">
+    {% for contract in contracts %}
+    {% set c_mode = contract.progress_mode or project_progress_mode %}
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+      <div class="px-5 py-4 border-b border-outline-subtle bg-surface-subtle/40 flex flex-col gap-3">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex flex-col gap-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-mono text-mono-sm px-2 py-0.5 rounded bg-surface border border-outline-subtle text-primary">{{ contract.contract_number }}</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-surface border border-outline-subtle font-label text-label-sm text-on-surface-muted">
+                {{ contract_types.get(contract.contract_type, contract.contract_type) }}
+              </span>
+              <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full {{ 'bg-info-container text-on-info-container' if c_mode == 'time' else 'bg-primary-container text-on-primary-container' }} font-label text-label-sm">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">{{ 'schedule' if c_mode == 'time' else 'straighten' }}</span>
+                <span>{{ progress_modes.get(c_mode, 'Cantidades ejecutadas') }}</span>
+              </span>
+            </div>
+            <h2 class="font-headline text-title-md text-on-surface">{{ contract.name }}</h2>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-body text-body-sm text-on-surface-muted">
+              <span class="font-mono text-mono-sm tabular-nums">${{ '{:,.0f}'.format(contract.contract_value or 0) }}</span>
+              <span>·</span>
+              <span>{{ contract.start_date or 'Sin inicio' }} → {{ contract.planned_end_date or 'Sin fin' }}</span>
+              <span>·</span>
+              <span>{{ contract_statuses.get(contract.status, contract.status) }}</span>
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="font-headline text-headline-sm text-primary tabular-nums">{{ contract.progress }}%</div>
+            <div class="font-label text-label-sm text-on-surface-muted">{{ contract.phases|length }} frente{{ '' if (contract.phases|length) == 1 else 's' }}</div>
+          </div>
+        </div>
+
+        {% if is_admin %}
+        <form method="post" action="{{ url_for('projects.contract_progress_mode_update', project_id=project.id, contract_id=contract.id) }}" class="pt-2 border-t border-outline-subtle/70 flex flex-wrap items-center gap-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <span class="font-label text-label-sm text-on-surface-muted flex items-center gap-1">
+            <span class="material-symbols-outlined text-[15px] text-primary" aria-hidden="true">admin_panel_settings</span>
+            <span>Método del contrato (solo admin):</span>
+          </span>
+          <select name="progress_mode" data-no-filter class="rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            {% for key, label in progress_modes.items() %}
+            <option value="{{ key }}" {% if c_mode == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-primary bg-primary-container text-on-primary-container hover:bg-primary hover:text-on-primary transition-colors font-label text-label-sm">
+            <span>Cambiar</span>
+          </button>
+        </form>
+        {% endif %}
+      </div>
+
+      <div class="p-5 flex flex-col gap-4">
+        {% for phase in contract.phases %}
+        <div class="rounded-lg border border-outline-subtle bg-surface-subtle/25 p-4 flex flex-col gap-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-label text-label-lg text-on-surface">{{ phase.sequence }}. {{ phase.name }}</span>
+                <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-surface border border-outline-subtle font-label text-label-sm text-on-surface-muted">
+                  {{ phase_status_labels.get(phase.status, phase.status) }}
+                </span>
+              </div>
+              <div class="font-body text-body-sm text-on-surface-muted mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                {% if c_mode == 'time' %}
+                <span>{{ phase.planned_start or 'Sin inicio' }} → {{ phase.planned_end or 'Sin fin' }}</span>
+                {% if phase.planned_quantity %}
+                <span class="font-mono text-mono-sm tabular-nums">{{ '{:,.1f}'.format(phase.executed_quantity or 0) }} / {{ '{:,.0f}'.format(phase.planned_quantity or 0) }} días</span>
+                {% endif %}
+                {% else %}
+                {% if phase.planned_quantity %}
+                <span class="font-mono text-mono-sm tabular-nums">{{ '{:,.2f}'.format(phase.executed_quantity or 0) }} / {{ '{:,.2f}'.format(phase.planned_quantity or 0) }} {{ phase.unit or 'und' }}</span>
+                {% endif %}
+                {% if phase.planned_start or phase.planned_end %}
+                <span>{{ phase.planned_start or '—' }} → {{ phase.planned_end or '—' }}</span>
+                {% endif %}
+                {% endif %}
+              </div>
+            </div>
+            <span class="font-headline text-title-md text-primary tabular-nums">{{ (phase.progress_percent or 0)|round(1) }}%</span>
+          </div>
+
+          <div class="w-full h-2 rounded-full bg-surface-subtle overflow-hidden" role="progressbar" aria-valuenow="{{ (phase.progress_percent or 0)|round(0)|int }}" aria-valuemin="0" aria-valuemax="100">
+            <div class="h-full rounded-full {{ 'bg-success' if (phase.progress_percent or 0) >= 100 else 'bg-primary' }}" style="width: {{ phase.progress_percent or 0 }}%;"></div>
+          </div>
+
+          {% set phase_crews = crews_by_phase.get(phase.id, []) %}
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-label text-label-sm text-on-surface-muted">Cuadrillas:</span>
+              {% for cr in phase_crews %}
+              <a href="{{ url_for('employees.crew_edit', crew_id=cr.id) if has_role('admin', 'gerencia', 'coordinador_operativo') else url_for('employees.crew_list') }}"
+                 class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-secondary-container/70 text-on-secondary-container border border-outline-subtle font-label text-label-sm hover:border-primary transition-colors">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">groups</span>
+                <span>{{ cr.name }} ({{ cr.member_count }})</span>
+              </a>
+              {% else %}
+              <span class="font-body text-body-sm text-on-surface-subtle-text">Sin cuadrilla vinculada</span>
+              {% endfor %}
+            </div>
+            {% if has_role('admin', 'gerencia', 'coordinador_operativo') and crews %}
+            <form method="post" action="{{ url_for('projects.phase_assign_crew', project_id=project.id, phase_id=phase.id) }}" class="inline-flex items-center gap-1.5">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <select name="crew_id" data-no-filter required class="rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+                <option value="">Vincular cuadrilla...</option>
+                {% for cr in crews %}
+                <option value="{{ cr.id }}">{{ cr.name }}</option>
+                {% endfor %}
+              </select>
+              <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded border border-outline-subtle bg-surface text-primary hover:bg-primary-container transition-colors font-label text-label-sm">
+                Vincular
+              </button>
+            </form>
+            {% endif %}
+          </div>
+
+          {% if has_role('operaciones') %}
+          <form method="post" action="{{ url_for('projects.phase_update_progress', project_id=project.id, phase_id=phase.id) }}" class="pt-3 border-t border-outline-subtle/70 flex flex-wrap items-end gap-2.5">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if c_mode == 'quantity' %}
+            <div class="flex flex-col gap-1 flex-1 min-w-[120px]">
+              <label class="font-label text-label-sm text-on-surface-muted">Ejecutado ({{ phase.unit or 'und' }})</label>
+              <input type="number" min="0" step="0.01" name="executed_quantity" value="{{ phase.executed_quantity if phase.executed_quantity is not none else 0 }}" required
+                     class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+            </div>
+            <div class="flex flex-col gap-1 flex-1 min-w-[120px]">
+              <label class="font-label text-label-sm text-on-surface-muted">Contratado ({{ phase.unit or 'und' }})</label>
+              <input type="number" min="0.01" step="0.01" name="planned_quantity" value="{{ phase.planned_quantity if phase.planned_quantity is not none else '' }}" required
+                     class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+            </div>
+            {% else %}
+            <div class="flex flex-col gap-1 flex-1 min-w-[130px]">
+              <label class="font-label text-label-sm text-on-surface-muted">Inicio pactado</label>
+              <input type="date" name="planned_start" value="{{ phase.planned_start or '' }}" required
+                     class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+            <div class="flex flex-col gap-1 flex-1 min-w-[130px]">
+              <label class="font-label text-label-sm text-on-surface-muted">Fin pactado</label>
+              <input type="date" name="planned_end" value="{{ phase.planned_end or '' }}" required
+                     class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+            <div class="flex flex-col gap-1 w-32">
+              <label class="font-label text-label-sm text-on-surface-muted">Días ejecutados</label>
+              <input type="number" min="0" step="0.5" name="executed_days" placeholder="Auto (hoy)"
+                     class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+            </div>
+            {% endif %}
+            <button type="submit" class="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">sync</span>
+              <span>Actualizar</span>
+            </button>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="py-3 text-body-sm text-on-surface-muted">Este contrato aún no tiene fases o frentes registrados.</div>
+        {% endfor %}
+
+        {% if has_role('operaciones') %}
+        <details class="rounded-lg border border-dashed border-outline-subtle bg-surface-subtle/20 p-4" {% if loop.first and (contract.phases|length) == 0 %}open{% endif %}>
+          <summary class="cursor-pointer font-label text-label-md text-primary flex items-center gap-1.5 select-none">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add_task</span>
+            <span>Agregar fase / frente a {{ contract.contract_number }} ({{ progress_modes.get(c_mode, 'Cantidades ejecutadas') }})</span>
+          </summary>
+          <form method="post" action="{{ url_for('projects.phase_create', project_id=project.id) }}" class="mt-4 flex flex-col gap-3.5">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="contract_id" value="{{ contract.id }}">
+            <input type="hidden" name="progress_method" value="{{ c_mode }}">
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div class="md:col-span-6 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Frente o actividad *</label>
+                <input name="name" required placeholder="Ej. Siembra de árboles / Poda perimetral"
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+              </div>
+              <div class="md:col-span-2 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Orden</label>
+                <input type="number" min="1" name="sequence" value="{{ (phases|length) + 1 }}"
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+              </div>
+              <div class="md:col-span-4 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Estado</label>
+                <select name="status" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+                  <option value="in_progress">En curso</option>
+                  <option value="pending">Pendiente</option>
+                  <option value="blocked">Bloqueada</option>
+                  <option value="completed">Completada</option>
+                </select>
+              </div>
+
+              {% if c_mode == 'quantity' %}
+              <div class="md:col-span-4 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Unidad *</label>
+                <input name="unit" value="und" placeholder="m², und, ml" required
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+              </div>
+              <div class="md:col-span-4 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Cantidad contratada *</label>
+                <input type="number" min="0.01" step="0.01" name="planned_quantity" required placeholder="Ej. 500"
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+              </div>
+              <div class="md:col-span-4 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Cantidad ejecutada *</label>
+                <input type="number" min="0" step="0.01" name="executed_quantity" value="0" required
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+              </div>
+              {% else %}
+              <div class="md:col-span-4 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Inicio pactado *</label>
+                <input type="date" name="planned_start" required
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+              </div>
+              <div class="md:col-span-4 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Fin pactado *</label>
+                <input type="date" name="planned_end" required
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+              </div>
+              <div class="md:col-span-4 flex flex-col gap-1">
+                <label class="font-label text-label-sm text-on-surface">Días ejecutados (opcional)</label>
+                <input type="number" min="0" step="0.5" name="executed_days" placeholder="Auto (hoy)"
+                       class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+              </div>
+              {% endif %}
+            </div>
+            <div>
+              <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">save</span>
+                <span>Guardar fase</span>
+              </button>
+            </div>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+    </section>
+    {% endfor %}
+
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+      <div class="px-5 py-4 border-b border-outline-subtle">
+        <h2 class="font-headline text-title-md text-on-surface">Agregar contrato u otrosí al proyecto</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Registra un nuevo contrato, adición u orden de servicio bajo este proyecto.</p>
+      </div>
+      <div class="p-5">
+        <form method="post" action="{{ url_for('projects.contract_create', project_id=project.id) }}" class="flex flex-col gap-4">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+            <div class="md:col-span-4 flex flex-col gap-1">
+              <label for="new_contract_number" class="font-label text-label-sm text-on-surface">Número de contrato *</label>
+              <input id="new_contract_number" name="contract_number" required placeholder="Ej. OTROSI-01-2026"
+                     class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+            <div class="md:col-span-8 flex flex-col gap-1">
+              <label for="new_contract_name" class="font-label text-label-sm text-on-surface">Nombre / objeto del contrato *</label>
+              <input id="new_contract_name" name="name" required placeholder="Ej. Adición zonas verdes etapa 2"
+                     class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+            <div class="md:col-span-4 flex flex-col gap-1">
+              <label for="new_contract_type" class="font-label text-label-sm text-on-surface">Tipo</label>
+              <select id="new_contract_type" name="contract_type" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+                {% for key, label in contract_types.items() %}
+                <option value="{{ key }}">{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="md:col-span-4 flex flex-col gap-1">
+              <label for="new_contract_mode" class="font-label text-label-sm text-on-surface">Método de avance *</label>
+              <select id="new_contract_mode" name="progress_mode" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+                {% for key, label in progress_modes.items() %}
+                <option value="{{ key }}" {% if project_progress_mode == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="md:col-span-4 flex flex-col gap-1">
+              <label for="new_contract_value" class="font-label text-label-sm text-on-surface">Valor (COP)</label>
+              <input id="new_contract_value" type="number" min="0" step="0.01" name="contract_value" value="0"
+                     class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface tabular-nums focus:border-primary focus:outline-none">
+            </div>
+            <div class="md:col-span-4 flex flex-col gap-1">
+              <label for="new_contract_start" class="font-label text-label-sm text-on-surface">Inicio</label>
+              <input id="new_contract_start" type="date" name="start_date"
+                     class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+            <div class="md:col-span-4 flex flex-col gap-1">
+              <label for="new_contract_end" class="font-label text-label-sm text-on-surface">Fin previsto</label>
+              <input id="new_contract_end" type="date" name="planned_end_date"
+                     class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+            <div class="md:col-span-4 flex flex-col gap-1">
+              <label for="new_contract_status" class="font-label text-label-sm text-on-surface">Estado</label>
+              <select id="new_contract_status" name="status" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+                {% for key, label in contract_statuses.items() %}
+                <option value="{{ key }}" {% if key == 'active' %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">post_add</span>
+              <span>Crear contrato</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+    {% endif %}
+  </div>
+
+  <!-- Columna lateral: Resumen, Control de método (solo admin) y Recursos -->
+  <div class="lg:col-span-4 flex flex-col gap-6">
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+      <div class="px-5 py-4 border-b border-outline-subtle">
+        <h2 class="font-headline text-title-md text-on-surface">Resumen del proyecto</h2>
+      </div>
+      <div class="p-5 flex flex-col gap-4">
+        <dl class="grid grid-cols-12 gap-y-2.5 text-body-sm">
+          <dt class="col-span-5 font-label text-on-surface-muted">Cliente</dt>
+          <dd class="col-span-7 font-label text-on-surface">{{ project.client_display_name or 'Sin asignar' }}{% if project.client_tax_id %} <span class="font-mono text-mono-sm text-on-surface-muted">({{ project.client_tax_id }})</span>{% endif %}</dd>
+          <dt class="col-span-5 font-label text-on-surface-muted">Responsable</dt>
+          <dd class="col-span-7 font-body text-on-surface">{{ project.manager_name or 'Sin asignar' }}</dd>
+          <dt class="col-span-5 font-label text-on-surface-muted">Estado</dt>
+          <dd class="col-span-7 font-body text-on-surface">{{ status_labels.get(project.status, project.status) }}</dd>
+          <dt class="col-span-5 font-label text-on-surface-muted">Contratos</dt>
+          <dd class="col-span-7 font-mono text-mono-sm text-on-surface tabular-nums">{{ contracts|length }}</dd>
+          <dt class="col-span-5 font-label text-on-surface-muted">Total contratado</dt>
+          <dd class="col-span-7 font-mono text-mono-sm text-on-surface tabular-nums">${{ '{:,.0f}'.format(total_contract_value or project.budget or 0) }}</dd>
+          <dt class="col-span-5 font-label text-on-surface-muted">Vigencia base</dt>
+          <dd class="col-span-7 font-mono text-mono-sm text-on-surface tabular-nums">{{ project.start_date or '—' }} → {{ project.planned_end_date or '—' }}</dd>
+        </dl>
+
+        {% if is_admin %}
+        <div class="pt-4 border-t border-outline-subtle">
+          <form method="post" action="{{ url_for('projects.project_progress_mode_update', project_id=project.id) }}" class="flex flex-col gap-2.5">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="admin_progress_mode" class="font-label text-label-sm uppercase text-on-surface-muted flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[15px] text-primary" aria-hidden="true">admin_panel_settings</span>
+              <span>Cambiar método de avance (solo admin)</span>
+            </label>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <select id="admin_progress_mode" name="progress_mode" data-no-filter
+                      class="flex-1 rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+                {% for key, label in progress_modes.items() %}
+                <option value="{{ key }}" {% if project_progress_mode == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button type="submit" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded border border-primary bg-primary-container text-on-primary-container hover:bg-primary hover:text-on-primary transition-colors font-label text-label-sm">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">swap_horiz</span>
+                <span>Aplicar</span>
+              </button>
+            </div>
+            <p class="font-body text-body-sm text-on-surface-subtle-text">Aplica el método único al proyecto y sus contratos activos.</p>
+          </form>
+        </div>
+        {% else %}
+        <div class="pt-3 border-t border-outline-subtle flex items-center gap-2 text-body-sm text-on-surface-subtle-text">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">lock</span>
+          <span>El cambio de método de avance está reservado al administrador.</span>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+      <div class="px-5 py-4 border-b border-outline-subtle">
+        <h2 class="font-headline text-title-md text-on-surface">Recursos asignados</h2>
+      </div>
+      <div class="divide-y divide-outline-subtle">
+        {% for assignment in assignments %}
+        <div class="px-5 py-3 flex items-center justify-between gap-2">
+          <div>
+            <div class="font-label text-label-md text-on-surface">{{ assignment.resource_name }}</div>
+            <div class="font-body text-body-sm text-on-surface-muted">{{ assignment.role or 'Sin rol definido' }}</div>
+          </div>
+          {% if assignment.assigned_from or assignment.assigned_to %}
+          <span class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums">{{ assignment.assigned_from or '—' }} → {{ assignment.assigned_to or '—' }}</span>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="p-5 font-body text-body-sm text-on-surface-muted">No hay recursos asignados.</div>
+        {% endfor %}
+      </div>
+    </section>
+
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+      <div class="px-5 py-4 border-b border-outline-subtle">
+        <h2 class="font-headline text-title-md text-on-surface">Asignar recurso</h2>
+      </div>
+      <div class="p-5">
+        <form method="post" action="{{ url_for('projects.assignment_create', project_id=project.id) }}" class="flex flex-col gap-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="flex flex-col gap-1">
+            <label for="resource-type" class="font-label text-label-sm text-on-surface">Tipo</label>
+            <select id="resource-type" name="resource_type" data-no-filter
+                    class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+              <option value="employee">Empleado</option>
+              <option value="contractor">Contratista</option>
+              <option value="crew">Cuadrilla</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1">
+            <label for="resource-id" class="font-label text-label-sm text-on-surface">Recurso</label>
+            <select id="resource-id" name="resource_id" required
+                    class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+              <optgroup label="Empleados" data-kind="employee">
+                {% for item in employees %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
+              </optgroup>
+              <optgroup label="Contratistas" data-kind="contractor">
+                {% for item in contractors %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
+              </optgroup>
+              <optgroup label="Cuadrillas" data-kind="crew">
+                {% for item in crews %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}
+              </optgroup>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1">
+            <label for="assignment-role" class="font-label text-label-sm text-on-surface">Rol en el proyecto</label>
+            <input id="assignment-role" name="role" placeholder="Supervisor, operario, proveedor"
+                   class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="flex flex-col gap-1">
+              <label for="assigned-from" class="font-label text-label-sm text-on-surface">Desde</label>
+              <input id="assigned-from" type="date" name="assigned_from"
+                     class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+            <div class="flex flex-col gap-1">
+              <label for="assigned-to" class="font-label text-label-sm text-on-surface">Hasta</label>
+              <input id="assigned-to" type="date" name="assigned_to"
+                     class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+            </div>
+          </div>
+          <div class="pt-1">
+            <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">person_add</span>
+              <span>Asignar</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}
-{% block scripts %}{% if has_role('operaciones') %}<script>const resourceType=document.getElementById('resource-type');const resourceSelect=document.getElementById('resource-id');function filterResources(){const kind=resourceType.value;resourceSelect.querySelectorAll('optgroup').forEach(group=>{const visible=group.dataset.kind===kind;group.hidden=!visible;group.querySelectorAll('option').forEach(option=>option.disabled=!visible);});const first=resourceSelect.querySelector('optgroup:not([hidden]) option');if(first)resourceSelect.value=first.value;}resourceType.addEventListener('change',filterResources);filterResources();</script>{% endif %}{% endblock %}
+
+{% block scripts %}
+{% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
+<script>
+const resourceType = document.getElementById('resource-type');
+const resourceSelect = document.getElementById('resource-id');
+if (resourceType && resourceSelect) {
+  function filterResources() {
+    const kind = resourceType.value;
+    resourceSelect.querySelectorAll('optgroup').forEach(group => {
+      const visible = group.dataset.kind === kind;
+      group.hidden = !visible;
+      group.querySelectorAll('option').forEach(option => { option.disabled = !visible; });
+    });
+    const first = resourceSelect.querySelector('optgroup:not([hidden]) option');
+    if (first) resourceSelect.value = first.value;
+  }
+  resourceType.addEventListener('change', filterResources);
+  filterResources();
+}
+</script>
+{% endif %}
+{% endblock %}

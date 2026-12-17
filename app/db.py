@@ -1,17 +1,346 @@
-import sqlite3
+import atexit
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import os
 from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import threading
 
 import click
 from flask import current_app, g
+import psycopg
+from psycopg import errors as psycopg_errors
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+
+IntegrityError = (
+    sqlite3.IntegrityError,
+    psycopg.IntegrityError,
+    psycopg_errors.DataError,
+)
+
+_POOL_LOCK = threading.Lock()
+
+
+def is_postgres_uri(uri):
+    value = str(uri or "").strip().lower()
+    return value.startswith("postgresql://") or value.startswith("postgres://")
+
+
+def normalize_db_uri(uri):
+    value = str(uri or "").strip()
+    if value.lower().startswith("postgres://"):
+        return "postgresql://" + value[len("postgres://") :]
+    return value
+
+
+def get_db_uri(app=None):
+    target_app = app or current_app
+    raw = target_app.config.get("DATABASE_URL") or target_app.config.get("DATABASE") or ""
+    return normalize_db_uri(raw)
+
+
+def is_postgres(app=None):
+    return is_postgres_uri(get_db_uri(app))
+
+
+def _strip_sql_literals_and_comments(sql):
+    """Replace string/identifier literals and comments with spaces for safe keyword inspection."""
+    out = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            while i < n and sql[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            out.append("  ")
+            i += 2
+            while i < n - 1 and not (sql[i] == "*" and sql[i + 1] == "/"):
+                out.append(" ")
+                i += 1
+            if i < n - 1:
+                out.append("  ")
+                i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(" ")
+            i += 1
+            while i < n:
+                if sql[i] == quote:
+                    out.append(" ")
+                    i += 1
+                    if i < n and sql[i] == quote:
+                        out.append(" ")
+                        i += 1
+                        continue
+                    break
+                out.append(" ")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _has_dml_returning(sql):
+    cleaned = _strip_sql_literals_and_comments(sql).lstrip()
+    head = cleaned.split(None, 1)[0].upper() if cleaned else ""
+    if head not in {"INSERT", "UPDATE", "DELETE"}:
+        return False
+    return bool(re.search(r"\bRETURNING\b", cleaned, re.IGNORECASE))
+
+
+def _translate_sql_for_sqlite(sql):
+    """Translate PostgreSQL placeholders (%s) and ILIKE to SQLite equivalents outside literals."""
+    out = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            end = sql.find("\n", i)
+            if end == -1:
+                out.append(sql[i:])
+                break
+            out.append(sql[i : end + 1])
+            i = end + 1
+            continue
+        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            end = sql.find("*/", i + 2)
+            if end == -1:
+                out.append(sql[i:])
+                break
+            out.append(sql[i : end + 2])
+            i = end + 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if sql[i] == quote:
+                    i += 1
+                    if i < n and sql[i] == quote:
+                        i += 1
+                        continue
+                    break
+                i += 1
+            out.append(sql[start:i])
+            continue
+        if ch == "%" and i + 1 < n and sql[i + 1] == "s":
+            out.append("?")
+            i += 2
+            continue
+        if ch == "%" and i + 1 < n and sql[i + 1] == "%":
+            out.append("%")
+            i += 2
+            continue
+        if sql[i : i + 5].upper() == "ILIKE":
+            prev_ok = i == 0 or not (sql[i - 1].isalnum() or sql[i - 1] == "_")
+            next_ok = i + 5 >= n or not (sql[i + 5].isalnum() or sql[i + 5] == "_")
+            if prev_ok and next_ok:
+                out.append("LIKE")
+                i += 5
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def split_sql_statements(sql_text):
+    """Split a SQL script into individual statements outside quotes and comments."""
+    statements = []
+    current = []
+    i = 0
+    n = len(sql_text)
+    while i < n:
+        ch = sql_text[i]
+        if ch == "-" and i + 1 < n and sql_text[i + 1] == "-":
+            end = sql_text.find("\n", i)
+            if end == -1:
+                current.append(sql_text[i:])
+                break
+            current.append(sql_text[i : end + 1])
+            i = end + 1
+            continue
+        if ch == "/" and i + 1 < n and sql_text[i + 1] == "*":
+            end = sql_text.find("*/", i + 2)
+            if end == -1:
+                current.append(sql_text[i:])
+                break
+            current.append(sql_text[i : end + 2])
+            i = end + 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if sql_text[i] == quote:
+                    i += 1
+                    if i < n and sql_text[i] == quote:
+                        i += 1
+                        continue
+                    break
+                i += 1
+            current.append(sql_text[start:i])
+            continue
+        if ch == ";":
+            stmt = "".join(current).strip()
+            if stmt:
+                statements.append(stmt)
+            current = []
+            i += 1
+            continue
+        current.append(ch)
+        i += 1
+    tail = "".join(current).strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
+class CursorResult:
+    """Uniform cursor/result wrapper across PostgreSQL (psycopg) and SQLite."""
+
+    def __init__(self, cursor, *, fetch_returning=False):
+        self._cursor = cursor
+        self.rowcount = cursor.rowcount
+        self.returned = None
+        if fetch_returning:
+            row = cursor.fetchone()
+            self.returned = row
+            if row is not None and "id" in row.keys():
+                self.lastrowid = row["id"]
+            else:
+                self.lastrowid = None
+        else:
+            self.lastrowid = getattr(cursor, "lastrowid", None)
+
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+
+class PostgresConnectionWrapper:
+    backend = "postgres"
+
+    def __init__(self, conn, pool=None):
+        self.raw = conn
+        self._pool = pool
+        self._closed = False
+
+    def execute(self, query, args=()):
+        params = tuple(args) if args else None
+        cursor = self.raw.execute(query, params)
+        return CursorResult(cursor, fetch_returning=_has_dml_returning(query))
+
+    def executescript(self, sql_text):
+        for stmt in split_sql_statements(sql_text):
+            self.raw.execute(stmt)
+
+    def commit(self):
+        self.raw.commit()
+
+    def rollback(self):
+        self.raw.rollback()
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.raw.rollback()
+        except Exception:
+            pass
+        if self._pool is not None:
+            self._pool.putconn(self.raw)
+        else:
+            self.raw.close()
+
+
+class SqliteConnectionWrapper:
+    backend = "sqlite"
+
+    def __init__(self, conn):
+        self.raw = conn
+        self._closed = False
+
+    def execute(self, query, args=()):
+        translated = _translate_sql_for_sqlite(query)
+        cursor = self.raw.execute(translated, tuple(args) if args else ())
+        return CursorResult(cursor, fetch_returning=_has_dml_returning(query))
+
+    def executescript(self, sql_text):
+        self.raw.executescript(sql_text)
+
+    def commit(self):
+        self.raw.commit()
+
+    def rollback(self):
+        self.raw.rollback()
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self.raw.close()
+
+
+def _get_pg_pool(app, dsn):
+    pools = app.extensions.setdefault("pg_pools", {})
+    if dsn in pools:
+        return pools[dsn]
+    with _POOL_LOCK:
+        if dsn not in pools:
+            pool = ConnectionPool(
+                conninfo=dsn,
+                min_size=1,
+                max_size=int(os.getenv("PG_POOL_MAX_SIZE", "10")),
+                kwargs={"row_factory": dict_row},
+                check=ConnectionPool.check_connection,
+                open=True,
+            )
+            pools[dsn] = pool
+            real_app = app._get_current_object() if hasattr(app, "_get_current_object") else app
+            if not real_app.extensions.get("pg_pool_atexit_registered"):
+                real_app.extensions["pg_pool_atexit_registered"] = True
+                atexit.register(close_pg_pools, real_app)
+        return pools[dsn]
+
+
+def close_pg_pools(app):
+    pools = app.extensions.pop("pg_pools", {})
+    for pool in pools.values():
+        try:
+            pool.close()
+        except Exception:
+            pass
 
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(current_app.config["DATABASE"])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        uri = get_db_uri()
+        if is_postgres_uri(uri):
+            pool = _get_pg_pool(current_app, uri)
+            conn = pool.getconn()
+            g.db = PostgresConnectionWrapper(conn, pool=pool)
+        else:
+            conn = sqlite3.connect(uri)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            g.db = SqliteConnectionWrapper(conn)
     return g.db
 
 
@@ -21,70 +350,258 @@ def close_db(_error=None):
         db.close()
 
 
+def _table_columns(db, table_name):
+    if db.backend == "postgres":
+        rows = db.execute(
+            """
+            SELECT column_name AS name, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = %s
+            """,
+            (table_name,),
+        ).fetchall()
+        return {
+            row["name"]: {"name": row["name"], "notnull": row["is_nullable"] == "NO"}
+            for row in rows
+        }
+    rows = db.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return {row["name"]: {"name": row["name"], "notnull": bool(row["notnull"])} for row in rows}
+
+
 def init_db():
     db = get_db()
-    schema_path = Path(current_app.root_path).parent / "schema.sql"
+    root = Path(current_app.root_path).parent
+    schema_file = "schema_postgres.sql" if db.backend == "postgres" else "schema.sql"
+    schema_path = root / schema_file
     db.executescript(schema_path.read_text(encoding="utf-8"))
     apply_schema_extensions(db)
     from .reference_data import seed_reference_data
+
     seed_reference_data(db)
     db.commit()
 
 
+def _backfill_project_hierarchy(db):
+    """Migra de forma idempotente proyectos/fases existentes a Cliente -> Proyecto -> Contrato -> Fases."""
+    projects_without_client = db.execute(
+        "SELECT id, client_name, client_contact FROM projects WHERE client_id IS NULL"
+    ).fetchall()
+    for row in projects_without_client:
+        raw_name = (row["client_name"] or "").strip() or "Cliente por definir"
+        existing = db.execute(
+            "SELECT id FROM clients WHERE LOWER(TRIM(name)) = LOWER(%s) AND deleted_at IS NULL LIMIT 1",
+            (raw_name,),
+        ).fetchone()
+        if existing:
+            client_id = existing["id"]
+        else:
+            contact = (row["client_contact"] or "").strip() or None
+            client_id = db.execute(
+                "INSERT INTO clients (name, contact_phone) VALUES (%s, %s) RETURNING id",
+                (raw_name, contact),
+            ).lastrowid
+        db.execute(
+            "UPDATE projects SET client_id = %s, client_name = COALESCE(NULLIF(TRIM(client_name), ''), %s) WHERE id = %s",
+            (client_id, raw_name, row["id"]),
+        )
+
+    projects_without_contract = db.execute(
+        """
+        SELECT p.id, p.code, p.name, p.progress_mode, p.start_date, p.planned_end_date,
+               p.actual_end_date, p.budget, p.status
+        FROM projects p
+        WHERE NOT EXISTS (
+            SELECT 1 FROM project_contracts pc
+            WHERE pc.project_id = p.id AND pc.deleted_at IS NULL
+        )
+        """
+    ).fetchall()
+    status_map = {
+        "planning": "draft",
+        "active": "active",
+        "paused": "paused",
+        "completed": "completed",
+        "cancelled": "cancelled",
+    }
+    for proj in projects_without_contract:
+        contract_status = status_map.get(proj["status"], "active")
+        mode = proj["progress_mode"] if proj["progress_mode"] in {"quantity", "time"} else "quantity"
+        db.execute(
+            """
+            INSERT INTO project_contracts
+                (project_id, contract_number, name, contract_type, progress_mode,
+                 start_date, planned_end_date, actual_end_date, contract_value, status, notes)
+            VALUES (%s, %s, %s, 'main', %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (project_id, contract_number) DO NOTHING
+            """,
+            (
+                proj["id"],
+                proj["code"],
+                proj["name"],
+                mode,
+                proj["start_date"],
+                proj["planned_end_date"],
+                proj["actual_end_date"],
+                proj["budget"] or 0,
+                contract_status,
+                "Contrato inicial migrado automáticamente conservando el historial del proyecto.",
+            ),
+        )
+
+    orphan_phases = db.execute(
+        "SELECT id, project_id FROM project_phases WHERE contract_id IS NULL"
+    ).fetchall()
+    for phase in orphan_phases:
+        primary_contract = db.execute(
+            """
+            SELECT id FROM project_contracts
+            WHERE project_id = %s AND deleted_at IS NULL
+            ORDER BY id ASC LIMIT 1
+            """,
+            (phase["project_id"],),
+        ).fetchone()
+        if primary_contract:
+            db.execute(
+                "UPDATE project_phases SET contract_id = %s WHERE id = %s",
+                (primary_contract["id"], phase["id"]),
+            )
+
+
 def apply_schema_extensions(db):
     """Aplica cambios aditivos para instalaciones que ya tienen la base creada."""
-    user_info = db.execute("PRAGMA table_info(users)").fetchall()
-    user_columns = {row["name"] for row in user_info}
+    is_pg = db.backend == "postgres"
+    pk_def = "INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+    user_info = _table_columns(db, "users")
+    user_columns = set(user_info.keys())
     if "username" not in user_columns:
         db.execute("ALTER TABLE users ADD COLUMN username TEXT")
-        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL")
+        if is_pg:
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (LOWER(username)) WHERE username IS NOT NULL")
+        else:
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL")
     if "failed_login_attempts" not in user_columns:
         db.execute("ALTER TABLE users ADD COLUMN failed_login_attempts INTEGER NOT NULL DEFAULT 0")
     if "locked_until" not in user_columns:
         db.execute("ALTER TABLE users ADD COLUMN locked_until TEXT")
+    if "must_change_password" not in user_columns:
+        db.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
     if "employee_id" not in user_columns:
         db.execute("ALTER TABLE users ADD COLUMN employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL")
-    # Las cuentas de colaboradores pueden autenticarse únicamente con documento.
-    # Instalaciones antiguas tenían email NOT NULL; reconstruimos solo esa tabla,
-    # conservando IDs, roles, auditoría y contraseñas.
-    email_column = next((row for row in user_info if row["name"] == "email"), None)
-    if email_column and email_column["notnull"]:
-        db.commit()
-        db.execute("PRAGMA foreign_keys=OFF")
-        db.execute("""
-            CREATE TABLE users_optional_email (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT UNIQUE COLLATE NOCASE,
-                email TEXT UNIQUE COLLATE NOCASE,
-                password_hash TEXT NOT NULL,
-                full_name TEXT NOT NULL,
-                employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
-                is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-                last_login_at TEXT,
-                failed_login_attempts INTEGER NOT NULL DEFAULT 0,
-                locked_until TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        db.execute("""
-            INSERT INTO users_optional_email
-            (id, username, email, password_hash, full_name, employee_id, is_active,
-             last_login_at, failed_login_attempts, locked_until, created_at, updated_at)
-            SELECT id, username, email, password_hash, full_name, employee_id, is_active,
-                   last_login_at, failed_login_attempts, locked_until, created_at, updated_at
-            FROM users
-        """)
-        db.execute("DROP TABLE users")
-        db.execute("ALTER TABLE users_optional_email RENAME TO users")
-        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL")
-        db.commit()
-        db.execute("PRAGMA foreign_keys=ON")
-    crew_columns = {row["name"] for row in db.execute("PRAGMA table_info(crews)").fetchall()}
+
+    if not is_pg:
+        # En instalaciones SQLite antiguas, email era NOT NULL; reconstruimos la tabla si hace falta.
+        email_column = user_info.get("email")
+        if email_column and email_column["notnull"]:
+            database_path = Path(get_db_uri())
+            backup_dir = database_path.parent / "backups"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            migration_backup = backup_dir / f"pre_users_migration_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.db"
+            db.commit()
+            shutil.copy2(database_path, migration_backup)
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("""
+                CREATE TABLE users_optional_email (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE COLLATE NOCASE,
+                    email TEXT UNIQUE COLLATE NOCASE,
+                    password_hash TEXT NOT NULL,
+                    full_name TEXT NOT NULL,
+                    employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+                    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                    last_login_at TEXT,
+                    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT,
+                    must_change_password INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            db.execute("""
+                INSERT INTO users_optional_email
+                (id, username, email, password_hash, full_name, employee_id, is_active,
+                 last_login_at, failed_login_attempts, locked_until, must_change_password, created_at, updated_at)
+                SELECT id, username, email, password_hash, full_name, employee_id, is_active,
+                       last_login_at, failed_login_attempts, locked_until, must_change_password, created_at, updated_at
+                FROM users
+            """)
+            db.execute("DROP TABLE users")
+            db.execute("ALTER TABLE users_optional_email RENAME TO users")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL")
+            db.commit()
+            db.execute("PRAGMA foreign_keys=ON")
+
+    crew_columns = set(_table_columns(db, "crews").keys())
     if "project_id" not in crew_columns:
         db.execute("ALTER TABLE crews ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL")
+    if "project_phase_id" not in crew_columns:
+        db.execute("ALTER TABLE crews ADD COLUMN project_phase_id INTEGER REFERENCES project_phases(id) ON DELETE SET NULL")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_crews_phase ON crews(project_phase_id)")
 
-    employee_columns = {row["name"] for row in db.execute("PRAGMA table_info(employees)").fetchall()}
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS clients (
+            id {pk_def},
+            name TEXT NOT NULL,
+            tax_id TEXT,
+            contact_name TEXT,
+            contact_phone TEXT,
+            contact_email TEXT,
+            address TEXT,
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+            notes TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            deleted_at TEXT
+        )
+    """)
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_name_ci ON clients (LOWER(name)) WHERE deleted_at IS NULL")
+
+    project_columns = set(_table_columns(db, "projects").keys())
+    if "client_id" not in project_columns:
+        db.execute("ALTER TABLE projects ADD COLUMN client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL")
+    if "progress_mode" not in project_columns:
+        db.execute("ALTER TABLE projects ADD COLUMN progress_mode TEXT NOT NULL DEFAULT 'quantity'")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_projects_client ON projects(client_id)")
+
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS project_contracts (
+            id {pk_def},
+            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            contract_number TEXT NOT NULL,
+            name TEXT NOT NULL,
+            contract_type TEXT NOT NULL DEFAULT 'main' CHECK (contract_type IN ('main', 'addendum', 'maintenance', 'obra')),
+            progress_mode TEXT NOT NULL DEFAULT 'quantity' CHECK (progress_mode IN ('quantity', 'time')),
+            start_date TEXT,
+            planned_end_date TEXT,
+            actual_end_date TEXT,
+            contract_value NUMERIC NOT NULL DEFAULT 0 CHECK (contract_value >= 0),
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'paused', 'completed', 'cancelled')),
+            notes TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            deleted_at TEXT,
+            UNIQUE (project_id, contract_number)
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_project_contracts_project ON project_contracts(project_id, status)")
+
+    phase_columns = set(_table_columns(db, "project_phases").keys())
+    for name, definition in {
+        "contract_id": "INTEGER REFERENCES project_contracts(id) ON DELETE CASCADE",
+        "progress_method": "TEXT NOT NULL DEFAULT 'manual'",
+        "unit": "TEXT",
+        "planned_quantity": "NUMERIC",
+        "executed_quantity": "NUMERIC",
+        "planned_value": "NUMERIC",
+        "executed_value": "NUMERIC",
+    }.items():
+        if name not in phase_columns:
+            db.execute(f"ALTER TABLE project_phases ADD COLUMN {name} {definition}")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_project_phases_contract ON project_phases(contract_id, sequence)")
+
+    _backfill_project_hierarchy(db)
+
+    employee_columns = set(_table_columns(db, "employees").keys())
     additions = {
         "document_type": "TEXT",
         "blood_type": "TEXT",
@@ -97,11 +614,64 @@ def apply_schema_extensions(db):
         "emergency_contact_relationship": "TEXT",
         "education_level": "TEXT",
         "marital_status": "TEXT",
+        "sex": "TEXT",
         "profile_photo": "TEXT",
     }
     for name, definition in additions.items():
         if name not in employee_columns:
             db.execute(f"ALTER TABLE employees ADD COLUMN {name} {definition}")
+
+    incident_columns = set(_table_columns(db, "sst_incidents").keys())
+    if incident_columns:
+        for name, definition in {
+            "report_type": "TEXT NOT NULL DEFAULT 'sst_incident'",
+            "assigned_to_user_id": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+            "resolution_notes": "TEXT",
+            "resolved_at": "TEXT",
+            "resolved_by_user_id": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+        }.items():
+            if name not in incident_columns:
+                db.execute(f"ALTER TABLE sst_incidents ADD COLUMN {name} {definition}")
+
+    material_columns = set(_table_columns(db, "materials").keys())
+    if material_columns and "category" not in material_columns:
+        db.execute("ALTER TABLE materials ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
+    if "pay_frequency" not in employee_columns:
+        db.execute("ALTER TABLE employees ADD COLUMN pay_frequency TEXT NOT NULL DEFAULT 'biweekly'")
+
+    payroll_columns = set(_table_columns(db, "payroll_items").keys())
+    payroll_additions = {
+        "base_salary_amount": "NUMERIC NOT NULL DEFAULT 0",
+        "total_base_amount": "NUMERIC NOT NULL DEFAULT 0",
+        "biweekly_salary_amount": "NUMERIC NOT NULL DEFAULT 0",
+        "transport_subsidy_amount": "NUMERIC NOT NULL DEFAULT 0",
+        "overtime_amount": "NUMERIC NOT NULL DEFAULT 0",
+        "other_earnings_amount": "NUMERIC NOT NULL DEFAULT 0",
+    }
+    for name, definition in payroll_additions.items():
+        if name not in payroll_columns:
+            db.execute(f"ALTER TABLE payroll_items ADD COLUMN {name} {definition}")
+
+    equipment_columns = set(_table_columns(db, "equipment").keys())
+    for name, definition in {
+        "assigned_driver_employee_id": "INTEGER REFERENCES employees(id) ON DELETE SET NULL",
+        "vehicle_restrictions": "TEXT",
+    }.items():
+        if name not in equipment_columns:
+            db.execute(f"ALTER TABLE equipment ADD COLUMN {name} {definition}")
+
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS driver_employee_assignments (
+            id {pk_def},
+            driver_employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+            notes TEXT,
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (driver_employee_id, employee_id, project_id)
+        )
+    """)
     db.execute("""
         UPDATE users SET employee_id=(
             SELECT e.id FROM employees e
@@ -110,9 +680,9 @@ def apply_schema_extensions(db):
         )
         WHERE employee_id IS NULL AND username IS NOT NULL
     """)
-    db.execute("""
+    db.execute(f"""
         CREATE TABLE IF NOT EXISTS payroll_documents (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk_def},
             payroll_period_id INTEGER NOT NULL REFERENCES payroll_periods(id) ON DELETE CASCADE,
             employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
             document_type TEXT NOT NULL DEFAULT 'pay_stub' CHECK (document_type IN ('pay_stub', 'payroll_sheet')),
@@ -123,20 +693,177 @@ def apply_schema_extensions(db):
             UNIQUE (payroll_period_id, employee_id, document_type)
         )
     """)
-    db.execute("""
+    db.execute(f"""
         CREATE TABLE IF NOT EXISTS performance_evaluation_answers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk_def},
             evaluation_id INTEGER NOT NULL REFERENCES performance_evaluations(id) ON DELETE CASCADE,
             question_number INTEGER NOT NULL CHECK (question_number BETWEEN 1 AND 10),
             answer_score INTEGER NOT NULL CHECK (answer_score BETWEEN 1 AND 3),
             UNIQUE (evaluation_id, question_number)
         )
     """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS document_templates (
+            id {pk_def},
+            name TEXT NOT NULL,
+            description TEXT,
+            original_name TEXT NOT NULL,
+            stored_name TEXT NOT NULL UNIQUE,
+            mime_type TEXT,
+            field_mapping TEXT,
+            uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1))
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS generated_documents (
+            id {pk_def},
+            template_id INTEGER NOT NULL REFERENCES document_templates(id) ON DELETE RESTRICT,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            original_name TEXT NOT NULL,
+            stored_name TEXT NOT NULL UNIQUE,
+            generated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    template_columns = set(_table_columns(db, "document_templates").keys())
+    if "field_mapping" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN field_mapping TEXT")
 
+    audit_columns = set(_table_columns(db, "audit_log").keys())
+    audit_additions = {
+        "module": "TEXT NOT NULL DEFAULT 'system'",
+        "result": "TEXT NOT NULL DEFAULT 'success'",
+        "reason": "TEXT",
+        "before_json": "TEXT",
+        "after_json": "TEXT",
+        "correlation_id": "TEXT",
+    }
+    for name, definition in audit_additions.items():
+        if name not in audit_columns:
+            db.execute(f"ALTER TABLE audit_log ADD COLUMN {name} {definition}")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id, created_at)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_audit_log_actor ON audit_log(user_id, created_at)")
 
+    pp_cols = set(_table_columns(db, "payroll_periods").keys())
+    for name, definition in {
+        "approval_status": "TEXT NOT NULL DEFAULT 'pending'",
+        "approved_by": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+        "approved_at": "TEXT",
+        "approval_signature": "TEXT",
+    }.items():
+        if name not in pp_cols:
+            db.execute(f"ALTER TABLE payroll_periods ADD COLUMN {name} {definition}")
+
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS payroll_approvals (
+            id {pk_def},
+            payroll_period_id INTEGER NOT NULL REFERENCES payroll_periods(id) ON DELETE CASCADE,
+            approval_stage TEXT NOT NULL CHECK (approval_stage IN ('rrhh_review', 'gerencia_approval', 'rejected')),
+            status TEXT NOT NULL CHECK (status IN ('approved', 'rejected')),
+            approver_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            approver_name TEXT NOT NULL,
+            signature_hash TEXT NOT NULL,
+            notes TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_payroll_approvals_period ON payroll_approvals(payroll_period_id, created_at)")
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS permissions (
+            id {pk_def},
+            code TEXT NOT NULL UNIQUE,
+            module TEXT NOT NULL,
+            description TEXT NOT NULL
+        )
+    """)
     db.execute("""
+        CREATE TABLE IF NOT EXISTS role_permissions (
+            role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+            permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+            PRIMARY KEY (role_id, permission_id)
+        )
+    """)
+    db.execute("""
+        INSERT INTO roles (name, description) VALUES
+            ('contabilidad', 'Contabilidad, causaciones y reportes financieros'),
+            ('conductor', 'Conducción, vehículos y apoyo logístico'),
+            ('jardinero', 'Personal de campo y mantenimiento')
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO permissions (code, module, description) VALUES
+            ('payroll.calculate', 'payroll', 'Calcular planillas de nómina'),
+            ('payroll.review', 'payroll', 'Marcar planilla de nómina como revisada'),
+            ('payroll.approve', 'payroll', 'Aprobar y firmar planillas de nómina'),
+            ('payroll.close', 'payroll', 'Cerrar períodos de nómina'),
+            ('accounting.create', 'accounting', 'Crear y causar comprobantes contables'),
+            ('accounting.post', 'accounting', 'Contabilizar comprobantes en firme'),
+            ('accounting.void', 'accounting', 'Anular comprobantes contables'),
+            ('accounting.export', 'accounting', 'Exportar comprobantes y reportes contables'),
+            ('entities.delete', 'system', 'Eliminar lógicamente registros maestros'),
+            ('audit.view', 'security', 'Consultar historial de auditoría y rechazos'),
+            ('users.manage', 'security', 'Administrar usuarios, roles y permisos'),
+            ('attendance.manage_tolerance', 'attendance', 'Modificar margen de tolerancia de horarios de asistencia'),
+            ('hr.validate_resignations', 'hr', 'Validar manualmente renuncias y retiros de personal'),
+            ('hr.validate_vacations', 'hr', 'Aprobar vacaciones con soporte y actualizar estatus del colaborador'),
+            ('sst.validate_incapacities', 'sst', 'Validar o rechazar incapacidades médicas y actualizar estatus')
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        DELETE FROM role_permissions
+        WHERE role_id IN (SELECT id FROM roles WHERE name = 'coordinador_operativo')
+          AND permission_id IN (SELECT id FROM permissions WHERE module IN ('payroll', 'accounting'))
+    """)
+    db.execute("""
+        DELETE FROM role_permissions
+        WHERE role_id IN (SELECT id FROM roles WHERE name IN ('rrhh', 'asistente_administrativa'))
+          AND permission_id IN (SELECT id FROM permissions WHERE module = 'accounting')
+    """)
+    db.execute("""
+        DELETE FROM role_permissions
+        WHERE role_id IN (SELECT id FROM roles WHERE name = 'asistente_administrativa')
+          AND permission_id IN (SELECT id FROM permissions WHERE code IN ('payroll.approve', 'payroll.close', 'entities.delete'))
+    """)
+    db.execute("""
+        DELETE FROM role_permissions
+        WHERE role_id IN (SELECT id FROM roles WHERE name = 'rrhh')
+          AND permission_id IN (SELECT id FROM permissions WHERE code IN ('payroll.approve', 'entities.delete'))
+    """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name = 'gerencia' AND p.code IN ('payroll.calculate', 'payroll.review', 'payroll.approve', 'payroll.close', 'accounting.create', 'accounting.post', 'accounting.void', 'accounting.export', 'audit.view', 'entities.delete')
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name = 'contabilidad' AND p.code IN ('accounting.create', 'accounting.post', 'accounting.void', 'accounting.export')
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name = 'rrhh' AND p.code IN ('payroll.calculate', 'payroll.review', 'payroll.close')
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name = 'asistente_administrativa' AND p.code IN ('payroll.calculate', 'payroll.review')
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name = 'coordinador_operativo' AND p.code = 'attendance.manage_tolerance'
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute(f"""
         CREATE TABLE IF NOT EXISTS accounting_accounts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk_def},
             code TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL,
             account_type TEXT NOT NULL CHECK (account_type IN ('asset', 'liability', 'equity', 'income', 'expense', 'cost')),
@@ -144,9 +871,9 @@ def apply_schema_extensions(db):
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """)
-    db.execute("""
+    db.execute(f"""
         CREATE TABLE IF NOT EXISTS accounting_entries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk_def},
             entry_number TEXT NOT NULL UNIQUE,
             entry_date TEXT NOT NULL,
             source_module TEXT NOT NULL CHECK (source_module IN ('payroll', 'inventory', 'maintenance', 'manual')),
@@ -163,9 +890,9 @@ def apply_schema_extensions(db):
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """)
-    db.execute("""
+    db.execute(f"""
         CREATE TABLE IF NOT EXISTS accounting_entry_lines (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk_def},
             entry_id INTEGER NOT NULL REFERENCES accounting_entries(id) ON DELETE CASCADE,
             account_id INTEGER REFERENCES accounting_accounts(id) ON DELETE SET NULL,
             account_code TEXT NOT NULL,
@@ -177,12 +904,12 @@ def apply_schema_extensions(db):
             credit NUMERIC NOT NULL DEFAULT 0 CHECK (credit >= 0)
         )
     """)
-    db.execute("""
+    db.execute(f"""
         CREATE TABLE IF NOT EXISTS notifications (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk_def},
             user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
             target_role TEXT,
-            category TEXT NOT NULL CHECK (category IN ('payroll', 'sst', 'equipment', 'inventory', 'projects', 'accounting', 'system')),
+            category TEXT NOT NULL CHECK (category IN ('payroll', 'sst', 'equipment', 'inventory', 'projects', 'accounting', 'attendance', 'system')),
             severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info', 'warning', 'critical')),
             title TEXT NOT NULL,
             message TEXT NOT NULL,
@@ -199,8 +926,177 @@ def apply_schema_extensions(db):
     db.execute("CREATE INDEX IF NOT EXISTS idx_accounting_entries_status ON accounting_entries(status, entry_date)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(is_read, created_at)")
     db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(dedupe_key, is_read)")
+    if is_pg:
+        db.execute("ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_category_check")
+        db.execute(
+            "ALTER TABLE notifications ADD CONSTRAINT notifications_category_check "
+            "CHECK (category IN ('payroll', 'sst', 'equipment', 'inventory', 'projects', 'accounting', 'attendance', 'system'))"
+        )
+        db.execute("ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_status_check")
+        db.execute(
+            "ALTER TABLE employees ADD CONSTRAINT employees_status_check "
+            "CHECK (status IN ('active', 'inactive', 'suspended', 'incapacitated', 'vacation'))"
+        )
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS attendance_records (
+            id {pk_def},
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            crew_id INTEGER REFERENCES crews(id) ON DELETE SET NULL,
+            project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+            attendance_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'present' CHECK (status IN ('present', 'late', 'absent', 'justified', 'incapacity', 'permission')),
+            check_in_time TEXT,
+            notes TEXT,
+            recorded_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (employee_id, attendance_date)
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance_records(attendance_date)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_attendance_employee_date ON attendance_records(employee_id, attendance_date)")
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS work_schedules (
+            id {pk_def},
+            name TEXT NOT NULL,
+            project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+            entry_time TEXT NOT NULL,
+            exit_time TEXT,
+            grace_minutes INTEGER NOT NULL DEFAULT 20 CHECK (grace_minutes >= 0 AND grace_minutes <= 120),
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_work_schedules_project ON work_schedules(project_id, is_active)")
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS hr_cutoff_novelties (
+            id {pk_def},
+            payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE SET NULL,
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+            novelty_type TEXT NOT NULL CHECK (novelty_type IN ('inasistencia', 'horas_extra', 'vacaciones', 'incapacidad', 'reembolso_dias', 'renuncia', 'ingreso', 'licencia_permiso', 'otro')),
+            start_date TEXT NOT NULL,
+            end_date TEXT,
+            quantity NUMERIC NOT NULL DEFAULT 1 CHECK (quantity >= 0),
+            unit TEXT NOT NULL DEFAULT 'días',
+            amount NUMERIC NOT NULL DEFAULT 0 CHECK (amount >= 0),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'applied', 'rejected')),
+            notes TEXT,
+            created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            approved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            approved_at TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_hr_cutoff_novelties_dates ON hr_cutoff_novelties(start_date, novelty_type)")
+
+    att_cols = set(_table_columns(db, "attendance_records").keys())
+    for name, definition in {
+        "validation_status": "TEXT NOT NULL DEFAULT 'validated'",
+        "support_document_name": "TEXT",
+        "support_stored_name": "TEXT",
+        "validated_by_user_id": "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+        "validated_at": "TEXT",
+        "validation_notes": "TEXT",
+    }.items():
+        if name not in att_cols:
+            db.execute(f"ALTER TABLE attendance_records ADD COLUMN {name} {definition}")
+
+    cn_cols = set(_table_columns(db, "hr_cutoff_novelties").keys())
+    for name, definition in {
+        "requires_replacement": "INTEGER NOT NULL DEFAULT 0",
+        "replacement_employee_id": "INTEGER REFERENCES employees(id) ON DELETE SET NULL",
+        "support_document_name": "TEXT",
+        "support_stored_name": "TEXT",
+    }.items():
+        if name not in cn_cols:
+            db.execute(f"ALTER TABLE hr_cutoff_novelties ADD COLUMN {name} {definition}")
+
+    # Sembrar permisos por defecto para validaciones de novedades de estatus
     db.execute("""
-        INSERT OR IGNORE INTO accounting_accounts (code, name, account_type) VALUES
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name IN ('gerencia', 'sst', 'supervisor_sst', 'coordinador_operativo')
+          AND p.code = 'hr.validate_resignations'
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name IN ('gerencia', 'coordinador_operativo')
+          AND p.code = 'hr.validate_vacations'
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name IN ('gerencia', 'sst', 'supervisor_sst')
+          AND p.code = 'sst.validate_incapacities'
+        ON CONFLICT DO NOTHING
+    """)
+
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS user_permissions (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            permission_id INTEGER NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+            effect TEXT NOT NULL DEFAULT 'allow' CHECK (effect IN ('allow', 'deny')),
+            updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id, permission_id)
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS job_functions (
+            id {pk_def},
+            code TEXT NOT NULL UNIQUE,
+            area TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS role_functions (
+            role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+            function_id INTEGER NOT NULL REFERENCES job_functions(id) ON DELETE CASCADE,
+            PRIMARY KEY (role_id, function_id)
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS employee_functions (
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            function_id INTEGER NOT NULL REFERENCES job_functions(id) ON DELETE CASCADE,
+            notes TEXT,
+            assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (employee_id, function_id)
+        )
+    """)
+    db.execute("""
+        INSERT INTO job_functions (code, area, name, description) VALUES
+            ('op.asistencia', 'Operación', 'Toma de asistencia en campo', 'Registro diario de asistencia, retardos y ausencias por cuadrilla'),
+            ('op.avance_obra', 'Operación', 'Registro de avances de obra', 'Actualización de cantidades ejecutadas o tiempo pactado por frente'),
+            ('op.supervision_cuadrillas', 'Operación', 'Supervisión de cuadrillas y frentes', 'Asignación diaria de personal en obra y seguimiento operativo'),
+            ('op.materiales', 'Operación', 'Control de materiales e inventario', 'Entregas, devoluciones y verificación de existencias en bodega'),
+            ('op.maquinaria', 'Operación', 'Control de maquinaria y equipos', 'Seguimiento de guadañas, motosierras, vehículos y mantenimientos'),
+            ('hr.soportes', 'Talento Humano', 'Carga de soportes documentales', 'Digitalización y cargue de incapacidades, permisos y cartas'),
+            ('hr.consolidado_corte', 'Talento Humano', 'Consolidación de novedades por corte', 'Recopilación de horas extra, vacaciones, reembolsos e ingresos'),
+            ('hr.nomina', 'Talento Humano', 'Liquidación y control de nómina', 'Cálculo de planillas, seguridad social y volantes de pago'),
+            ('hr.certificados', 'Talento Humano', 'Emisión de certificados y contratos', 'Generación de certificados laborales y documentación del empleado'),
+            ('sst.incapacidades', 'SST / HSE', 'Validación técnica de incapacidades', 'Revisión de soportes médicos y seguimiento de ausentismo SST'),
+            ('sst.inspecciones', 'SST / HSE', 'Inspecciones SST en campo', 'Evaluación de cumplimiento de seguridad y salud en obras'),
+            ('sst.novedades', 'SST / HSE', 'Gestión y cierre de novedades/incidentes', 'Investigación de incidentes, fallas y eventos viales u operativos'),
+            ('dir.vacaciones', 'Dirección', 'Aprobación de vacaciones y reemplazos', 'Validación de fechas, cartas y cobertura operativa en campo'),
+            ('dir.retiros', 'Dirección', 'Validación de renuncias y retiros', 'Autorización manual del proceso de retiro y paz y salvo'),
+            ('fin.contabilidad', 'Finanzas', 'Causación y cierre contable', 'Registro de comprobantes, partida doble y reportes financieros')
+        ON CONFLICT DO NOTHING
+    """)
+    db.execute("""
+        INSERT INTO accounting_accounts (code, name, account_type) VALUES
             ('111005', 'Bancos moneda nacional', 'asset'),
             ('143005', 'Inventario de materiales y suministros', 'asset'),
             ('220505', 'Proveedores nacionales / Cuentas por pagar', 'liability'),
@@ -216,6 +1112,7 @@ def apply_schema_extensions(db):
             ('510572', 'Aportes a cajas de compensación familiar', 'expense'),
             ('514525', 'Mantenimiento y reparaciones de maquinaria y equipo', 'expense'),
             ('613505', 'Costo de materiales consumidos en obra', 'cost')
+        ON CONFLICT DO NOTHING
     """)
 
 
@@ -229,13 +1126,32 @@ def init_db_command():
 @click.command("backup-db")
 @click.option("--destination", type=click.Path(file_okay=False, dir_okay=True), default=None)
 def backup_db_command(destination):
-    """Crea una copia consistente de SQLite usando el backup API."""
-    source_path = Path(current_app.config["DATABASE"])
+    """Crea una copia de respaldo consistente (pg_dump en PostgreSQL o backup API en SQLite)."""
+    uri = get_db_uri()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if is_postgres_uri(uri):
+        local_pg_dump = Path.home() / "PostgreSQL" / "pgsql" / "bin" / ("pg_dump.exe" if os.name == "nt" else "pg_dump")
+        pg_dump = shutil.which("pg_dump") or (str(local_pg_dump) if local_pg_dump.exists() else None)
+        if not pg_dump:
+            raise click.ClickException("No se encontró 'pg_dump' en el PATH para respaldar PostgreSQL.")
+        destination_dir = Path(destination) if destination else Path(current_app.instance_path) / "backups"
+        destination_dir.mkdir(parents=True, exist_ok=True)
+        backup_path = destination_dir / f"jardines_pg_{stamp}.sql"
+        result = subprocess.run(
+            [pg_dump, "--dbname", uri, "--format=plain", "--no-owner", "--no-privileges", "--file", str(backup_path)],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise click.ClickException(f"Error al ejecutar pg_dump: {result.stderr.strip()}")
+        click.echo(f"Backup PostgreSQL creado: {backup_path}")
+        return
+
+    source_path = Path(uri)
     if not source_path.exists():
         raise click.ClickException("La base de datos todavía no existe.")
     destination_dir = Path(destination) if destination else source_path.parent / "backups"
     destination_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup_path = destination_dir / f"{source_path.stem}_{stamp}.db"
     source = sqlite3.connect(source_path)
     target = sqlite3.connect(backup_path)
@@ -252,6 +1168,7 @@ def init_app(app):
     app.cli.add_command(init_db_command)
     app.cli.add_command(backup_db_command)
     from .notifications import check_notifications_command
+
     app.cli.add_command(check_notifications_command)
 
 
@@ -276,16 +1193,29 @@ def transaction():
     """Atomic application transaction; audit events can join the same transaction."""
     db = get_db()
     depth = g.get("transaction_depth", 0)
+    savepoint = f"sp_erp_{depth}"
     if depth == 0:
-        db.execute("BEGIN")
+        if db.backend == "sqlite":
+            db.execute("BEGIN")
+        else:
+            # psycopg con autocommit=False abre transacción implícita en el primer SQL;
+            # solo emitimos BEGIN si la conexión está IDLE.
+            if db.raw.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+                db.raw.execute("BEGIN")
+    else:
+        db.raw.execute(f"SAVEPOINT {savepoint}")
     g.transaction_depth = depth + 1
     try:
         yield db
         g.transaction_depth -= 1
         if depth == 0:
             db.commit()
+        else:
+            db.raw.execute(f"RELEASE SAVEPOINT {savepoint}")
     except Exception:
         g.transaction_depth = depth
         if depth == 0:
             db.rollback()
+        else:
+            db.raw.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
         raise

@@ -1,33 +1,82 @@
+from datetime import timedelta
+from decimal import Decimal
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 from flask import Flask, g, jsonify, render_template, request
+from flask.json.provider import DefaultJSONProvider
+from werkzeug.middleware.proxy_fix import ProxyFix
 
-from .db import init_app, init_db
-from .utils import csrf_token, validate_csrf
+from .db import init_app, init_db, is_postgres_uri, normalize_db_uri
+from .utils import audit_event, csrf_token, has_permission, validate_csrf
+
+
+class ErpJSONProvider(DefaultJSONProvider):
+    @staticmethod
+    def default(obj):
+        if isinstance(obj, Decimal):
+            return float(obj)
+        return DefaultJSONProvider.default(obj)
+
+
+DEFAULT_SECRET_KEY = "dev-change-me"
+PRODUCTION_ENVIRONMENTS = {"production", "prod"}
 
 
 def create_app(test_config=None):
     load_dotenv()
     app = Flask(__name__, instance_relative_config=True)
+    app.json = ErpJSONProvider(app)
+    supplied_config = test_config or {}
+    environment = str(
+        supplied_config.get("APP_ENV")
+        or os.getenv("APP_ENV")
+        or os.getenv("FLASK_ENV")
+        or "development"
+    ).strip().lower()
+    is_production = environment in PRODUCTION_ENVIRONMENTS
+    secret_key = str(
+        supplied_config.get("SECRET_KEY")
+        if "SECRET_KEY" in supplied_config
+        else os.getenv("SECRET_KEY", "")
+    ).strip()
+    if is_production and (not secret_key or secret_key == DEFAULT_SECRET_KEY):
+        raise RuntimeError("SECRET_KEY debe estar configurada con un valor seguro en producción.")
+    if not secret_key:
+        secret_key = DEFAULT_SECRET_KEY
+    default_db_uri = normalize_db_uri(
+        os.getenv("DATABASE_URL")
+        or os.getenv("DATABASE")
+        or str(Path(app.instance_path) / "jardines.db")
+    )
     app.config.from_mapping(
-        SECRET_KEY=os.getenv("SECRET_KEY", "dev-change-me"),
-        DATABASE=os.getenv("DATABASE", str(Path(app.instance_path) / "jardines.db")),
+        APP_ENV=environment,
+        SECRET_KEY=secret_key,
+        DATABASE_URL=os.getenv("DATABASE_URL", ""),
+        DATABASE=default_db_uri,
         TELEMETRY_API_KEY=os.getenv("TELEMETRY_API_KEY", ""),
-        DEBUG=os.getenv("FLASK_DEBUG", "0") == "1",
+        DEBUG=False if is_production else os.getenv("FLASK_DEBUG", "0") == "1",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
+        SESSION_COOKIE_SECURE=True if is_production else os.getenv("SESSION_COOKIE_SECURE", "0") == "1",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=int(os.getenv("SESSION_LIFETIME_HOURS", "8"))),
+        MAX_CONTENT_LENGTH=int(os.getenv("MAX_UPLOAD_MB", "25")) * 1024 * 1024,
     )
+    if os.getenv("TRUST_PROXY", "1") == "1":
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     if test_config:
         app.config.update(test_config)
+        if "DATABASE" in test_config and "DATABASE_URL" not in test_config:
+            app.config["DATABASE_URL"] = ""
 
-    # Los NULL de SQLite deben mostrarse como campos vacíos, nunca como el texto "None".
+    # Los NULL de la base de datos deben mostrarse como campos vacíos, nunca como el texto "None".
     app.jinja_env.finalize = lambda value: "" if value is None else value
 
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
-    Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
+    configured_uri = app.config.get("DATABASE_URL") or app.config.get("DATABASE")
+    if configured_uri and not is_postgres_uri(configured_uri):
+        Path(configured_uri).parent.mkdir(parents=True, exist_ok=True)
 
     init_app(app)
     with app.app_context():
@@ -40,27 +89,75 @@ def create_app(test_config=None):
             if request.endpoint in {"sst.receive_telemetry", "sst.receive_incident"}:
                 return None
             if not validate_csrf():
+                try:
+                    audit_event("csrf_rejected", "security", "requests", result="rejected", reason="Token CSRF inválido o ausente", metadata={"path": request.path, "method": request.method})
+                except Exception:
+                    pass
                 if request.is_json or request.path.startswith("/api/"):
                     return jsonify(error="CSRF token inválido"), 400
                 return render_template("error.html", code=400, message="La solicitud de seguridad no es válida."), 400
         return None
 
+    ROLE_LABELS = {
+        "admin": "Administrador",
+        "gerencia": "Gerencia",
+        "contabilidad": "Contabilidad",
+        "rrhh": "Recursos Humanos",
+        "asistente_administrativa": "Asistente Administrativo/a",
+        "coordinador_operativo": "Coordinador Operativo",
+        "supervisor_operaciones": "Supervisor de Operaciones",
+        "supervisor_sst": "Supervisor SST",
+        "sst": "SST / HSE",
+        "conductor": "Conductor",
+        "jardinero": "Operario de Campo",
+    }
+
     @app.context_processor
     def inject_helpers():
         def has_role(*roles):
             current = {row["name"] for row in g.get("user_roles", [])}
+            if "admin" in current:
+                return True
             if "operaciones" in roles:
-                if current.intersection({"supervisor_operaciones", "coordinador_operativo"}):
+                if current.intersection({"gerencia", "supervisor_operaciones", "coordinador_operativo"}):
                     current.add("operaciones")
             if "sst" in roles:
                 if current.intersection({"supervisor_sst"}):
                     current.add("sst")
-            return bool(current.intersection(roles)) or "admin" in current
+            return bool(current.intersection(roles))
+
+        user_role_names = [row["name"] for row in g.get("user_roles", [])]
+        primary_label = "Usuario del sistema"
+        primary_key = None
+        for key in ROLE_LABELS:
+            if key in user_role_names:
+                primary_key = key
+                primary_label = ROLE_LABELS[key]
+                break
+
+        if primary_key == "asistente_administrativa" and g.get("user"):
+            from .db import fetch_one as _fetch_one
+            emp_row = None
+            if g.user["employee_id"]:
+                emp_row = _fetch_one("SELECT sex FROM employees WHERE id = %s AND deleted_at IS NULL", (g.user["employee_id"],))
+            elif g.user["username"]:
+                emp_row = _fetch_one("SELECT sex FROM employees WHERE identification_number = %s AND deleted_at IS NULL", (g.user["username"],))
+            emp_sex = (emp_row["sex"] or "").strip().upper() if emp_row and "sex" in emp_row.keys() else ""
+            if emp_sex == "M":
+                primary_label = "Asistente Administrativo"
+            elif emp_sex == "F":
+                primary_label = "Asistente Administrativa"
+            else:
+                primary_label = "Asistente Administrativo/a"
+
+        from .notifications import get_unread_notifications_count
         return {
             "csrf_token": csrf_token,
-            "is_admin": bool(g.get("user") and any(row["name"] == "admin" for row in g.get("user_roles", []))),
+            "is_admin": bool(g.get("user") and "admin" in user_role_names),
+            "primary_role_label": primary_label,
             "has_role": has_role,
-            "unread_notifications_count": __import__("app.notifications", fromlist=["get_unread_notifications_count"]).get_unread_notifications_count() if g.get("user") else 0,
+            "has_permission": has_permission,
+            "unread_notifications_count": get_unread_notifications_count() if g.get("user") else 0,
         }
 
     from .auth import bp as auth_bp, register_cli
@@ -72,8 +169,10 @@ def create_app(test_config=None):
     from .resources import bp as resources_bp
     from .sst import bp as sst_bp
     from .api import bp as api_bp
+    from .documents import bp as documents_bp
     from .accounting import bp as accounting_bp
     from .notifications import bp as notifications_bp
+    from .attendance import bp as attendance_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
@@ -84,9 +183,25 @@ def create_app(test_config=None):
     app.register_blueprint(resources_bp)
     app.register_blueprint(sst_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(documents_bp)
     app.register_blueprint(accounting_bp)
     app.register_blueprint(notifications_bp)
+    app.register_blueprint(attendance_bp)
     register_cli(app)
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        is_https = request.is_secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        if is_https:
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if request.endpoint != "static" and g.get("user"):
+            response.headers.setdefault("Cache-Control", "no-store, max-age=0")
+            response.headers.setdefault("Pragma", "no-cache")
+        return response
 
     @app.errorhandler(404)
     def not_found(_error):
@@ -95,5 +210,9 @@ def create_app(test_config=None):
     @app.errorhandler(403)
     def forbidden(_error):
         return render_template("error.html", code=403, message="No tienes permisos para realizar esta acción."), 403
+
+    @app.errorhandler(413)
+    def request_too_large(_error):
+        return render_template("error.html", code=413, message="El archivo supera el tamaño máximo permitido (25 MB)."), 413
 
     return app

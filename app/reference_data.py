@@ -53,11 +53,14 @@ ITEMS = {
 
 def seed_reference_data(db):
     for code, (name, description) in CATALOGS.items():
-        db.execute("INSERT OR IGNORE INTO reference_catalogs(code, name, description) VALUES (?, ?, ?)", (code, name, description))
+        db.execute(
+            "INSERT INTO reference_catalogs(code, name, description) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+            (code, name, description),
+        )
     for catalog_code, items in ITEMS.items():
         for sort_order, (code, name) in enumerate(items, start=1):
             db.execute(
-                "INSERT OR IGNORE INTO reference_items(catalog_code, code, name, metadata_json, sort_order) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO reference_items(catalog_code, code, name, metadata_json, sort_order) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 (catalog_code, code, name, json.dumps({"source": "catálogo inicial editable"}, ensure_ascii=False), sort_order),
             )
     db.execute("""

@@ -1,47 +1,38 @@
 import csv
+import html
 import json
 from datetime import date, datetime, timezone
-from io import StringIO
+from io import BytesIO, StringIO
 
-from flask import Blueprint, Response, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, Response, flash, g, jsonify, redirect, render_template, request, send_file, url_for
 
-from .db import execute, fetch_all, fetch_one
+from .db import execute, fetch_all, fetch_one, transaction
 from .notifications import create_notification
-from .utils import login_required, roles_required
+from .utils import audit_event, login_required, permission_required, roles_required
 
 bp = Blueprint("accounting", __name__, url_prefix="/contabilidad")
 
-ACCOUNTING_ROLES = ("admin", "gerencia", "rrhh", "asistente_administrativa", "coordinador_operativo")
+ACCOUNTING_ROLES = ("admin", "gerencia", "contabilidad")
 
 
-def _log_audit(action, entity_type, entity_id=None, metadata=None):
-    user = g.get("user")
-    execute(
-        "INSERT INTO audit_log (user_id, action, entity_type, entity_id, metadata_json) VALUES (?, ?, ?, ?, ?)",
-        (
-            user["id"] if user else None,
-            action,
-            entity_type,
-            entity_id,
-            json.dumps(metadata, ensure_ascii=False, default=str) if metadata is not None else None,
-        ),
-    )
+def _log_audit(action, entity_type, entity_id=None, metadata=None, result="success"):
+    audit_event(action, "accounting", entity_type, entity_id, result=result, metadata=metadata)
 
 
 def _next_entry_number(prefix, entry_date):
     compact_date = (entry_date or date.today().isoformat()).replace("-", "")[:6]
     pattern = f"{prefix}-{compact_date}-%"
-    row = fetch_one("SELECT COUNT(*) AS total FROM accounting_entries WHERE entry_number LIKE ?", (pattern,))
+    row = fetch_one("SELECT COUNT(*) AS total FROM accounting_entries WHERE entry_number LIKE %s", (pattern,))
     seq = int(row["total"] if row else 0) + 1
     while True:
         candidate = f"{prefix}-{compact_date}-{seq:04d}"
-        if fetch_one("SELECT 1 FROM accounting_entries WHERE entry_number = ?", (candidate,)) is None:
+        if fetch_one("SELECT 1 FROM accounting_entries WHERE entry_number = %s", (candidate,)) is None:
             return candidate
         seq += 1
 
 
 def _account_by_code(code):
-    return fetch_one("SELECT id, code, name FROM accounting_accounts WHERE code = ?", (code,))
+    return fetch_one("SELECT id, code, name FROM accounting_accounts WHERE code = %s", (code,))
 
 
 def _create_entry_with_lines(entry_date, source_module, source_id, description, lines, *, project_id=None, prefix="MAN"):
@@ -73,7 +64,8 @@ def _create_entry_with_lines(entry_date, source_module, source_id, description, 
         """
         INSERT INTO accounting_entries
         (entry_number, entry_date, source_module, source_id, description, project_id, status, total_debit, total_credit, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, 'draft', %s, %s, %s)
+        RETURNING id
         """,
         (
             entry_number,
@@ -92,7 +84,7 @@ def _create_entry_with_lines(entry_date, source_module, source_id, description, 
             """
             INSERT INTO accounting_entry_lines
             (entry_id, account_id, account_code, account_name, description, third_party_name, third_party_id, debit, credit)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 entry_id,
@@ -118,10 +110,10 @@ def index():
     clauses = ["1=1"]
     args = []
     if status_filter:
-        clauses.append("ae.status = ?")
+        clauses.append("ae.status = %s")
         args.append(status_filter)
     if module_filter:
-        clauses.append("ae.source_module = ?")
+        clauses.append("ae.source_module = %s")
         args.append(module_filter)
     entries = fetch_all(
         f"""
@@ -202,7 +194,8 @@ def accounts_list():
 
 @bp.post("/cuentas/nueva")
 @login_required
-@roles_required("admin", "gerencia", "coordinador_operativo")
+@roles_required("admin", "gerencia", "contabilidad")
+@permission_required("accounting.create")
 def account_create():
     code = request.form.get("code", "").strip()
     name = request.form.get("name", "").strip()
@@ -212,7 +205,7 @@ def account_create():
         return redirect(url_for("accounting.accounts_list"))
     try:
         account_id = execute(
-            "INSERT INTO accounting_accounts (code, name, account_type) VALUES (?, ?, ?)",
+            "INSERT INTO accounting_accounts (code, name, account_type) VALUES (%s, %s, %s) RETURNING id",
             (code, name, account_type),
         ).lastrowid
         _log_audit("create", "accounting_accounts", account_id, {"code": code, "name": name, "account_type": account_type})
@@ -257,10 +250,11 @@ def entry_create():
             flash("Debes indicar una descripción y al menos una línea contable.", "danger")
             return render_template("accounting/entry_form.html", accounts=accounts, projects=projects, today=date.today().isoformat())
         try:
-            entry_id, entry_number, total_debit, total_credit = _create_entry_with_lines(
-                entry_date, "manual", None, description, lines, project_id=project_id, prefix="MAN"
-            )
-            _log_audit("create", "accounting_entries", entry_id, {"entry_number": entry_number, "total_debit": total_debit, "total_credit": total_credit})
+            with transaction():
+                entry_id, entry_number, total_debit, total_credit = _create_entry_with_lines(
+                    entry_date, "manual", None, description, lines, project_id=project_id, prefix="MAN"
+                )
+                _log_audit("create", "accounting_entries", entry_id, {"entry_number": entry_number, "total_debit": total_debit, "total_credit": total_credit})
             flash(f"Comprobante {entry_number} guardado en borrador.", "success")
             return redirect(url_for("accounting.entry_detail", entry_id=entry_id))
         except ValueError as error:
@@ -280,13 +274,13 @@ def entry_detail(entry_id):
         LEFT JOIN projects p ON p.id = ae.project_id
         LEFT JOIN users cu ON cu.id = ae.created_by
         LEFT JOIN users pu ON pu.id = ae.posted_by
-        WHERE ae.id = ?
+        WHERE ae.id = %s
         """,
         (entry_id,),
     )
     if entry is None:
         return render_template("error.html", code=404, message="Comprobante contable no encontrado."), 404
-    lines = fetch_all("SELECT * FROM accounting_entry_lines WHERE entry_id = ? ORDER BY id", (entry_id,))
+    lines = fetch_all("SELECT * FROM accounting_entry_lines WHERE entry_id = %s ORDER BY id", (entry_id,))
     is_balanced = round(float(entry["total_debit"] or 0), 2) == round(float(entry["total_credit"] or 0), 2) and float(entry["total_debit"] or 0) > 0
     return render_template("accounting/entry_detail.html", entry=entry, lines=lines, is_balanced=is_balanced)
 
@@ -294,8 +288,9 @@ def entry_detail(entry_id):
 @bp.post("/asientos/<int:entry_id>/contabilizar")
 @login_required
 @roles_required(*ACCOUNTING_ROLES)
+@permission_required("accounting.post")
 def entry_post(entry_id):
-    entry = fetch_one("SELECT * FROM accounting_entries WHERE id = ?", (entry_id,))
+    entry = fetch_one("SELECT * FROM accounting_entries WHERE id = %s", (entry_id,))
     if entry is None:
         return render_template("error.html", code=404, message="Comprobante contable no encontrado."), 404
     if entry["status"] != "draft":
@@ -308,27 +303,30 @@ def entry_post(entry_id):
         flash("No se puede contabilizar: la suma de débitos y créditos debe ser igual y mayor a cero.", "danger")
         return redirect(url_for("accounting.entry_detail", entry_id=entry_id))
     now_iso = datetime.now(timezone.utc).isoformat()
-    execute(
-        "UPDATE accounting_entries SET status = 'posted', posted_by = ?, posted_at = ? WHERE id = ?",
-        (g.user["id"], now_iso, entry_id),
-    )
-    _log_audit("post", "accounting_entries", entry_id, {"status": "posted", "posted_at": now_iso})
+    with transaction():
+        execute(
+            "UPDATE accounting_entries SET status = 'posted', posted_by = %s, posted_at = %s WHERE id = %s",
+            (g.user["id"], now_iso, entry_id),
+        )
+        _log_audit("post", "accounting_entries", entry_id, {"status": "posted", "posted_at": now_iso})
     flash(f"Comprobante {entry['entry_number']} contabilizado correctamente.", "success")
     return redirect(url_for("accounting.entry_detail", entry_id=entry_id))
 
 
 @bp.post("/asientos/<int:entry_id>/anular")
 @login_required
-@roles_required("admin", "gerencia", "coordinador_operativo")
+@roles_required("admin", "gerencia", "contabilidad")
+@permission_required("accounting.void")
 def entry_void(entry_id):
-    entry = fetch_one("SELECT * FROM accounting_entries WHERE id = ?", (entry_id,))
+    entry = fetch_one("SELECT * FROM accounting_entries WHERE id = %s", (entry_id,))
     if entry is None:
         return render_template("error.html", code=404, message="Comprobante contable no encontrado."), 404
     if entry["status"] == "void":
         flash("El comprobante ya se encuentra anulado.", "info")
         return redirect(url_for("accounting.entry_detail", entry_id=entry_id))
-    execute("UPDATE accounting_entries SET status = 'void' WHERE id = ?", (entry_id,))
-    _log_audit("void", "accounting_entries", entry_id, {"previous_status": entry["status"]})
+    with transaction():
+        execute("UPDATE accounting_entries SET status = 'void' WHERE id = %s", (entry_id,))
+        _log_audit("void", "accounting_entries", entry_id, {"previous_status": entry["status"]})
     flash(f"Comprobante {entry['entry_number']} anulado.", "warning")
     return redirect(url_for("accounting.entry_detail", entry_id=entry_id))
 
@@ -336,15 +334,16 @@ def entry_void(entry_id):
 @bp.post("/generar-nomina/<int:period_id>")
 @login_required
 @roles_required(*ACCOUNTING_ROLES)
+@permission_required("accounting.create")
 def generate_from_payroll(period_id):
-    period = fetch_one("SELECT * FROM payroll_periods WHERE id = ?", (period_id,))
+    period = fetch_one("SELECT * FROM payroll_periods WHERE id = %s", (period_id,))
     if period is None:
         return render_template("error.html", code=404, message="Periodo de nómina no encontrado."), 404
     if period["status"] not in {"calculated", "paid", "closed"}:
         flash("Calcula la nómina antes de generar el comprobante contable.", "warning")
         return redirect(url_for("hr.payroll_detail", period_id=period_id))
     existing = fetch_one(
-        "SELECT id, entry_number FROM accounting_entries WHERE source_module = 'payroll' AND source_id = ? AND status != 'void'",
+        "SELECT id, entry_number FROM accounting_entries WHERE source_module = 'payroll' AND source_id = %s AND status != 'void'",
         (period_id,),
     )
     if existing is not None:
@@ -356,7 +355,7 @@ def generate_from_payroll(period_id):
         SELECT COALESCE(SUM(gross_amount), 0) AS gross,
                COALESCE(SUM(deductions), 0) AS deductions,
                COALESCE(SUM(net_amount), 0) AS net
-        FROM payroll_items WHERE payroll_period_id = ?
+        FROM payroll_items WHERE payroll_period_id = %s
         """,
         (period_id,),
     )
@@ -366,7 +365,7 @@ def generate_from_payroll(period_id):
                COALESCE(SUM(pension_amount), 0) AS pension,
                COALESCE(SUM(arl_amount), 0) AS arl,
                COALESCE(SUM(caja_amount), 0) AS caja
-        FROM social_security_contributions WHERE period_start = ? AND period_end = ?
+        FROM social_security_contributions WHERE period_start = %s AND period_end = %s
         """,
         (period["period_start"], period["period_end"]),
     )
@@ -395,17 +394,18 @@ def generate_from_payroll(period_id):
         lines.append({"account_code": "510506", "description": "Ajuste neto mayor que devengado", "debit": round(net - gross, 2), "credit": 0})
 
     try:
-        entry_date = period["payment_date"] or period["period_end"]
-        entry_id, entry_number, total_debit, total_credit = _create_entry_with_lines(
-            entry_date,
-            "payroll",
-            period_id,
-            f"Causación nómina {period['period_start']} → {period['period_end']}",
-            lines,
-            prefix="NOM",
-        )
-        _log_audit("generate_from_payroll", "accounting_entries", entry_id, {"entry_number": entry_number, "period_id": period_id, "total_debit": total_debit, "total_credit": total_credit})
-        create_notification(
+        with transaction():
+            entry_date = period["payment_date"] or period["period_end"]
+            entry_id, entry_number, total_debit, total_credit = _create_entry_with_lines(
+                entry_date,
+                "payroll",
+                period_id,
+                f"Causación nómina {period['period_start']} → {period['period_end']}",
+                lines,
+                prefix="NOM",
+            )
+            _log_audit("generate_from_payroll", "accounting_entries", entry_id, {"entry_number": entry_number, "period_id": period_id, "total_debit": total_debit, "total_credit": total_credit})
+            create_notification(
             "accounting",
             f"Comprobante de nómina generado: {entry_number}",
             f"Se generó el borrador contable para el período {period['period_start']} → {period['period_end']} por ${total_debit:,.0f}.",
@@ -414,8 +414,8 @@ def generate_from_payroll(period_id):
             link_url=url_for("accounting.entry_detail", entry_id=entry_id),
             entity_type="accounting_entries",
             entity_id=entry_id,
-            dedupe_key=f"accounting_entry_created:{entry_id}",
-        )
+                dedupe_key=f"accounting_entry_created:{entry_id}",
+            )
         flash(f"Comprobante contable {entry_number} generado desde la nómina.", "success")
         return redirect(url_for("accounting.entry_detail", entry_id=entry_id))
     except ValueError as error:
@@ -426,7 +426,13 @@ def generate_from_payroll(period_id):
 @bp.post("/generar-operacion")
 @login_required
 @roles_required(*ACCOUNTING_ROLES)
+@permission_required("accounting.create")
 def generate_operational_entries():
+    with transaction():
+        return _generate_operational_entries_impl()
+
+
+def _generate_operational_entries_impl():
     created_entries = 0
     movements = fetch_all(
         """
@@ -506,7 +512,7 @@ def generate_operational_entries():
 
 
 def _build_csv_response(entry_ids):
-    placeholders = ", ".join("?" for _ in entry_ids)
+    placeholders = ", ".join("%s" for _ in entry_ids)
     rows = fetch_all(
         f"""
         SELECT ae.id AS entry_id, ae.entry_number, ae.entry_date, ae.source_module, ae.status,
@@ -545,11 +551,12 @@ def _build_csv_response(entry_ids):
             ]
         )
     now_iso = datetime.now(timezone.utc).isoformat()
-    execute(
-        f"UPDATE accounting_entries SET status = 'exported', exported_at = ? WHERE id IN ({placeholders}) AND status = 'posted'",
-        [now_iso, *entry_ids],
-    )
-    _log_audit("export_csv", "accounting_entries", metadata={"entry_ids": entry_ids, "rows": len(rows)})
+    with transaction():
+        execute(
+            f"UPDATE accounting_entries SET status = 'exported', exported_at = %s WHERE id IN ({placeholders}) AND status = 'posted'",
+            [now_iso, *entry_ids],
+        )
+        _log_audit("export_csv", "accounting_entries", metadata={"entry_ids": entry_ids, "rows": len(rows)})
     response = Response(output.getvalue(), mimetype="text/csv; charset=utf-8")
     response.headers["Content-Disposition"] = "attachment; filename=comprobantes_contables.csv"
     return response
@@ -558,6 +565,7 @@ def _build_csv_response(entry_ids):
 @bp.get("/asientos/exportar.csv")
 @login_required
 @roles_required(*ACCOUNTING_ROLES)
+@permission_required("accounting.export")
 def export_all_csv():
     rows = fetch_all("SELECT id FROM accounting_entries WHERE status IN ('posted', 'exported') ORDER BY entry_date, id")
     if not rows:
@@ -569,8 +577,435 @@ def export_all_csv():
 @bp.get("/asientos/<int:entry_id>/exportar.csv")
 @login_required
 @roles_required(*ACCOUNTING_ROLES)
+@permission_required("accounting.export")
 def export_entry_csv(entry_id):
-    entry = fetch_one("SELECT id FROM accounting_entries WHERE id = ?", (entry_id,))
+    entry = fetch_one("SELECT id FROM accounting_entries WHERE id = %s", (entry_id,))
     if entry is None:
         return render_template("error.html", code=404, message="Comprobante contable no encontrado."), 404
     return _build_csv_response([entry_id])
+
+
+def _report_filters_and_data():
+    desde = request.args.get("desde", "").strip()
+    hasta = request.args.get("hasta", "").strip()
+    project_id = request.args.get("project_id", "").strip()
+    tercero = request.args.get("tercero", "").strip()
+    cuenta = request.args.get("cuenta", "").strip()
+
+    clauses = ["ae.status != 'void'"]
+    args = []
+    if desde:
+        clauses.append("ae.entry_date >= %s")
+        args.append(desde)
+    if hasta:
+        clauses.append("ae.entry_date <= %s")
+        args.append(hasta)
+    if project_id and project_id.isdigit():
+        clauses.append("ae.project_id = %s")
+        args.append(int(project_id))
+    if tercero:
+        clauses.append("(COALESCE(ael.third_party_name, '') ILIKE %s OR COALESCE(ael.third_party_id, '') ILIKE %s)")
+        args.extend([f"%{tercero}%", f"%{tercero}%"])
+    if cuenta:
+        clauses.append("ael.account_code LIKE %s")
+        args.append(f"{cuenta}%")
+
+    where_sql = " AND ".join(clauses)
+    by_account = fetch_all(
+        f"""
+        SELECT ael.account_code, ael.account_name,
+               ROUND(COALESCE(SUM(ael.debit), 0), 2) AS debit,
+               ROUND(COALESCE(SUM(ael.credit), 0), 2) AS credit
+        FROM accounting_entry_lines ael
+        JOIN accounting_entries ae ON ae.id = ael.entry_id
+        WHERE {where_sql}
+        GROUP BY ael.account_code, ael.account_name
+        ORDER BY ael.account_code
+        """,
+        args,
+    )
+    by_project = fetch_all(
+        f"""
+        SELECT COALESCE(p.code || ' · ' || p.name, 'General / Sin proyecto') AS project_label,
+               COUNT(DISTINCT ae.id) AS entry_count,
+               ROUND(COALESCE(SUM(ael.debit), 0), 2) AS debit,
+               ROUND(COALESCE(SUM(ael.credit), 0), 2) AS credit
+        FROM accounting_entry_lines ael
+        JOIN accounting_entries ae ON ae.id = ael.entry_id
+        LEFT JOIN projects p ON p.id = ae.project_id
+        WHERE {where_sql}
+        GROUP BY COALESCE(p.id, 0), COALESCE(p.code || ' · ' || p.name, 'General / Sin proyecto')
+        ORDER BY debit DESC
+        """,
+        args,
+    )
+    by_third_party = fetch_all(
+        f"""
+        SELECT COALESCE(NULLIF(ael.third_party_name, ''), 'Sin tercero') AS third_party_name,
+               COALESCE(ael.third_party_id, '') AS third_party_id,
+               ROUND(COALESCE(SUM(ael.debit), 0), 2) AS debit,
+               ROUND(COALESCE(SUM(ael.credit), 0), 2) AS credit
+        FROM accounting_entry_lines ael
+        JOIN accounting_entries ae ON ae.id = ael.entry_id
+        WHERE {where_sql}
+        GROUP BY COALESCE(NULLIF(ael.third_party_name, ''), 'Sin tercero'), COALESCE(ael.third_party_id, '')
+        ORDER BY debit DESC
+        """,
+        args,
+    )
+    detail_rows = fetch_all(
+        f"""
+        SELECT ae.entry_number, ae.entry_date, ae.source_module, ae.status,
+               COALESCE(p.code, '') AS project_code,
+               ael.account_code, ael.account_name, ael.third_party_name, ael.third_party_id,
+               ael.description, ael.debit, ael.credit
+        FROM accounting_entry_lines ael
+        JOIN accounting_entries ae ON ae.id = ael.entry_id
+        LEFT JOIN projects p ON p.id = ae.project_id
+        WHERE {where_sql}
+        ORDER BY ae.entry_date DESC, ae.id DESC, ael.id ASC
+        """,
+        args,
+    )
+    totals = {
+        "debit": round(sum(float(r["debit"] or 0) for r in by_account), 2),
+        "credit": round(sum(float(r["credit"] or 0) for r in by_account), 2),
+    }
+    filters = {"desde": desde, "hasta": hasta, "project_id": project_id, "tercero": tercero, "cuenta": cuenta}
+    return filters, by_account, by_project, by_third_party, detail_rows, totals
+
+
+@bp.get("/reportes")
+@login_required
+@roles_required(*ACCOUNTING_ROLES)
+def reports():
+    filters, by_account, by_project, by_third_party, _, totals = _report_filters_and_data()
+    projects = fetch_all("SELECT id, code, name FROM projects WHERE deleted_at IS NULL ORDER BY code")
+    return render_template(
+        "accounting/reports.html",
+        filters=filters,
+        projects=projects,
+        by_account=by_account,
+        by_project=by_project,
+        by_third_party=by_third_party,
+        totals=totals,
+    )
+
+
+@bp.get("/reportes/exportar.csv")
+@login_required
+@roles_required(*ACCOUNTING_ROLES)
+@permission_required("accounting.export")
+def reports_export_csv():
+    tipo = request.args.get("tipo", "detalle").strip()
+    _, by_account, by_project, by_third_party, detail_rows, _ = _report_filters_and_data()
+    output = StringIO()
+    output.write("\ufeff")
+    writer = csv.writer(output)
+    if tipo == "centros_costo":
+        writer.writerow(["Centro_Costo", "Comprobantes", "Debito", "Credito"])
+        for r in by_project:
+            writer.writerow([r["project_label"], r["entry_count"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}"])
+        filename = "reporte_centros_costo.csv"
+    elif tipo == "terceros":
+        writer.writerow(["Tercero", "Identificacion", "Debito", "Credito"])
+        for r in by_third_party:
+            writer.writerow([r["third_party_name"], r["third_party_id"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}"])
+        filename = "reporte_terceros.csv"
+    elif tipo == "cuentas":
+        writer.writerow(["Cuenta", "Nombre_Cuenta", "Debito", "Credito", "Saldo_Neto"])
+        for r in by_account:
+            neto = float(r["debit"]) - float(r["credit"])
+            writer.writerow([r["account_code"], r["account_name"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}", f"{neto:.2f}"])
+        filename = "reporte_cuentas_puc.csv"
+    else:
+        writer.writerow(["Comprobante", "Fecha", "Modulo", "Centro_Costo", "Cuenta", "Nombre_Cuenta", "Tercero", "Identificacion", "Descripcion", "Debito", "Credito", "Estado"])
+        for r in detail_rows:
+            writer.writerow([
+                r["entry_number"], r["entry_date"], r["source_module"], r["project_code"],
+                r["account_code"], r["account_name"], r["third_party_name"] or "", r["third_party_id"] or "",
+                r["description"] or "", f"{float(r['debit'] or 0):.2f}", f"{float(r['credit'] or 0):.2f}", r["status"],
+            ])
+        filename = "reporte_contable_detalle.csv"
+    _log_audit("export_report_csv", "accounting_entries", metadata={"tipo": tipo})
+    response = Response(output.getvalue(), mimetype="text/csv; charset=utf-8")
+    response.headers["Content-Disposition"] = f"attachment; filename={filename}"
+    return response
+
+
+@bp.get("/reportes/pdf")
+@login_required
+@roles_required(*ACCOUNTING_ROLES)
+def reports_pdf():
+    try:
+        from reportlab.platypus import Paragraph, Spacer
+        from .pdf_theme import (
+            build_corporate_table,
+            build_kpi_row,
+            build_metadata_grid,
+            build_signature_row,
+            build_title_banner,
+            fmt_cop,
+            fmt_doc_id,
+            get_corporate_styles,
+            render_corporate_pdf,
+        )
+    except ImportError:
+        return jsonify(error="Instala la dependencia reportlab para generar PDF"), 503
+
+    filters, by_account, by_project, by_third_party, _, totals = _report_filters_and_data()
+    styles = get_corporate_styles()
+    diff = round(float(totals["debit"] or 0) - float(totals["credit"] or 0), 2)
+    is_balanced = abs(diff) < 0.01
+
+    story = []
+    story.extend(
+        build_title_banner(
+            "Finanzas y Contabilidad",
+            "Informe Contable Consolidado (PUC, Centros de Costo y Terceros)",
+            "Resumen financiero de movimientos contables activos registrados en el libro diario.",
+            badge_text="BALANCE CUADRADO" if is_balanced else "REVISAR DIFERENCIA",
+            badge_tone="success" if is_balanced else "warning",
+        )
+    )
+    story.append(Spacer(1, 8))
+    story.append(
+        build_metadata_grid(
+            [
+                ("Rango de fechas", f"{filters['desde'] or 'Inicio histórico'} → {filters['hasta'] or date.today().isoformat()}"),
+                ("Filtro cuenta PUC", filters["cuenta"] or "Todas las cuentas"),
+                ("Filtro tercero", filters["tercero"] or "Todos los terceros"),
+                ("Proyecto / C. Costo", f"ID #{filters['project_id']}" if filters["project_id"] else "Consolidado general"),
+            ],
+            cols=4,
+        )
+    )
+    story.append(Spacer(1, 10))
+    story.append(
+        build_kpi_row(
+            [
+                {"label": "Total débitos", "value": fmt_cop(totals["debit"], 2), "note": "Movimientos débito acumulados", "tone": "primary"},
+                {"label": "Total créditos", "value": fmt_cop(totals["credit"], 2), "note": "Movimientos crédito acumulados", "tone": "accent"},
+                {"label": "Diferencia neta", "value": fmt_cop(diff, 2), "note": "Partida doble verificada" if is_balanced else "Requiere revisión", "tone": "primary" if is_balanced else "danger"},
+                {"label": "Cuentas PUC activas", "value": str(len(by_account)), "note": f"{len(by_project)} centros de costo", "tone": "accent"},
+            ]
+        )
+    )
+
+    story.append(Paragraph("1. Balance de Movimientos por Cuenta PUC", styles["Section"]))
+    acc_rows = []
+    for r in by_account:
+        neto = float(r["debit"] or 0) - float(r["credit"] or 0)
+        acc_rows.append(
+            [
+                Paragraph(html.escape(r["account_code"] or ""), styles["CellBold"]),
+                Paragraph(html.escape(r["account_name"] or ""), styles["Cell"]),
+                fmt_cop(r["debit"], 2),
+                fmt_cop(r["credit"], 2),
+                fmt_cop(neto, 2),
+            ]
+        )
+    has_acc_totals = bool(acc_rows)
+    if has_acc_totals:
+        acc_rows.append(["", "SUMAS TOTALES PUC", fmt_cop(totals["debit"], 2), fmt_cop(totals["credit"], 2), fmt_cop(diff, 2)])
+    else:
+        acc_rows.append(["—", "Sin movimientos contables en el período filtrado", "$0,00", "$0,00", "$0,00"])
+    story.append(
+        build_corporate_table(
+            ["Cuenta", "Denominación Contable (PUC)", "Débito", "Crédito", "Saldo Neto"],
+            acc_rows,
+            col_widths=[64, 216, 88, 88, 88],
+            right_cols=(2, 3, 4),
+            total_row=has_acc_totals,
+        )
+    )
+
+    story.append(Paragraph("2. Ejecución Contable por Centro de Costo (Proyecto)", styles["Section"]))
+    proj_rows = [
+        [
+            Paragraph(html.escape(r["project_label"] or ""), styles["Cell"]),
+            str(r["entry_count"]),
+            fmt_cop(r["debit"], 2),
+            fmt_cop(r["credit"], 2),
+        ]
+        for r in by_project
+    ] or [["Sin movimientos asociados a centros de costo", "0", "$0,00", "$0,00"]]
+    story.append(
+        build_corporate_table(
+            ["Centro de Costo / Proyecto", "Comprobantes", "Débito", "Crédito"],
+            proj_rows,
+            col_widths=[274, 80, 95, 95],
+            center_cols=(1,),
+            right_cols=(2, 3),
+        )
+    )
+
+    story.append(Paragraph("3. Relación Consolidada por Tercero (Top 30)", styles["Section"]))
+    tp_rows = [
+        [
+            Paragraph(html.escape(r["third_party_name"] or ""), styles["Cell"]),
+            fmt_doc_id(r["third_party_id"]) if r["third_party_id"] else "—",
+            fmt_cop(r["debit"], 2),
+            fmt_cop(r["credit"], 2),
+        ]
+        for r in by_third_party[:30]
+    ] or [["Sin terceros registrados en los criterios actuales", "—", "$0,00", "$0,00"]]
+    story.append(
+        build_corporate_table(
+            ["Tercero / Razón Social", "NIT / Documento", "Débito", "Crédito"],
+            tp_rows,
+            col_widths=[244, 110, 95, 95],
+            right_cols=(2, 3),
+        )
+    )
+
+    story.append(
+        build_signature_row(
+            [
+                {"name": g.user["full_name"] if g.get("user") else "Contabilidad", "role": "Generado y Revisado · Contabilidad"},
+                {"name": "Gerencia General", "role": "Visto Bueno y Aprobación"},
+            ]
+        )
+    )
+
+    buffer = render_corporate_pdf(
+        story,
+        doc_code=f"FIN-PUC-{date.today().strftime('%Y%m%d')}",
+        doc_category="INFORME CONTABLE",
+        title="Informe Contable Consolidado - Jardines de la Costa S.A.S.",
+        issued_by=g.user["full_name"] if g.get("user") else None,
+    )
+    _log_audit("export_report_pdf", "accounting_entries", metadata=filters)
+    return send_file(buffer, mimetype="application/pdf", as_attachment=True, download_name="reporte_contable_jdc.pdf")
+
+
+@bp.get("/asientos/<int:entry_id>/pdf")
+@login_required
+@roles_required(*ACCOUNTING_ROLES)
+def entry_pdf(entry_id):
+    try:
+        from reportlab.platypus import Paragraph, Spacer
+        from .pdf_theme import (
+            build_corporate_table,
+            build_metadata_grid,
+            build_signature_row,
+            build_title_banner,
+            fmt_cop,
+            fmt_date_es,
+            fmt_doc_id,
+            get_corporate_styles,
+            render_corporate_pdf,
+        )
+    except ImportError:
+        return jsonify(error="Instala la dependencia reportlab para generar PDF"), 503
+
+    entry = fetch_one(
+        """
+        SELECT ae.*, p.code AS project_code, p.name AS project_name,
+               cu.full_name AS creator_name, pu.full_name AS poster_name
+        FROM accounting_entries ae
+        LEFT JOIN projects p ON p.id = ae.project_id
+        LEFT JOIN users cu ON cu.id = ae.created_by
+        LEFT JOIN users pu ON pu.id = ae.posted_by
+        WHERE ae.id = %s
+        """,
+        (entry_id,),
+    )
+    if entry is None:
+        return render_template("error.html", code=404, message="Comprobante contable no encontrado."), 404
+    lines = fetch_all("SELECT * FROM accounting_entry_lines WHERE entry_id = %s ORDER BY id", (entry_id,))
+
+    status_map = {
+        "draft": ("BORRADOR", "warning"),
+        "posted": ("CONTABILIZADO", "success"),
+        "exported": ("EXPORTADO", "info"),
+        "void": ("ANULADO", "danger"),
+    }
+    module_labels = {
+        "payroll": "Nómina y Seguridad Social",
+        "inventory": "Inventario y Abastecimiento",
+        "maintenance": "Mantenimiento de Maquinaria",
+        "manual": "Comprobante Manual de Diario",
+    }
+    badge_text, badge_tone = status_map.get(entry["status"], (str(entry["status"]).upper(), "neutral"))
+    styles = get_corporate_styles()
+    cc_label = f"{entry['project_code']} · {entry['project_name']}" if entry["project_code"] else "Administración / General"
+
+    story = []
+    story.extend(
+        build_title_banner(
+            "Soporte Contable de Diario",
+            f"Comprobante de Contabilidad N° {entry['entry_number']}",
+            f"Concepto: {entry['description']}",
+            badge_text=badge_text,
+            badge_tone=badge_tone,
+        )
+    )
+    story.append(Spacer(1, 8))
+    story.append(
+        build_metadata_grid(
+            [
+                ("Fecha contable", fmt_date_es(entry["entry_date"])),
+                ("Módulo origen", module_labels.get(entry["source_module"], entry["source_module"])),
+                ("Centro de costo", cc_label),
+                ("Fecha contabilización", (entry["posted_at"] or "")[:16].replace("T", " ") or "En borrador"),
+            ],
+            cols=4,
+        )
+    )
+    story.append(Spacer(1, 12))
+
+    rows = []
+    for line in lines:
+        tp_text = line["third_party_name"] or "—"
+        if line["third_party_id"]:
+            tp_text = f"{tp_text}\n({fmt_doc_id(line['third_party_id'])})"
+        rows.append(
+            [
+                Paragraph(html.escape(line["account_code"] or ""), styles["CellBold"]),
+                Paragraph(html.escape(line["account_name"] or ""), styles["Cell"]),
+                Paragraph(html.escape(tp_text).replace("\n", "<br/>"), styles["Cell"]),
+                Paragraph(html.escape(line["description"] or ""), styles["Cell"]),
+                fmt_cop(line["debit"], 2),
+                fmt_cop(line["credit"], 2),
+            ]
+        )
+    rows.append(
+        [
+            "",
+            "",
+            "",
+            "SUMAS IGUALES",
+            fmt_cop(entry["total_debit"], 2),
+            fmt_cop(entry["total_credit"], 2),
+        ]
+    )
+
+    story.append(
+        build_corporate_table(
+            ["Cuenta", "Denominación PUC", "Tercero / NIT", "Detalle del Movimiento", "Débito", "Crédito"],
+            rows,
+            col_widths=[54, 128, 98, 116, 74, 74],
+            right_cols=(4, 5),
+            total_row=True,
+        )
+    )
+
+    story.append(
+        build_signature_row(
+            [
+                {"name": entry["creator_name"] or "Sistema ERP RAÍZ", "role": "Elaborado por", "detail": f"Registro: {(entry['created_at'] or '')[:10]}"},
+                {"name": entry["poster_name"] or "Pendiente", "role": "Revisado y Contabilizado por", "detail": f"Estado: {badge_text}"},
+                {"name": "Dirección / Gerencia", "role": "Aprobación Ejecutiva", "detail": "Control interno documental"},
+            ]
+        )
+    )
+
+    buffer = render_corporate_pdf(
+        story,
+        doc_code=entry["entry_number"],
+        doc_category="COMPROBANTE CONTABLE",
+        title=f"Comprobante {entry['entry_number']} - Jardines de la Costa S.A.S.",
+        issued_by=g.user["full_name"] if g.get("user") else None,
+    )
+    return send_file(buffer, mimetype="application/pdf", as_attachment=True, download_name=f"{entry['entry_number']}.pdf")

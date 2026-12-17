@@ -1,34 +1,118 @@
 {% extends 'base.html' %}
-{% block title %}Iniciar sesión · RAÍZ{% endblock %}
+{% block title %}Iniciar sesión · RAÍZ — Jardines de la Costa{% endblock %}
 {% block content %}
-<div class="auth-shell row justify-content-center align-items-center g-0">
-  <div class="auth-brand-panel">
-    <div class="auth-brand-inner">
-      <div class="auth-brand-logo"><img src="{{ url_for('static', filename='img/jdc-logo.ico') }}" alt="Jardines de la Costa"></div>
-      <div class="auth-brand-kicker">JARDINES DE LA COSTA S.A.S.</div>
-      <h1>Una operación.<br><strong>Un solo control.</strong></h1>
-      <p>Proyectos, personas, equipos y cumplimiento conectados para trabajar con claridad.</p>
-      <div class="auth-brand-meta"><span><i class="bi bi-building"></i> Gestión operativa</span><span><i class="bi bi-journal-check"></i> Registro de actividad</span></div>
-    </div>
-  </div>
-  <div class="col-12 col-sm-10 col-md-7 col-lg-5 col-xl-4">
-    <div class="card auth-card border-0 shadow-lg">
-      <div class="card-body p-4 p-sm-5">
-        <div class="text-center mb-4">
-          <div class="auth-logo"><img src="{{ url_for('static', filename='img/jdc-logo.ico') }}" alt="Jardines de la Costa"></div>
-          <h1 class="h4 mt-3 mb-1">Acceso al sistema</h1>
-          <p class="text-muted mb-0">Ingresa con tus credenciales de trabajo</p>
+  <main class="min-h-screen grid grid-cols-1 lg:grid-cols-2">
+    <!-- Mitad izquierda: Panel con degradado verde oscuro y patrón geométrico sutil -->
+    <section class="relative bg-gradient-to-br from-emerald-deep via-primary to-on-primary-container text-on-primary p-8 lg:p-14 flex flex-col justify-between overflow-hidden min-h-[280px] lg:min-h-screen">
+      <div class="geo-pattern absolute inset-0 pointer-events-none" aria-hidden="true"></div>
+
+      <!-- Marca superior RAÍZ · Jardines de la Costa -->
+      <div class="relative z-10 flex items-center gap-3">
+        <span class="inline-flex items-center justify-center w-11 h-11 rounded-md bg-surface p-1 shadow-xs shrink-0">
+          <img src="{{ url_for('static', filename='img/raiz-logo.png') }}" alt="Jardines de la Costa" class="w-full h-full object-contain">
+        </span>
+        <div class="flex flex-col">
+          <span class="font-headline text-headline-md text-on-primary leading-none">RAÍZ</span>
+          <span class="font-label text-label-sm text-emerald-tint mt-1">Jardines de la Costa S.A.S.</span>
         </div>
-        <form method="post" novalidate>
+      </div>
+
+      <!-- Mensaje corporativo central -->
+      <div class="relative z-10 max-w-md my-10 flex flex-col gap-6">
+        <div class="flex flex-col gap-3">
+          <h1 class="font-display text-display-lg-mobile lg:text-display-lg text-on-primary text-balance">
+            Gestión integral de campo en un solo lugar.
+          </h1>
+          <p class="font-body text-body-md text-emerald-tint text-pretty">
+            Plataforma operativa para proyectos, cuadrillas, nómina electrónica y seguridad industrial de Jardines de la Costa.
+          </p>
+        </div>
+
+        <ul class="flex flex-col gap-3 pt-2 border-t border-on-primary/15">
+          <li class="flex items-center gap-3">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-on-primary/10 text-emerald-tint shrink-0">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">forest</span>
+            </span>
+            <span class="font-body text-body-sm text-on-primary">Seguimiento de obras, cuadrillas y maquinaria en tiempo real</span>
+          </li>
+          <li class="flex items-center gap-3">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-on-primary/10 text-emerald-tint shrink-0">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">payments</span>
+            </span>
+            <span class="font-body text-body-sm text-on-primary">Liquidación de nómina, volantes y aportes PILA</span>
+          </li>
+          <li class="flex items-center gap-3">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-on-primary/10 text-emerald-tint shrink-0">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">health_and_safety</span>
+            </span>
+            <span class="font-body text-body-sm text-on-primary">Control de incidentes, inspecciones y cumplimiento SST/HSE</span>
+          </li>
+        </ul>
+      </div>
+
+      <!-- Versión del sistema al pie -->
+      <footer class="relative z-10 flex items-center justify-between gap-4 border-t border-on-primary/15 pt-6">
+        <span class="font-mono text-mono-sm text-emerald-tint">RAÍZ ERP · PostgreSQL 16</span>
+        <span class="font-body text-body-sm text-emerald-tint">Acceso protegido y trazable</span>
+      </footer>
+    </section>
+
+    <!-- Mitad derecha: Fondo blanco limpio con formulario centrado -->
+    <section class="bg-surface p-8 lg:p-14 flex items-center justify-center min-h-[520px] lg:min-h-screen">
+      <div class="w-full max-w-sm flex flex-col gap-7">
+        <header class="flex flex-col gap-1.5">
+          <h2 class="font-headline text-headline-lg text-on-surface">Iniciar sesión</h2>
+          <p class="font-body text-body-md text-on-surface-muted">
+            Ingresa tus credenciales de Jardines de la Costa S.A.S.
+          </p>
+        </header>
+
+        <form method="post" action="{{ url_for('auth.login') }}" class="flex flex-col gap-5" novalidate>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="next" value="{{ request.args.get('next', '') }}">
-          <div class="mb-3"><label class="form-label" for="email">Usuario o número de documento</label><input class="form-control form-control-lg" type="text" id="email" name="email" autocomplete="username" required autofocus></div>
-          <div class="mb-4"><label class="form-label" for="password">Contraseña</label><input class="form-control form-control-lg" type="password" id="password" name="password" autocomplete="current-password" required></div>
-          <button class="btn btn-primary w-100 btn-lg" type="submit">Iniciar sesión</button>
+
+          <label class="flex flex-col gap-1.5">
+            <span class="font-label text-label-md text-on-surface">Usuario o número de documento</span>
+            <div class="relative flex items-center">
+              <span aria-hidden="true" class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 pointer-events-none">person</span>
+              <input type="text" id="email" name="email" required autofocus autocomplete="username" placeholder="Documento o correo institucional" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-2.5 text-body-md font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change">
+            </div>
+          </label>
+
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <label for="login-password" class="font-label text-label-md text-on-surface">Contraseña</label>
+            </div>
+            <div class="relative flex items-center">
+              <span aria-hidden="true" class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 pointer-events-none">lock</span>
+              <input id="login-password" name="password" type="password" required autocomplete="current-password" placeholder="••••••••••••" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-10 py-2.5 text-body-md font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change">
+              <button id="toggle-password-btn" type="button" aria-label="Mostrar u ocultar contraseña" class="inline-flex items-center justify-center w-8 h-8 rounded text-on-surface-subtle-text hover:text-on-surface absolute right-1.5">
+                <span id="toggle-password-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change shadow-xs mt-1">
+            <span class="font-label text-label-lg">Ingresar al sistema</span>
+          </button>
         </form>
-        <p class="text-center text-muted small mt-4 mb-0">RAÍZ · Jardines de la Costa S.A.S.</p>
       </div>
-    </div>
-  </div>
-</div>
+    </section>
+  </main>
+{% endblock %}
+{% block scripts %}
+  <script>
+    (function () {
+      const passwordInput = document.getElementById('login-password');
+      const toggleBtn = document.getElementById('toggle-password-btn');
+      const toggleIcon = document.getElementById('toggle-password-icon');
+      if (passwordInput && toggleBtn && toggleIcon) {
+        toggleBtn.addEventListener('click', function () {
+          const isPassword = passwordInput.type === 'password';
+          passwordInput.type = isPassword ? 'text' : 'password';
+          toggleIcon.textContent = isPassword ? 'visibility_off' : 'visibility';
+        });
+      }
+    })();
+  </script>
 {% endblock %}

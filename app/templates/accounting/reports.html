@@ -1,0 +1,125 @@
+{% extends 'base.html' %}
+{% block title %}Reportes contables{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <span class="eyebrow">Contabilidad · Analítica</span>
+    <h1 class="h2 mb-1">Reportes por cuenta, centro de costo y tercero</h1>
+    <p class="text-muted mb-0">Consulta saldos filtrados y descarga en PDF o CSV avanzado.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="{{ url_for('accounting.index') }}">Volver</a>
+    <a class="btn btn-outline-primary" href="{{ url_for('accounting.reports_export_csv', **filters) }}"><i class="bi bi-filetype-csv me-1"></i>CSV detalle</a>
+    <a class="btn btn-outline-primary" href="{{ url_for('accounting.reports_export_csv', tipo='centros_costo', **filters) }}"><i class="bi bi-filetype-csv me-1"></i>CSV centros de costo</a>
+    <a class="btn btn-primary" href="{{ url_for('accounting.reports_pdf', **filters) }}"><i class="bi bi-file-earmark-pdf me-1"></i>Descargar PDF</a>
+  </div>
+</div>
+
+<form method="get" class="card border-0 shadow-sm mb-4">
+  <div class="card-body row g-2 align-items-end">
+    <div class="col-6 col-md-2">
+      <label class="form-label small">Desde</label>
+      <input class="form-control form-control-sm" type="date" name="desde" value="{{ filters.desde }}">
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small">Hasta</label>
+      <input class="form-control form-control-sm" type="date" name="hasta" value="{{ filters.hasta }}">
+    </div>
+    <div class="col-12 col-md-3">
+      <label class="form-label small">Centro de costo (Proyecto)</label>
+      <select class="form-select form-select-sm" name="project_id">
+        <option value="">Todos</option>
+        {% for p in projects %}
+        <option value="{{ p.id }}" {% if filters.project_id == (p.id|string) %}selected{% endif %}>{{ p.code }} · {{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small">Tercero</label>
+      <input class="form-control form-control-sm" name="tercero" value="{{ filters.tercero }}" placeholder="Nombre o NIT">
+    </div>
+    <div class="col-6 col-md-2">
+      <label class="form-label small">Cuenta PUC</label>
+      <input class="form-control form-control-sm" name="cuenta" value="{{ filters.cuenta }}" placeholder="Ej. 5105">
+    </div>
+    <div class="col-12 col-md-1">
+      <button class="btn btn-sm btn-primary w-100">Filtrar</button>
+    </div>
+  </div>
+</form>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-4"><div class="metric-card"><div class="metric-label">Total débitos</div><div class="metric-value">${{ '{:,.2f}'.format(totals.debit) }}</div></div></div>
+  <div class="col-6 col-lg-4"><div class="metric-card"><div class="metric-label">Total créditos</div><div class="metric-value">${{ '{:,.2f}'.format(totals.credit) }}</div></div></div>
+  <div class="col-12 col-lg-4"><div class="metric-card"><div class="metric-label">Diferencia (Débito - Crédito)</div><div class="metric-value">${{ '{:,.2f}'.format(totals.debit - totals.credit) }}</div></div></div>
+</div>
+
+<div class="card border-0 shadow-sm mb-4">
+  <div class="card-header bg-white"><h2 class="h5 mb-0">Movimiento por cuenta PUC</h2></div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Cuenta</th><th>Nombre</th><th class="text-end">Débito</th><th class="text-end">Crédito</th><th class="text-end">Saldo neto</th></tr></thead>
+      <tbody>
+        {% for row in by_account %}
+        <tr>
+          <td><code>{{ row.account_code }}</code></td>
+          <td>{{ row.account_name }}</td>
+          <td class="text-end">${{ '{:,.2f}'.format(row.debit) }}</td>
+          <td class="text-end">${{ '{:,.2f}'.format(row.credit) }}</td>
+          <td class="text-end"><strong>${{ '{:,.2f}'.format(row.debit - row.credit) }}</strong></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-center text-muted py-4">Sin movimientos para los filtros seleccionados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-12 col-lg-6">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Por centro de costo (Proyecto)</h2></div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Proyecto</th><th class="text-end">Comprobantes</th><th class="text-end">Débito</th><th class="text-end">Crédito</th></tr></thead>
+          <tbody>
+            {% for row in by_project %}
+            <tr>
+              <td>{{ row.project_label }}</td>
+              <td class="text-end">{{ row.entry_count }}</td>
+              <td class="text-end">${{ '{:,.2f}'.format(row.debit) }}</td>
+              <td class="text-end">${{ '{:,.2f}'.format(row.credit) }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="text-center text-muted py-4">Sin datos por centro de costo.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-6">
+    <div class="card border-0 shadow-sm h-100">
+      <div class="card-header bg-white"><h2 class="h5 mb-0">Por tercero</h2></div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Tercero</th><th>NIT / CC</th><th class="text-end">Débito</th><th class="text-end">Crédito</th></tr></thead>
+          <tbody>
+            {% for row in by_third_party %}
+            <tr>
+              <td>{{ row.third_party_name }}</td>
+              <td>{{ row.third_party_id or '—' }}</td>
+              <td class="text-end">${{ '{:,.2f}'.format(row.debit) }}</td>
+              <td class="text-end">${{ '{:,.2f}'.format(row.credit) }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="4" class="text-center text-muted py-4">Sin movimientos asociados a terceros.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

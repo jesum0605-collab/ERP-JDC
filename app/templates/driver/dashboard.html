@@ -1,9 +1,181 @@
 {% extends 'base.html' %}
 {% block title %}Panel del conductor{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Operación en campo</span><h1 class="h2 mb-1">Panel del conductor</h1><p class="text-muted mb-0">{{ employee.first_name }} {{ employee.last_name }} · {{ employee.identification_number }}</p></div><a class="btn btn-outline-danger" href="{{ url_for('sst.incident_create') }}">Reportar novedad o incidente</a></div>
-<div class="alert alert-info">Consulta tus proyectos y cuadrillas asignadas desde un solo lugar. Las modificaciones de asignaciones las realiza el supervisor o el coordinador operativo.</div>
-<div class="row g-3"><div class="col-12 col-xl-6"><div class="card border-0 shadow-sm h-100"><div class="card-header bg-white"><h2 class="h5 mb-0">Proyectos asignados</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Proyecto</th><th>Ubicación</th><th>Rol</th><th>Estado</th></tr></thead><tbody>{% for item in projects %}<tr><td><strong>{{ item.code }}</strong><div class="small text-muted">{{ item.name }}</div></td><td>{{ item.location or '—' }}</td><td>{{ item.role or 'Conductor' }}</td><td>{{ item.status|replace('_',' ')|title }}</td></tr>{% else %}<tr><td colspan="4" class="text-center text-muted py-4">No tienes proyectos asignados.</td></tr>{% endfor %}</tbody></table></div></div></div><div class="col-12 col-xl-6"><div class="card border-0 shadow-sm h-100"><div class="card-header bg-white"><h2 class="h5 mb-0">Cuadrillas relacionadas</h2></div><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Cuadrilla</th><th>Proyecto</th><th>Supervisor</th><th>Estado</th></tr></thead><tbody>{% for item in crews %}<tr><td>{{ item.name }}</td><td>{{ item.project_code or 'Transversal' }}</td><td>{{ item.supervisor_name or 'Sin supervisor' }}</td><td>{{ item.status|title }}</td></tr>{% else %}<tr><td colspan="4" class="text-center text-muted py-4">No tienes cuadrillas asignadas.</td></tr>{% endfor %}</tbody></table></div></div></div></div>
-<div class="card border-0 shadow-sm mt-3"><div class="card-header bg-white"><h2 class="h5 mb-0">Vehículo o equipo asignado</h2></div><div class="card-body">{% for item in vehicles %}<div class="border rounded-3 p-3 mb-2"><div class="d-flex justify-content-between"><strong>{{ item.name }} · {{ item.asset_code }}</strong><span class="status-pill status-{{ item.status }}">{{ item.status|replace('_',' ')|title }}</span></div><div class="small text-muted">{{ item.brand or '' }} {{ item.model or '' }} · {{ item.location or 'Ubicación sin registrar' }}</div><div class="mt-2"><strong>Restricciones e instrucciones:</strong><br>{{ item.vehicle_restrictions or 'Sin restricciones registradas.' }}</div><div class="small text-muted mt-2">Próximo servicio: {{ item.next_service_date or 'Sin fecha' }}</div></div>{% else %}<p class="text-muted mb-0">No tienes vehículo o equipo asignado. El coordinador puede registrar la asignación y sus restricciones.</p>{% endfor %}</div></div>
-<div class="card border-0 shadow-sm mt-3"><div class="card-header bg-white"><h2 class="h5 mb-0">Colaboradores asignados directamente</h2><div class="small text-muted">Esta lista es independiente de la cuadrilla general.</div></div><div class="card-body">{% if has_role('admin','gerencia','coordinador_operativo','supervisor_operaciones') %}<form method="post" action="{{ url_for('main.driver_employee_assign', driver_employee_id=employee.id) }}" class="row g-2 align-items-end mb-3"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="col-12 col-md-4"><label class="form-label">Colaborador</label><select class="form-select" name="employee_id" required>{% for person in all_employees|default([]) %}<option value="{{ person.id }}">{{ person.name }} · {{ person.identification_number }}</option>{% endfor %}</select></div><div class="col-12 col-md-4"><label class="form-label">Proyecto</label><select class="form-select" name="project_id"><option value="">Transversal</option>{% for project in all_projects|default([]) %}<option value="{{ project.id }}">{{ project.code }} · {{ project.name }}</option>{% endfor %}</select></div><div class="col-12 col-md-3"><input class="form-control" name="notes" placeholder="Nota u horario"></div><div class="col-12 col-md-1"><button class="btn btn-primary w-100">+</button></div></form>{% endif %}<div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Colaborador</th><th>Cargo</th><th>Proyecto</th><th>Nota</th>{% if has_role('admin','gerencia','coordinador_operativo','supervisor_operaciones') %}<th></th>{% endif %}</tr></thead><tbody>{% for item in collaborators %}<tr><td>{{ item.employee_name }}<div class="small text-muted">{{ item.identification_number }}</div></td><td>{{ item.position or '—' }}</td><td>{{ item.project_code or 'Transversal' }}</td><td>{{ item.notes or '—' }}</td>{% if has_role('admin','gerencia','coordinador_operativo','supervisor_operaciones') %}<td><form method="post" action="{{ url_for('main.driver_employee_unassign', assignment_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Retirar</button></form></td>{% endif %}</tr>{% else %}<tr><td colspan="5" class="text-center text-muted py-4">No hay colaboradores asignados directamente.</td></tr>{% endfor %}</tbody></table></div></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">OPERACIÓN EN CAMPO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Panel del conductor</h1>
+    <p class="font-body text-body-md text-on-surface-muted">{{ employee.first_name }} {{ employee.last_name }} · <span class="font-mono text-mono-sm tabular-nums">{{ employee.identification_number }}</span></p>
+  </div>
+  <a href="{{ url_for('sst.incident_create') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-surface text-error border border-error/30 hover:bg-error-container transition-colors duration-state-change shadow-xs">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">warning</span>
+    <span class="font-label text-label-lg">Reportar novedad o incidente</span>
+  </a>
+</section>
+
+<div class="px-4 py-3 rounded-lg border border-info/20 bg-info-container text-on-info-container flex items-center gap-3">
+  <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">info</span>
+  <span class="font-body text-body-sm">Consulta tus proyectos y cuadrillas asignadas desde un solo lugar. Las modificaciones de asignaciones las realiza el supervisor o el coordinador operativo.</span>
+</div>
+
+<section class="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <div class="px-5 py-4 border-b border-outline-subtle">
+      <h2 class="font-headline text-headline-md text-on-surface">Proyectos asignados</h2>
+    </div>
+    <div class="overflow-x-auto flex-1">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted">PROYECTO</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">UBICACIÓN</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">ROL</th>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted text-right">ESTADO</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for item in projects %}
+          <tr class="bg-surface hover:bg-surface-subtle/60">
+            <td class="px-5 py-3"><div class="font-label text-label-md text-primary">{{ item.code }}</div><div class="font-body text-body-sm text-on-surface-subtle-text">{{ item.name }}</div></td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">{{ item.location or '—' }}</td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface">{{ item.role or 'Conductor' }}</td>
+            <td class="px-5 py-3 text-right"><span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm">{{ item.status|replace('_',' ')|title }}</span></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="px-5 py-8 text-center font-body text-body-sm text-on-surface-subtle-text">No tienes proyectos asignados.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <div class="px-5 py-4 border-b border-outline-subtle">
+      <h2 class="font-headline text-headline-md text-on-surface">Cuadrillas relacionadas</h2>
+    </div>
+    <div class="overflow-x-auto flex-1">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted">CUADRILLA</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">PROYECTO</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">SUPERVISOR</th>
+            <th scope="col" class="px-5 py-2.5 font-label text-label-md text-on-surface-muted text-right">ESTADO</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for item in crews %}
+          <tr class="bg-surface hover:bg-surface-subtle/60">
+            <td class="px-5 py-3 font-label text-label-md text-on-surface">{{ item.name }}</td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">{{ item.project_code or 'Transversal' }}</td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">{{ item.supervisor_name or 'Sin supervisor' }}</td>
+            <td class="px-5 py-3 text-right"><span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">{{ item.status|title }}</span></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="px-5 py-8 text-center font-body text-body-sm text-on-surface-subtle-text">No tienes cuadrillas asignadas.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle">
+    <h2 class="font-headline text-headline-md text-on-surface">Vehículo o equipo asignado</h2>
+  </div>
+  <div class="p-5 flex flex-col gap-3">
+    {% for item in vehicles %}
+    <div class="p-4 rounded-lg border border-outline-subtle bg-surface-canvas flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-title text-title-md text-on-surface">{{ item.name }} · <span class="font-mono text-mono-sm text-primary">{{ item.asset_code }}</span></span>
+        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-sm">{{ item.status|replace('_',' ')|title }}</span>
+      </div>
+      <div class="font-body text-body-sm text-on-surface-muted">{{ item.brand or '' }} {{ item.model or '' }} · {{ item.location or 'Ubicación sin registrar' }}</div>
+      <div class="font-body text-body-sm text-on-surface">
+        <strong>Restricciones e instrucciones:</strong> {{ item.vehicle_restrictions or 'Sin restricciones registradas.' }}
+      </div>
+      <div class="font-mono text-mono-sm text-on-surface-subtle-text">Próximo servicio: {{ item.next_service_date or 'Sin fecha' }}</div>
+    </div>
+    {% else %}
+    <p class="font-body text-body-sm text-on-surface-subtle-text">No tienes vehículo o equipo asignado. El coordinador puede registrar la asignación y sus restricciones.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle flex flex-col gap-0.5">
+    <h2 class="font-headline text-headline-md text-on-surface">Colaboradores asignados directamente</h2>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">Esta lista es independiente de la cuadrilla general.</span>
+  </div>
+  <div class="p-5 flex flex-col gap-4">
+    {% if has_role('admin','gerencia','coordinador_operativo','supervisor_operaciones') %}
+    <form method="post" action="{{ url_for('main.driver_employee_assign', driver_employee_id=employee.id) }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="md:col-span-4 flex flex-col gap-1">
+        <label class="font-label text-label-md text-on-surface">Colaborador</label>
+        <select name="employee_id" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+          {% for person in all_employees|default([]) %}
+          <option value="{{ person.id }}">{{ person.name }} · {{ person.identification_number }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1">
+        <label class="font-label text-label-md text-on-surface">Proyecto</label>
+        <select name="project_id" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+          <option value="">Transversal</option>
+          {% for project in all_projects|default([]) %}
+          <option value="{{ project.id }}">{{ project.code }} · {{ project.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1">
+        <label class="font-label text-label-md text-on-surface">Nota u horario</label>
+        <input name="notes" placeholder="Nota u horario" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      </div>
+      <div class="md:col-span-1">
+        <button type="submit" aria-label="Asignar colaborador" class="w-full inline-flex items-center justify-center px-3 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+        </button>
+      </div>
+    </form>
+    {% endif %}
+
+    <div class="overflow-x-auto border border-outline-subtle rounded">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">COLABORADOR</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">CARGO</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">PROYECTO</th>
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">NOTA</th>
+            {% if has_role('admin','gerencia','coordinador_operativo','supervisor_operaciones') %}
+            <th scope="col" class="px-4 py-2.5 font-label text-label-md text-on-surface-muted text-right">ACCIÓN</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for item in collaborators %}
+          <tr class="bg-surface">
+            <td class="px-4 py-3"><div class="font-label text-label-md text-on-surface">{{ item.employee_name }}</div><div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ item.identification_number }}</div></td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">{{ item.position or '—' }}</td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">{{ item.project_code or 'Transversal' }}</td>
+            <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">{{ item.notes or '—' }}</td>
+            {% if has_role('admin','gerencia','coordinador_operativo','supervisor_operaciones') %}
+            <td class="px-4 py-3 text-right">
+              <form method="post" action="{{ url_for('main.driver_employee_unassign', assignment_id=item.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded border border-error/30 bg-surface text-error hover:bg-error-container font-label text-label-md transition-colors">Retirar</button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+          {% else %}
+          <tr><td colspan="5" class="px-4 py-8 text-center font-body text-body-sm text-on-surface-subtle-text">No hay colaboradores asignados directamente.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
 {% endblock %}

@@ -1,73 +1,573 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#073b2a">
-  <title>{% block title %}Jardines de la Costa ERP{% endblock %}</title>
-  <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='img/jdc-logo.ico') }}">
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#065F46">
+  <title>{% block title %}RAÍZ — Jardines de la Costa ERP{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/raiz-logo.png') }}">
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">
+  globalThis.tailwind = globalThis.tailwind || {};
+  globalThis.tailwind.config = {
+    darkMode: 'class',
+    theme: {
+      extend: {
+        colors: {
+          'primary': '#065F46',
+          'on-primary': '#FFFFFF',
+          'primary-hover': '#0F5132',
+          'on-primary-hover': '#FFFFFF',
+          'primary-container': '#ECFDF5',
+          'on-primary-container': '#064E3B',
+          'emerald-deep': '#0F5132',
+          'on-emerald-deep': '#FFFFFF',
+          'emerald-tint': '#D1FAE5',
+          'on-emerald-tint': '#065F46',
+          'surface-canvas': '#F8FAFC',
+          'on-surface-canvas': '#0F172A',
+          'surface': '#FFFFFF',
+          'on-surface': '#0F172A',
+          'surface-subtle': '#F1F5F9',
+          'on-surface-subtle': '#334155',
+          'surface-zebra': '#F8FAFC',
+          'on-surface-zebra': '#0F172A',
+          'on-surface-muted': '#475569',
+          'on-surface-subtle-text': '#64748B',
+          'outline': '#CBD5E1',
+          'outline-subtle': '#E2E8F0',
+          'success': '#15803D',
+          'on-success': '#FFFFFF',
+          'success-container': '#DCFCE7',
+          'on-success-container': '#14532D',
+          'warning': '#B45309',
+          'on-warning': '#FFFFFF',
+          'warning-container': '#FEF3C7',
+          'on-warning-container': '#78350F',
+          'error': '#DC2626',
+          'on-error': '#FFFFFF',
+          'error-container': '#FEE2E2',
+          'on-error-container': '#7F1D1D',
+          'info': '#0369A1',
+          'on-info': '#FFFFFF',
+          'info-container': '#E0F2FE',
+          'on-info-container': '#0C4A6E',
+        },
+        borderRadius: {
+          'sm': '6px',
+          'DEFAULT': '8px',
+          'md': '10px',
+          'lg': '12px',
+          'xl': '16px',
+          'full': '9999px',
+        },
+        spacing: {
+          'gutter-xs': '4px',
+          'gutter-sm': '8px',
+          'gutter-md': '12px',
+          'gutter-lg': '16px',
+          'gutter-xl': '24px',
+          'section': '32px',
+          'page-margin': '24px',
+        },
+        fontFamily: {
+          'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+          'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+          'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+          'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+          'body': ['"Inter"', 'sans-serif'],
+          'label': ['"Inter"', 'sans-serif'],
+          'mono': ['"Source Code Pro"', 'monospace'],
+        },
+        fontSize: {
+          'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.75px', fontWeight: '700' }],
+          'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+          'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '700' }],
+          'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+          'title-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+          'kpi-value': ['26px', { lineHeight: '32px', letterSpacing: '-0.5px', fontWeight: '700' }],
+          'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+          'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+          'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+          'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+          'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.4px', fontWeight: '600' }],
+          'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        },
+        transitionDuration: {
+          'state-change': '120ms',
+          'surface-enter': '180ms',
+          'surface-exit': '140ms',
+        },
+        transitionTimingFunction: {
+          'state-change': 'ease-out',
+          'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+          'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+        },
+      },
+    },
+  };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&family=Source+Code+Pro:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-  <link href="{{ url_for('static', filename='css/app.css') }}" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/legacy-bridge.css', v='stitch-v2-1') }}" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    .geo-pattern {
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+  </style>
+  {% block head %}{% endblock %}
 </head>
-<body class="{% if g.user %}erp-body{% else %}public-body{% endif %}">
+<body class="{% if g.user %}bg-surface-canvas{% else %}bg-surface{% endif %} text-on-surface font-body text-body-md antialiased">
 {% if g.user %}
-<div class="erp-shell">
-  <aside class="app-sidebar" id="appSidebar">
-    <div class="sidebar-brand">
-      <a href="{{ url_for('main.dashboard') }}" class="brand-link">
-        <span class="brand-mark brand-image"><img src="{{ url_for('static', filename='img/jdc-logo.ico') }}" alt="Jardines de la Costa"></span>
-        <span><strong>Jardines</strong><small>de la Costa · ERP</small></span>
-      </a>
-      <button class="sidebar-close d-lg-none" type="button" data-sidebar-toggle><i class="bi bi-x-lg"></i></button>
+  {% set nav_active = 'flex items-center gap-3 px-2.5 py-2 rounded bg-primary-container text-on-primary-container transition-colors duration-state-change' %}
+  {% set nav_idle = 'flex items-center gap-3 px-2.5 py-1.5 rounded text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change' %}
+  <div class="min-h-screen flex">
+    <!-- Backdrop móvil -->
+    <div id="mobile-backdrop" class="fixed inset-0 bg-on-surface/30 z-30 hidden lg:hidden" aria-hidden="true"></div>
+
+    <!-- Sidebar izquierdo fijo colapsable (Stitch App Shell) -->
+    <aside id="app-sidebar" class="fixed lg:sticky top-0 left-0 z-40 h-screen w-64 bg-surface border-r border-outline-subtle flex flex-col justify-between transition-transform duration-surface-enter ease-surface-enter -translate-x-full lg:translate-x-0 shrink-0">
+      <div class="flex flex-col min-h-0 flex-1">
+        <!-- Logo RAÍZ · Jardines de la Costa -->
+        <div class="h-16 px-4 border-b border-outline-subtle flex items-center justify-between gap-2 shrink-0">
+          <a href="{{ url_for('main.dashboard') }}" class="flex items-center gap-2.5 min-w-0">
+            <img src="{{ url_for('static', filename='img/raiz-logo.png') }}" alt="Jardines de la Costa" class="w-8 h-8 rounded object-contain shrink-0">
+            <div class="sidebar-label flex flex-col min-w-0">
+              <span class="font-title text-title-md text-on-surface leading-none">RAÍZ</span>
+              <span class="font-label text-label-sm text-on-surface-subtle-text mt-0.5 truncate">Jardines de la Costa</span>
+            </div>
+          </a>
+          <button id="collapse-sidebar-btn" type="button" aria-label="Colapsar menú lateral" class="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded text-on-surface-subtle-text hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+            <span id="collapse-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">chevron_left</span>
+          </button>
+        </div>
+
+        <!-- Navegación principal con matriz real de 11 roles -->
+        <nav aria-label="Navegación principal" class="p-3 flex flex-col gap-4 overflow-y-auto flex-1">
+          <div class="flex flex-col gap-0.5">
+            {% set is_home = request.path in ['/', '/dashboard', '/inicio-conductor', '/mi-operacion'] %}
+            <a href="{{ url_for('main.dashboard') }}" {% if is_home %}aria-current="page"{% endif %} class="{{ nav_active if is_home else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_home %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">dashboard</span>
+              <span class="sidebar-label font-label text-label-lg">Inicio</span>
+            </a>
+            {% if has_role('conductor') %}
+            {% set is_drv = request.path.startswith('/conductor') %}
+            <a href="{{ url_for('main.driver_dashboard') }}" class="{{ nav_active if is_drv else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">local_shipping</span>
+              <span class="sidebar-label font-label text-label-lg">Panel del conductor</span>
+            </a>
+            {% endif %}
+          </div>
+
+          {% if has_role('gerencia','coordinador_operativo','supervisor_operaciones','asistente_administrativa','conductor') %}
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Operación y obras</span>
+            {% set is_prj = request.path.startswith('/proyectos') and not request.path.startswith('/proyectos/clientes') %}
+            <a href="{{ url_for('projects.project_list') }}" class="{{ nav_active if is_prj else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_prj %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">forest</span>
+              <span class="sidebar-label font-label text-label-lg">Proyectos y obras</span>
+            </a>
+            {% if has_role('gerencia','coordinador_operativo','asistente_administrativa') %}
+            {% set is_cli = request.path.startswith('/proyectos/clientes') %}
+            <a href="{{ url_for('projects.clients_list') }}" class="{{ nav_active if is_cli else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cli %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">business</span>
+              <span class="sidebar-label font-label text-label-lg">Clientes</span>
+            </a>
+            {% endif %}
+            {% set is_crw = request.path.startswith('/rrhh/cuadrillas') %}
+            <a href="{{ url_for('employees.crew_list') }}" class="{{ nav_active if is_crw else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_crw %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">groups</span>
+              <span class="sidebar-label font-label text-label-lg">Cuadrillas</span>
+            </a>
+            {% if has_role('gerencia','coordinador_operativo','supervisor_operaciones','asistente_administrativa') %}
+            {% set is_mat = request.path.startswith('/recursos/materiales') %}
+            <a href="{{ url_for('resources.materials_list') }}" class="{{ nav_active if is_mat else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_mat %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">inventory_2</span>
+              <span class="sidebar-label font-label text-label-lg">Materiales e inventario</span>
+            </a>
+            {% endif %}
+            {% set is_eqp = request.path.startswith('/recursos/maquinaria') %}
+            <a href="{{ url_for('resources.equipment_list') }}" class="{{ nav_active if is_eqp else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_eqp %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">construction</span>
+              <span class="sidebar-label font-label text-label-lg">Maquinaria y equipos</span>
+            </a>
+          </div>
+          {% endif %}
+
+          {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst','contabilidad') %}
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Talento humano y nómina</span>
+            {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','sst','supervisor_sst','contabilidad') %}
+            {% set is_emp = request.path.startswith('/rrhh/empleados') or request.path.startswith('/rrhh/contratistas') %}
+            <a href="{{ url_for('employees.employee_list') }}" class="{{ nav_active if is_emp else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_emp %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">badge</span>
+              <span class="sidebar-label font-label text-label-lg">Empleados y contratistas</span>
+            </a>
+            {% endif %}
+            {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst','contabilidad') %}
+            {% set is_att = request.path == '/asistencia/' or request.path == '/asistencia' or request.path.startswith('/asistencia/horarios') %}
+            <a href="{{ url_for('attendance.index') }}" class="{{ nav_active if is_att else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_att %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">fact_check</span>
+              <span class="sidebar-label font-label text-label-lg">Asistencia y horarios</span>
+            </a>
+            {% endif %}
+            {% if has_role('gerencia','rrhh','asistente_administrativa','contabilidad','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst') %}
+            {% set is_cut = request.path.startswith('/rrhh/novedades-corte') %}
+            <a href="{{ url_for('hr.cutoff_novelties') }}" class="{{ nav_active if is_cut else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cut %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">summarize</span>
+              <span class="sidebar-label font-label text-label-lg">Novedades por corte</span>
+            </a>
+            {% endif %}
+            {% if has_role('gerencia','rrhh','asistente_administrativa','contabilidad') %}
+            {% set is_pay = request.path.startswith('/rrhh/nomina') %}
+            <a href="{{ url_for('hr.payroll_list') }}" class="{{ nav_active if is_pay else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_pay %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">payments</span>
+              <span class="sidebar-label font-label text-label-lg">Nómina</span>
+            </a>
+            {% endif %}
+            {% if has_role('gerencia','rrhh','coordinador_operativo','supervisor_operaciones') %}
+            {% set is_evl = request.path.startswith('/rrhh/evaluaciones-9box') %}
+            <a href="{{ url_for('hr.evaluation_list') }}" class="{{ nav_active if is_evl else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_evl %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">bar_chart</span>
+              <span class="sidebar-label font-label text-label-lg">Desempeño 9-Box</span>
+            </a>
+            {% endif %}
+            {% if has_role('gerencia','rrhh','asistente_administrativa') %}
+            {% set is_doc = request.path == '/documentos' or request.path.startswith('/documentos/plantillas') %}
+            <a href="{{ url_for('documents.index') }}" class="{{ nav_active if is_doc else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_doc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">folder_open</span>
+              <span class="sidebar-label font-label text-label-lg">Documentos</span>
+            </a>
+            {% set is_cert = request.path == '/documentos/certificado-laboral' %}
+            <a href="{{ url_for('documents.labor_certificate') }}" class="{{ nav_active if is_cert else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cert %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">description</span>
+              <span class="sidebar-label font-label text-label-lg">Certificado laboral</span>
+            </a>
+            {% endif %}
+          </div>
+          {% endif %}
+
+          {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones','asistente_administrativa','rrhh','conductor') %}
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">SST, calidad y novedades</span>
+            {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones','asistente_administrativa') %}
+            {% set is_sst = request.path.startswith('/sst') %}
+            <a href="{{ url_for('sst.dashboard') }}" class="{{ nav_active if is_sst else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_sst %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">health_and_safety</span>
+              <span class="sidebar-label font-label text-label-lg">Panel SST / HSE</span>
+            </a>
+            {% endif %}
+            {% set is_nov = request.path.startswith('/novedades') %}
+            <a href="{{ url_for('sst.novedades_panel') }}" class="{{ nav_active if is_nov else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_nov %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">campaign</span>
+              <span class="sidebar-label font-label text-label-lg">Panel de novedades</span>
+            </a>
+            {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones') %}
+            {% set is_audq = request.path.startswith('/recursos/auditorias') %}
+            <a href="{{ url_for('resources.audits_list') }}" class="{{ nav_active if is_audq else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_audq %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">verified</span>
+              <span class="sidebar-label font-label text-label-lg">Calidad y auditorías</span>
+            </a>
+            {% endif %}
+          </div>
+          {% endif %}
+
+          {% if has_role('gerencia','contabilidad') %}
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Finanzas</span>
+            {% set is_acc = request.path.startswith('/contabilidad') %}
+            <a href="{{ url_for('accounting.index') }}" class="{{ nav_active if is_acc else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_acc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">account_balance</span>
+              <span class="sidebar-label font-label text-label-lg">Contabilidad</span>
+            </a>
+          </div>
+          {% endif %}
+
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Mi cuenta</span>
+            {% set is_ntf = request.path.startswith('/notificaciones') %}
+            <a href="{{ url_for('notifications.notification_list') }}" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded {{ 'bg-primary-container text-on-primary-container' if is_ntf else 'text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface' }} transition-colors duration-state-change">
+              <span class="flex items-center gap-3 min-w-0">
+                <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_ntf %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">notifications</span>
+                <span class="sidebar-label font-label text-label-lg">Notificaciones</span>
+              </span>
+              {% if unread_notifications_count %}
+              <span class="sidebar-label inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-error text-on-error tabular-nums">
+                <span class="font-label text-label-sm">{{ unread_notifications_count }}</span>
+              </span>
+              {% endif %}
+            </a>
+            {% set is_prf = request.path == '/rrhh/mi-perfil' %}
+            <a href="{{ url_for('employees.my_profile') }}" class="{{ nav_active if is_prf else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">account_circle</span>
+              <span class="sidebar-label font-label text-label-lg">Mi perfil</span>
+            </a>
+            {% if not is_admin %}
+            {% set is_my_att = request.path.startswith('/asistencia/mi-asistencia') %}
+            <a href="{{ url_for('attendance.my_attendance') }}" class="{{ nav_active if is_my_att else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">event_available</span>
+              <span class="sidebar-label font-label text-label-lg">Mi asistencia</span>
+            </a>
+            {% endif %}
+            {% set is_pwd = request.endpoint == 'auth.change_password' %}
+            <a href="{{ url_for('auth.change_password') }}" class="{{ nav_active if is_pwd else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">key</span>
+              <span class="sidebar-label font-label text-label-lg">Cambiar contraseña</span>
+            </a>
+          </div>
+
+          {% if has_role('gerencia') %}
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Administración</span>
+            {% if is_admin %}
+            {% set is_adm = request.path == '/admin' %}
+            <a href="{{ url_for('admin.console') }}" class="{{ nav_active if is_adm else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_adm %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">settings</span>
+              <span class="sidebar-label font-label text-label-lg">Centro administrativo</span>
+            </a>
+            {% set is_usr = request.path.startswith('/admin/usuarios') %}
+            <a href="{{ url_for('admin.users_list') }}" class="{{ nav_active if is_usr else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_usr %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">manage_accounts</span>
+              <span class="sidebar-label font-label text-label-lg">Usuarios y roles</span>
+            </a>
+            {% set is_prm = request.path.startswith('/admin/permisos') %}
+            <a href="{{ url_for('admin.permissions_matrix') }}" class="{{ nav_active if is_prm else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_prm %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">tune</span>
+              <span class="sidebar-label font-label text-label-lg">Matriz de permisos</span>
+            </a>
+            {% set is_fnc = request.path.startswith('/admin/funciones') %}
+            <a href="{{ url_for('admin.functions_matrix') }}" class="{{ nav_active if is_fnc else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_fnc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">checklist</span>
+              <span class="sidebar-label font-label text-label-lg">Matriz de funciones</span>
+            </a>
+            {% endif %}
+            {% set is_auds = request.path.startswith('/admin/auditoria') %}
+            <a href="{{ url_for('admin.audit_list') }}" class="{{ nav_active if is_auds else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_auds %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">policy</span>
+              <span class="sidebar-label font-label text-label-lg">Auditoría</span>
+            </a>
+          </div>
+          {% endif %}
+        </nav>
+      </div>
+
+      <!-- Pie del sidebar -->
+      <div class="p-3 border-t border-outline-subtle shrink-0">
+        <div class="sidebar-label flex items-center justify-between px-2.5 py-2 rounded bg-surface-subtle">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">lock</span>
+            <span class="font-label text-label-md text-on-surface">Sesión segura</span>
+          </div>
+          <span class="font-mono text-mono-sm text-on-surface-muted">Activo</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Contenedor principal -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <!-- Topbar Stitch -->
+      <header class="h-16 bg-surface border-b border-outline-subtle sticky top-0 z-20 px-4 lg:px-6 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 flex-1 max-w-lg">
+          <button id="mobile-menu-btn" type="button" aria-label="Abrir menú" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded border border-outline-subtle text-on-surface hover:bg-surface-subtle">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">menu</span>
+          </button>
+          <span class="hidden xl:inline-flex font-label text-label-md text-on-surface-muted shrink-0">Jardines de la Costa S.A.S.</span>
+          {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','sst','supervisor_sst','contabilidad') %}
+          <span class="hidden xl:inline-block h-4 w-px bg-outline-subtle" aria-hidden="true"></span>
+          <form action="{{ url_for('employees.employee_list') }}" method="get" class="relative flex items-center w-full">
+            <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 pointer-events-none" aria-hidden="true">search</span>
+            <input id="global-search-input" type="search" name="q" placeholder="Buscar empleados..." aria-label="Buscador global" class="w-full rounded border border-outline-subtle bg-surface-canvas pl-9 pr-16 py-1.5 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+            <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-outline-subtle bg-surface text-on-surface-subtle-text font-mono text-mono-sm absolute right-2.5">Ctrl K</kbd>
+          </form>
+          {% endif %}
+        </div>
+
+        <div class="flex items-center gap-3">
+          {% if has_role('gerencia','contabilidad','rrhh','asistente_administrativa','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst') %}
+          <a href="{{ url_for('api.kpi_pdf') }}" class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+            <span class="font-label text-label-md">Reporte KPI</span>
+          </a>
+          {% endif %}
+
+          <!-- Campana de notificaciones -->
+          <a href="{{ url_for('notifications.notification_list') }}" aria-label="Notificaciones{% if unread_notifications_count %}: {{ unread_notifications_count }} sin leer{% endif %}" class="relative inline-flex items-center justify-center w-9 h-9 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">notifications</span>
+            {% if unread_notifications_count %}
+            <span aria-hidden="true" class="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-error text-on-error tabular-nums">
+              <span class="font-label text-label-sm">{{ unread_notifications_count }}</span>
+            </span>
+            {% endif %}
+          </a>
+
+          <div class="h-6 w-px bg-outline-subtle hidden sm:block" aria-hidden="true"></div>
+
+          <!-- Perfil de usuario + Cerrar sesión -->
+          {% set name_parts = (g.user.full_name or 'U').split() %}
+          {% set initials = (name_parts[0][:1] ~ (name_parts[1][:1] if name_parts|length > 1 else ''))|upper %}
+          <div class="flex items-center gap-2.5">
+            <a href="{{ url_for('employees.my_profile') }}" class="flex items-center gap-2.5 hover:opacity-85 transition-opacity">
+              <div class="w-8 h-8 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+                <span class="font-label text-label-md">{{ initials }}</span>
+              </div>
+              <div class="hidden sm:flex flex-col">
+                <span class="font-label text-label-md text-on-surface leading-tight">{{ g.user.full_name }}</span>
+                <span class="font-label text-label-sm text-on-surface-subtle-text leading-tight">{{ primary_role_label|default('Usuario del sistema') }}</span>
+              </div>
+            </a>
+            <form method="post" action="{{ url_for('auth.logout') }}" class="inline-flex">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" aria-label="Cerrar sesión" title="Cerrar sesión" class="inline-flex items-center justify-center w-8 h-8 rounded text-on-surface-muted hover:bg-surface-subtle hover:text-error transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">logout</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      </header>
+
+      <!-- Contenido principal -->
+      <main class="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto flex flex-col gap-6">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+          <div class="flex flex-col gap-2" aria-live="polite">
+            {% for category, message in messages %}
+              {% if category in ['danger', 'error'] %}
+                {% set alert_cls = 'bg-error-container text-on-error-container border-error/30' %}
+                {% set alert_icon = 'error' %}
+              {% elif category == 'warning' %}
+                {% set alert_cls = 'bg-warning-container text-on-warning-container border-warning/30' %}
+                {% set alert_icon = 'warning' %}
+              {% elif category == 'success' %}
+                {% set alert_cls = 'bg-success-container text-on-success-container border-success/30' %}
+                {% set alert_icon = 'check_circle' %}
+              {% else %}
+                {% set alert_cls = 'bg-info-container text-on-info-container border-info/30' %}
+                {% set alert_icon = 'info' %}
+              {% endif %}
+              <div role="alert" class="rounded-lg border px-4 py-3 flex items-center justify-between gap-3 {{ alert_cls }}">
+                <div class="flex items-center gap-2.5">
+                  <span class="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">{{ alert_icon }}</span>
+                  <span class="font-body text-body-sm">{{ message }}</span>
+                </div>
+                <button type="button" onclick="this.closest('[role=alert]').remove()" class="inline-flex items-center justify-center w-6 h-6 rounded hover:bg-black/5" aria-label="Cerrar alerta">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+                </button>
+              </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+      </main>
     </div>
-    <div class="sidebar-caption">Centro de control</div>
-    <nav class="sidebar-nav">
-      <a class="sidebar-link" href="{{ url_for('main.dashboard') }}"><i class="bi bi-grid-1x2-fill"></i><span>Inicio</span></a>
-      <div class="sidebar-section">Mi operación</div>
-      <a class="sidebar-link" href="{{ url_for('auth.change_password') }}"><i class="bi bi-key-fill"></i><span>Cambiar contraseña</span></a>
-      <a class="sidebar-link" href="{{ url_for('employees.my_profile') }}"><i class="bi bi-person-circle"></i><span>Mi perfil</span></a>
-      <a class="sidebar-link" href="{{ url_for('notifications.notification_list') }}"><i class="bi bi-bell-fill"></i><span>Notificaciones{% if unread_notifications_count %} ({{ unread_notifications_count }}){% endif %}</span></a>
-      {% if has_role('operaciones','supervisor_operaciones','coordinador_operativo','conductor') %}
-      <div class="sidebar-section">Operación</div>
-      <a class="sidebar-link" href="{{ url_for('projects.project_list') }}"><i class="bi bi-kanban-fill"></i><span>Proyectos y obras</span></a>
-      <a class="sidebar-link" href="{{ url_for('employees.crew_list') }}"><i class="bi bi-people-fill"></i><span>Cuadrillas</span></a>
-      <a class="sidebar-link" href="{{ url_for('resources.materials_list') }}"><i class="bi bi-box-seam-fill"></i><span>Abastecimiento</span></a>
-      <a class="sidebar-link" href="{{ url_for('resources.equipment_list') }}"><i class="bi bi-truck-front-fill"></i><span>Maquinaria y equipos</span></a>
-      {% endif %}
-      {% if is_admin or has_role('rrhh','asistente_administrativa','gerencia','coordinador_operativo','supervisor_operaciones') %}
-      <div class="sidebar-section">Personas</div>
-      <a class="sidebar-link" href="{{ url_for('employees.employee_list') }}"><i class="bi bi-person-vcard-fill"></i><span>Recursos humanos</span></a>
-      {% if has_role('rrhh','asistente_administrativa','gerencia','coordinador_operativo') %}<a class="sidebar-link" href="{{ url_for('hr.payroll_list') }}"><i class="bi bi-cash-coin"></i><span>Nómina</span></a>{% endif %}
-      {% if has_role('admin','gerencia','rrhh','asistente_administrativa','coordinador_operativo') %}<a class="sidebar-link" href="{{ url_for('accounting.index') }}"><i class="bi bi-journal-check"></i><span>Contabilidad</span></a>{% endif %}
-      <a class="sidebar-link" href="{{ url_for('hr.evaluation_list') }}"><i class="bi bi-bar-chart-line-fill"></i><span>Desempeño 9-Box</span></a>
-      {% endif %}
-      {% if has_role('sst','supervisor_sst','coordinador_operativo') %}
-      <div class="sidebar-section">Control y cumplimiento</div>
-      <a class="sidebar-link" href="{{ url_for('sst.dashboard') }}"><i class="bi bi-shield-check"></i><span>SST / HSE</span></a>
-      {% endif %}
-      {% if has_role('operaciones','supervisor_operaciones','coordinador_operativo','sst','supervisor_sst') %}<a class="sidebar-link" href="{{ url_for('resources.audits_list') }}"><i class="bi bi-clipboard2-check-fill"></i><span>Calidad y auditorías</span></a>{% endif %}
-      {% if is_admin %}<div class="sidebar-section">Administración</div><a class="sidebar-link" href="{{ url_for('admin.users_list') }}"><i class="bi bi-person-gear"></i><span>Usuarios y permisos</span></a>{% endif %}
-    </nav>
-    <div class="sidebar-footer"><div class="secure-badge"><i class="bi bi-shield-lock-fill"></i><span><strong>Entorno protegido</strong><small>Actividad trazable</small></span></div></div>
-  </aside>
-  <div class="sidebar-backdrop" data-sidebar-toggle></div>
-  <div class="erp-main">
-    <header class="app-topbar">
-      <button class="sidebar-toggle d-lg-none" type="button" data-sidebar-toggle><i class="bi bi-list"></i></button>
-      <div class="topbar-context"><img class="topbar-logo topbar-logo-large" src="{{ url_for('static', filename='img/jdc-logo.ico') }}" alt="Jardines de la Costa"><span class="topbar-title">Centro de operaciones</span></div>
-      <div class="topbar-actions"><a class="quick-action position-relative" href="{{ url_for('notifications.notification_list') }}" title="Notificaciones"><i class="bi bi-bell"></i><span class="d-none d-md-inline">Alertas</span>{% if unread_notifications_count %}<span class="badge rounded-pill text-bg-danger ms-1">{{ unread_notifications_count }}</span>{% endif %}</a><a class="quick-action" href="{{ url_for('api.kpi_pdf') }}"><i class="bi bi-file-earmark-arrow-down"></i><span class="d-none d-md-inline">Reporte</span></a><div class="dropdown"><button class="profile-chip dropdown-toggle" data-bs-toggle="dropdown"><span class="profile-avatar">{{ g.user.full_name[:1]|upper }}</span><span class="d-none d-sm-flex flex-column text-start"><strong>{{ g.user.full_name }}</strong><small>{{ 'Administrador' if is_admin else 'Usuario del sistema' }}</small></span></button><ul class="dropdown-menu dropdown-menu-end shadow-lg"><li><a class="dropdown-item" href="{{ url_for('employees.my_profile') }}">Mi perfil</a></li>{% if is_admin %}<li><a class="dropdown-item" href="{{ url_for('admin.users_list') }}">Usuarios y permisos</a></li><li><hr class="dropdown-divider"></li>{% endif %}<li><a class="dropdown-item" href="{{ url_for('auth.change_password') }}">Cambiar contraseña</a></li><li><form method="post" action="{{ url_for('auth.logout') }}" class="px-3"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="dropdown-item px-0">Cerrar sesión</button></form></li></ul></div></div>
-    </header>
-    <main class="workspace-container">
+  </div>
 {% else %}
-  <header class="public-header"><a href="{{ url_for('main.index') }}" class="brand-link"><span class="brand-mark brand-image"><img src="{{ url_for('static', filename='img/jdc-logo.ico') }}" alt="Jardines de la Costa"></span><span><strong>Jardines</strong><small>de la Costa · ERP</small></span></a><span class="public-status"><i class="bi bi-circle-fill"></i> Plataforma segura</span></header><main class="public-container">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="fixed top-4 right-4 z-50 max-w-md flex flex-col gap-2" aria-live="polite">
+      {% for category, message in messages %}
+        {% set alert_cls = 'bg-error-container text-on-error-container border-error/30' if category in ['danger','error'] else ('bg-warning-container text-on-warning-container border-warning/30' if category == 'warning' else 'bg-success-container text-on-success-container border-success/30') %}
+        <div role="alert" class="rounded-lg border px-4 py-3 shadow-md flex items-center justify-between gap-3 {{ alert_cls }}">
+          <span class="font-body text-body-sm">{{ message }}</span>
+          <button type="button" onclick="this.closest('[role=alert]').remove()" class="inline-flex items-center justify-center w-6 h-6 rounded hover:bg-black/5" aria-label="Cerrar">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endwith %}
+  {% block public_content %}{{ self.content() }}{% endblock %}
 {% endif %}
-{% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="flash-stack" aria-live="polite">{% for category,message in messages %}<div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">{{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>{% endfor %}</div>{% endif %}{% endwith %}
-{% block content %}{% endblock %}
-{% if g.user %}</main><footer class="workspace-footer">Jardines de la Costa S.A.S. · Sistema de Gestión Integral</footer></div></div>{% else %}</main>{% endif %}
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="{{ url_for('static', filename='js/lookup.js') }}"></script>
-<script>document.querySelectorAll('[data-sidebar-toggle]').forEach(c=>c.addEventListener('click',()=>document.body.classList.toggle('sidebar-open')));</script>
-{% block scripts %}{% endblock %}
+
+  <script src="{{ url_for('static', filename='js/lookup.js') }}"></script>
+  <script>
+    (function () {
+      const sidebar = document.getElementById('app-sidebar');
+      const collapseBtn = document.getElementById('collapse-sidebar-btn');
+      const collapseIcon = document.getElementById('collapse-icon');
+      const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+      const backdrop = document.getElementById('mobile-backdrop');
+      const storageKey = 'raiz-sidebar-collapsed';
+
+      function applyCollapsed(isCollapsed) {
+        if (!sidebar) return;
+        sidebar.classList.toggle('w-[72px]', isCollapsed);
+        sidebar.classList.toggle('w-64', !isCollapsed);
+        sidebar.querySelectorAll('.sidebar-label, .sidebar-section-title').forEach(function (el) {
+          el.classList.toggle('hidden', isCollapsed);
+        });
+        if (collapseIcon) {
+          collapseIcon.textContent = isCollapsed ? 'chevron_right' : 'chevron_left';
+        }
+      }
+
+      if (sidebar) {
+        try {
+          if (localStorage.getItem(storageKey) === '1' && window.innerWidth >= 1024) {
+            applyCollapsed(true);
+          }
+        } catch (e) {}
+      }
+
+      if (collapseBtn && sidebar) {
+        collapseBtn.addEventListener('click', function () {
+          const next = !sidebar.classList.contains('w-[72px]');
+          applyCollapsed(next);
+          try { localStorage.setItem(storageKey, next ? '1' : '0'); } catch (e) {}
+        });
+      }
+
+      if (mobileMenuBtn && sidebar && backdrop) {
+        mobileMenuBtn.addEventListener('click', function () {
+          sidebar.classList.remove('-translate-x-full');
+          backdrop.classList.remove('hidden');
+        });
+        backdrop.addEventListener('click', function () {
+          sidebar.classList.add('-translate-x-full');
+          backdrop.classList.add('hidden');
+        });
+      }
+
+      document.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          const searchInput = document.getElementById('global-search-input');
+          if (searchInput) {
+            e.preventDefault();
+            searchInput.focus();
+          }
+        }
+      });
+
+      // Modal de confirmación limpio en reemplazo de confirm() nativo
+      document.addEventListener('submit', function (e) {
+        const f = e.target;
+        const h = f.getAttribute && f.getAttribute('onsubmit');
+        if (!h || h.indexOf('confirm(') < 0 || f.dataset.confirmed) return;
+        const m = h.match(/confirm\(['"]([^'"]*)['"]\)/);
+        if (!m) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        f.removeAttribute('onsubmit');
+        const o = document.createElement('div');
+        o.className = 'jdc-confirm';
+        o.innerHTML = '<div class="jdc-confirm-box" role="dialog" aria-modal="true"><p></p><div class="jdc-confirm-actions"><button type="button" class="btn btn-outline-secondary" data-no>Cancelar</button><button type="button" class="btn btn-danger" data-yes>Confirmar</button></div></div>';
+        o.querySelector('p').textContent = m[1];
+        document.body.appendChild(o);
+        o.querySelector('[data-no]').onclick = function () { o.remove(); f.setAttribute('onsubmit', h); };
+        o.querySelector('[data-yes]').onclick = function () { f.dataset.confirmed = '1'; o.remove(); f.submit(); };
+      }, true);
+    })();
+  </script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

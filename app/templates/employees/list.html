@@ -1,12 +1,249 @@
 {% extends 'base.html' %}
-{% if mode == 'employees' %}{% set page_title = 'Empleados' %}{% set new_url = url_for('employees.employee_create') %}{% elif mode == 'contractors' %}{% set page_title = 'Contratistas' %}{% set new_url = url_for('employees.contractor_create') %}{% else %}{% set page_title = 'Cuadrillas de campo' %}{% set new_url = url_for('employees.crew_create') %}{% endif %}
+{% if mode == 'employees' %}
+  {% set page_title = 'Empleados' %}
+  {% set new_url = url_for('employees.employee_create') %}
+  {% set can_create_current = can_manage|default(false) %}
+{% elif mode == 'contractors' %}
+  {% set page_title = 'Contratistas' %}
+  {% set new_url = url_for('employees.contractor_create') %}
+  {% set can_create_current = can_manage|default(false) %}
+{% else %}
+  {% set page_title = 'Cuadrillas de campo' %}
+  {% set new_url = url_for('employees.crew_create') %}
+  {% set can_create_current = can_manage_crews|default(false) %}
+{% endif %}
 {% block title %}{{ page_title }} · RRHH{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Recursos humanos</span><h1 class="h2 mb-1">{{ page_title }}</h1><p class="text-muted mb-0">{% if can_manage|default(false) %}Registro centralizado y trazable del talento operativo.{% else %}Consulta tus datos personales y documentos asociados.{% endif %}</p></div>{% if can_manage|default(false) %}<a class="btn btn-primary" href="{{ new_url }}"><i class="bi bi-plus-lg me-1"></i>Nuevo registro</a>{% endif %}</div>
-{% if can_manage|default(false) %}<div class="d-flex flex-wrap gap-2 mb-3"><a class="btn btn-sm {% if mode == 'employees' %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="{{ url_for('employees.employee_list') }}">Empleados</a><a class="btn btn-sm {% if mode == 'contractors' %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="{{ url_for('employees.contractor_list') }}">Contratistas</a><a class="btn btn-sm {% if mode == 'crews' %}btn-dark{% else %}btn-outline-secondary{% endif %}" href="{{ url_for('employees.crew_list') }}">Cuadrillas</a></div>{% endif %}
-<div class="card border-0 shadow-sm"><div class="card-body border-bottom"><form class="row g-2" method="get"><div class="col-12 col-md-6"><label class="visually-hidden" for="q">Buscar</label><input class="form-control" id="q" name="q" value="{{ search|default('') }}" placeholder="Buscar por identificación o nombre"></div><div class="col-12 col-md-auto"><button class="btn btn-outline-secondary" type="submit"><i class="bi bi-search me-1"></i>Buscar</button></div></form></div><div class="table-responsive"><table class="table align-middle mb-0">
-{% if mode == 'employees' %}<thead><tr><th>Persona</th><th>Identificación</th><th>Cargo</th><th>EPS / ARL</th><th>Estado</th>{% if can_manage|default(false) %}<th class="text-end">Acciones</th>{% endif %}</tr></thead><tbody>{% for employee in employees %}<tr><td><a class="fw-semibold text-decoration-none" href="{{ url_for('employees.employee_profile', employee_id=employee.id) }}">{{ employee.first_name }} {{ employee.last_name }}</a>{% if employee.email %}<div class="small text-muted">{{ employee.email }}</div>{% endif %}</td><td>{{ employee.identification_number }}</td><td>{{ employee.position or '—' }}</td><td><div>{{ employee.eps_display or '—' }}</div><div class="small text-muted">{{ employee.arl_display or 'ARL no registrada' }}</div></td><td>{% if can_manage|default(false) %}<form method="post" action="{{ url_for('employees.employee_status_update', employee_id=employee.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-select form-select-sm status-select status-{{ employee.status }}" name="status" onchange="this.form.submit()" aria-label="Cambiar estado de {{ employee.first_name }} {{ employee.last_name }}">{% for option,label in [('active','Activo'),('inactive','Inactivo'),('suspended','Suspendido'),('incapacitated','Incapacitado')] %}<option value="{{ option }}" {% if employee.status == option %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></form>{% else %}<span class="status-pill status-{{ employee.status }}">{{ {'active':'Activo','inactive':'Inactivo','suspended':'Suspendido','incapacitated':'Incapacitado'}.get(employee.status, employee.status|replace('_',' ')|title) }}</span>{% endif %}</td>{% if can_manage|default(false) %}<td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('employees.employee_edit', employee_id=employee.id) }}" aria-label="Editar"><i class="bi bi-pencil"></i></a><form class="d-inline" method="post" action="{{ url_for('employees.employee_delete', employee_id=employee.id) }}" onsubmit="return confirm('¿Confirmas eliminar este empleado? La eliminación será lógica y quedará trazada.');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="confirm" value="1"><button class="btn btn-sm btn-outline-danger" type="submit" aria-label="Eliminar"><i class="bi bi-trash"></i></button></form></td>{% endif %}</tr>{% else %}<tr><td colspan="6" class="text-center text-muted py-5">No hay empleados que mostrar.</td></tr>{% endfor %}</tbody>
-{% elif mode == 'contractors' %}<thead><tr><th>Razón social</th><th>NIT</th><th>Contacto</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead><tbody>{% for contractor in contractors %}<tr><td class="fw-semibold">{{ contractor.legal_name }}</td><td>{{ contractor.tax_id }}</td><td>{{ contractor.contact_name or contractor.email or '—' }}</td><td><span class="status-pill status-{{ contractor.status }}">{{ contractor.status|title }}</span></td><td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('employees.contractor_edit', contractor_id=contractor.id) }}"><i class="bi bi-pencil"></i></a></td></tr>{% else %}<tr><td colspan="5" class="text-center text-muted py-5">No hay contratistas que mostrar.</td></tr>{% endfor %}</tbody>
-{% else %}<thead><tr><th>Cuadrilla</th><th>Supervisor</th><th>Proyecto</th><th>Integrantes</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead><tbody>{% for crew in crews %}<tr><td class="fw-semibold">{{ crew.name }}</td><td>{{ crew.supervisor_name or 'Sin asignar' }}</td><td>{{ crew.project_name or 'Sin proyecto' }}</td><td>{{ crew.member_count }}</td><td><span class="status-pill status-{{ crew.status }}">{{ crew.status|title }}</span></td><td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('employees.crew_edit', crew_id=crew.id) }}"><i class="bi bi-pencil"></i></a></td></tr>{% else %}<tr><td colspan="6" class="text-center text-muted py-5">No hay cuadrillas que mostrar.</td></tr>{% endfor %}</tbody>{% endif %}
-</table></div></div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">{% if mode == 'crews' %}OPERACIÓN{% else %}RECURSOS HUMANOS{% endif %}</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">{{ page_title }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">{% if can_create_current %}Registro centralizado y trazable del talento operativo.{% else %}Consulta de información operativa autorizada según tu rol.{% endif %}</p>
+  </div>
+  {% if can_create_current %}
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="{{ new_url }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-lg">Nuevo registro</span>
+    </a>
+  </div>
+  {% endif %}
+</section>
+
+<section class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+  <div role="tablist" aria-label="Categorías de personal" class="inline-flex items-center gap-1 p-1 rounded-lg bg-surface-subtle border border-outline-subtle w-fit">
+    {% if can_view_all|default(false) %}
+    <a href="{{ url_for('employees.employee_list') }}" role="tab" aria-selected="{{ 'true' if mode == 'employees' else 'false' }}" class="px-3.5 py-1.5 rounded {{ 'bg-surface text-on-surface shadow-xs' if mode == 'employees' else 'text-on-surface-muted hover:text-on-surface' }} transition-colors duration-state-change">
+      <span class="font-label text-label-md">Empleados</span>
+    </a>
+    {% endif %}
+    {% if can_manage|default(false) %}
+    <a href="{{ url_for('employees.contractor_list') }}" role="tab" aria-selected="{{ 'true' if mode == 'contractors' else 'false' }}" class="px-3.5 py-1.5 rounded {{ 'bg-surface text-on-surface shadow-xs' if mode == 'contractors' else 'text-on-surface-muted hover:text-on-surface' }} transition-colors duration-state-change">
+      <span class="font-label text-label-md">Contratistas</span>
+    </a>
+    {% endif %}
+    {% if can_view_crews|default(false) %}
+    <a href="{{ url_for('employees.crew_list') }}" role="tab" aria-selected="{{ 'true' if mode == 'crews' else 'false' }}" class="px-3.5 py-1.5 rounded {{ 'bg-surface text-on-surface shadow-xs' if mode == 'crews' else 'text-on-surface-muted hover:text-on-surface' }} transition-colors duration-state-change">
+      <span class="font-label text-label-md">Cuadrillas</span>
+    </a>
+    {% endif %}
+  </div>
+
+  {% if mode == 'employees' %}
+  <form method="get" class="flex items-center gap-2 w-full md:w-auto">
+    <label class="relative flex-1 md:w-80">
+      <span class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+      <input id="q" name="q" type="search" value="{{ search|default('') }}" placeholder="Buscar por identificación o nombre" aria-label="Buscar empleado" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-1.5 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+    </label>
+    <button type="submit" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
+      <span class="font-label text-label-md">Buscar</span>
+    </button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      {% if mode == 'employees' %}
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted min-w-[230px]">PERSONA</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">IDENTIFICACIÓN</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">CARGO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">EPS / ARL</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[160px]">ESTADO</th>
+          {% if can_manage|default(false) %}
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for employee in employees %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+          <td class="px-5 py-3.5">
+            <a href="{{ url_for('employees.employee_profile', employee_id=employee.id) }}" class="font-label text-label-lg text-primary hover:underline">{{ employee.first_name }} {{ employee.last_name }}</a>
+            {% if employee.email %}
+            <div class="font-body text-body-sm text-on-surface-subtle-text">{{ employee.email }}</div>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3.5">
+            <span class="font-mono text-mono-sm text-on-surface tabular-nums">{{ employee.identification_number }}</span>
+          </td>
+          <td class="px-4 py-3.5">
+            <span class="font-body text-body-md text-on-surface-muted">{{ employee.position or '—' }}</span>
+          </td>
+          <td class="px-4 py-3.5">
+            <div class="flex flex-col">
+              <span class="font-label text-label-md text-on-surface">{{ employee.eps_display or '—' }}</span>
+              <span class="font-body text-body-sm text-on-surface-subtle-text">{{ employee.arl_display or 'ARL no registrada' }}</span>
+            </div>
+          </td>
+          <td class="px-4 py-3.5">
+            {% if can_manage|default(false) %}
+            <form method="post" action="{{ url_for('employees.employee_status_update', employee_id=employee.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <select name="status" onchange="this.form.submit()" aria-label="Cambiar estado de {{ employee.first_name }} {{ employee.last_name }}" class="rounded-full border border-outline-subtle px-3 py-1 text-label-sm font-label focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none {{ 'bg-success-container text-on-success-container' if employee.status == 'active' else 'bg-info-container text-on-info-container' if employee.status == 'vacation' else 'bg-error-container text-on-error-container' if employee.status in ['incapacitated','suspended'] else 'bg-surface-subtle text-on-surface-muted' }}">
+                {% for option, label in [('active','Activo'),('inactive','Inactivo'),('suspended','Suspendido'),('incapacitated','Incapacitado'),('vacation','En vacaciones')] %}
+                <option value="{{ option }}" {% if employee.status == option %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </form>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shrink-0 {{ 'bg-success-container text-on-success-container' if employee.status == 'active' else 'bg-info-container text-on-info-container' if employee.status == 'vacation' else 'bg-error-container text-on-error-container' if employee.status in ['incapacitated','suspended'] else 'bg-surface-subtle text-on-surface-muted' }}">
+              <span class="w-1.5 h-1.5 rounded-full {{ 'bg-success' if employee.status == 'active' else 'bg-info' if employee.status == 'vacation' else 'bg-error' if employee.status in ['incapacitated','suspended'] else 'bg-outline' }}" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ {'active':'Activo','inactive':'Inactivo','suspended':'Suspendido','incapacitated':'Incapacitado','vacation':'En vacaciones'}.get(employee.status, employee.status|replace('_',' ')|title) }}</span>
+            </span>
+            {% endif %}
+          </td>
+          {% if can_manage|default(false) %}
+          <td class="px-5 py-3.5 text-right">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              <a href="{{ url_for('employees.employee_edit', employee_id=employee.id) }}" aria-label="Editar empleado {{ employee.first_name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
+              </a>
+              {% if can_delete|default(false) %}
+              <form class="inline" method="post" action="{{ url_for('employees.employee_delete', employee_id=employee.id) }}" onsubmit="return confirm('¿Confirmas eliminar este empleado? La eliminación será lógica y quedará trazada.');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="confirm" value="1">
+                <button type="submit" aria-label="Eliminar empleado {{ employee.first_name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-error hover:bg-error-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="{{ 6 if can_manage|default(false) else 5 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay empleados que mostrar.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% elif mode == 'contractors' %}
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">RAZÓN SOCIAL</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">NIT</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">CONTACTO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">ESTADO</th>
+          {% if can_manage|default(false) %}
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for contractor in contractors %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+          <td class="px-5 py-3.5"><span class="font-label text-label-lg text-on-surface">{{ contractor.legal_name }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-mono text-mono-sm text-on-surface tabular-nums">{{ contractor.tax_id }}</span></td>
+          <td class="px-4 py-3.5"><span class="font-body text-body-md text-on-surface-muted">{{ contractor.contact_name or contractor.email or '—' }}</span></td>
+          <td class="px-4 py-3.5">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full {{ 'bg-success-container text-on-success-container' if contractor.status == 'active' else 'bg-surface-subtle text-on-surface-muted' }}">
+              <span class="w-1.5 h-1.5 rounded-full {{ 'bg-success' if contractor.status == 'active' else 'bg-outline' }}" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ {'active':'Activo','inactive':'Inactivo'}.get(contractor.status, contractor.status|title) }}</span>
+            </span>
+          </td>
+          {% if can_manage|default(false) %}
+          <td class="px-5 py-3.5 text-right">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              <a href="{{ url_for('employees.contractor_edit', contractor_id=contractor.id) }}" aria-label="Editar contratista" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
+              </a>
+              {% if can_delete|default(false) %}
+              <form class="inline" method="post" action="{{ url_for('employees.contractor_delete', contractor_id=contractor.id) }}" onsubmit="return confirm('¿Confirmas eliminar este contratista?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="confirm" value="1">
+                <button type="submit" aria-label="Eliminar contratista" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-error hover:bg-error-container transition-colors duration-state-change">
+                  <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="{{ 5 if can_manage|default(false) else 4 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay contratistas que mostrar.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% else %}
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted min-w-[200px]">CUADRILLA</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[200px]">SUPERVISOR</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">PROYECTO / FRENTE</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">INTEGRANTES</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[120px]">ESTADO</th>
+          {% if can_manage_crews|default(false) %}
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for crew in crews %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+          <td class="px-5 py-4"><span class="font-label text-label-lg text-on-surface">{{ crew.name }}</span></td>
+          <td class="px-4 py-4"><span class="font-body text-body-md text-on-surface-muted">{{ crew.supervisor_name or 'Sin asignar' }}</span></td>
+          <td class="px-4 py-4">
+            <div class="flex flex-col gap-0.5">
+              <span class="font-body text-body-md text-on-surface">{{ crew.project_name or 'Sin proyecto' }}</span>
+              {% if crew.phase_name %}
+              <span class="inline-flex items-center gap-1 font-label text-label-sm text-primary">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">layers</span>
+                <span>{{ crew.phase_sequence }}. {{ crew.phase_name }}</span>
+              </span>
+              {% else %}
+              <span class="font-body text-body-sm text-on-surface-subtle-text">Sin frente asignado</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="px-4 py-4"><span class="font-mono text-mono-sm text-on-surface tabular-nums">{{ crew.member_count }}</span></td>
+          <td class="px-4 py-4">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full {{ 'bg-success-container text-on-success-container' if crew.status == 'active' else 'bg-surface-subtle text-on-surface-muted' }}">
+              <span class="w-1.5 h-1.5 rounded-full {{ 'bg-success' if crew.status == 'active' else 'bg-outline' }}" aria-hidden="true"></span>
+              <span class="font-label text-label-sm">{{ {'active':'Activa','inactive':'Inactiva'}.get(crew.status, crew.status|title) }}</span>
+            </span>
+          </td>
+          {% if can_manage_crews|default(false) %}
+          <td class="px-5 py-4 text-right">
+            <a href="{{ url_for('employees.crew_edit', crew_id=crew.id) }}" aria-label="Editar cuadrilla {{ crew.name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
+            </a>
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="{{ 6 if can_manage_crews|default(false) else 5 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay cuadrillas que mostrar.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endif %}
+    </table>
+  </div>
+</section>
 {% endblock %}

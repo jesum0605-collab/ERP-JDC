@@ -1,0 +1,189 @@
+{% extends 'base.html' %}
+{% block title %}Matriz de funciones · Administración{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center gap-2">
+      <a href="{{ url_for('admin.console') }}" class="text-label-sm font-label uppercase text-on-surface-subtle-text hover:text-primary transition-colors">ADMINISTRACIÓN</a>
+      <span class="text-on-surface-subtle-text text-label-sm font-label" aria-hidden="true">/</span>
+      <span class="font-label text-label-sm uppercase text-primary">ORGANIZACIÓN</span>
+    </div>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Matriz de funciones</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Define las responsabilidades y funciones operativas o administrativas por cargo y por colaborador específico (independiente de los permisos técnicos del sistema).</p>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+    <a href="{{ url_for('admin.permissions_matrix') }}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
+      <span class="font-label text-label-md">Matriz de permisos</span>
+    </a>
+  </div>
+</section>
+
+<!-- Agregar nueva función al catálogo -->
+<section class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+  <form method="post" action="{{ url_for('admin.function_create') }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="md:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Área *</label>
+      <select name="area" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface">
+        <option value="Operación">Operación</option>
+        <option value="Talento Humano">Talento Humano</option>
+        <option value="SST / HSE">SST / HSE</option>
+        <option value="Dirección">Dirección</option>
+        <option value="Finanzas">Finanzas</option>
+        <option value="Administración">Administración</option>
+      </select>
+    </div>
+    <div class="md:col-span-4 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Nombre de la función *</label>
+      <input name="name" required placeholder="Ej. Recolección de firmas de entrega de dotación" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+    </div>
+    <div class="md:col-span-4 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Descripción / alcance</label>
+      <input name="description" placeholder="Detalle operativo de la responsabilidad..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+    </div>
+    <div class="md:col-span-2">
+      <button type="submit" class="w-full inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">
+        <span class="material-symbols-outlined text-[17px]">add</span>
+        <span>Nueva función</span>
+      </button>
+    </div>
+  </form>
+</section>
+
+<!-- Pestañas: Por cargo / Por colaborador específico -->
+<div class="inline-flex rounded-lg bg-surface-subtle p-1 border border-outline-subtle w-fit" role="tablist">
+  <button type="button" data-fn-tab="roles" role="tab" aria-selected="{{ 'true' if active_tab != 'individual' else 'false' }}"
+          class="fn-tab-btn px-4 py-1.5 rounded font-label text-label-md {{ 'bg-surface text-on-surface shadow-xs' if active_tab != 'individual' else 'text-on-surface-muted hover:text-on-surface' }}">
+    Por cargo / rol ({{ roles|length }})
+  </button>
+  <button type="button" data-fn-tab="individual" role="tab" aria-selected="{{ 'true' if active_tab == 'individual' else 'false' }}"
+          class="fn-tab-btn px-4 py-1.5 rounded font-label text-label-md {{ 'bg-surface text-on-surface shadow-xs' if active_tab == 'individual' else 'text-on-surface-muted hover:text-on-surface' }}">
+    Por colaborador específico ({{ employees|length }})
+  </button>
+</div>
+
+<!-- TAB 1: FUNCIONES POR CARGO / ROL -->
+<div id="tab-fn-roles" class="{{ 'hidden' if active_tab == 'individual' else '' }}">
+  <form method="post" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="px-5 py-3.5 border-b border-outline-subtle flex items-center justify-between gap-2">
+      <h2 class="font-headline text-title-md text-on-surface">Funciones estándar por cargo / rol</h2>
+      <span class="px-2.5 py-0.5 rounded-full bg-surface-subtle font-label text-label-sm text-on-surface-muted">{{ functions|length }} funciones</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted min-w-[120px]">ÁREA</th>
+            <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted min-w-[260px] sticky left-0 z-10 bg-surface-subtle border-r border-outline-subtle">FUNCIÓN / RESPONSABILIDAD</th>
+            {% for role in roles %}
+            <th class="px-3 py-3 font-label text-label-sm text-on-surface-muted text-center whitespace-nowrap uppercase">{{ role.name|replace('_', ' ') }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for fn in functions %}
+          <tr class="bg-surface hover:bg-surface-subtle/60">
+            <td class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-surface-subtle font-label text-label-sm text-on-surface-muted">{{ fn.area }}</span></td>
+            <td class="px-4 py-3 sticky left-0 z-10 bg-surface border-r border-outline-subtle">
+              <div class="font-label text-label-md text-on-surface">{{ fn.name }}</div>
+              {% if fn.description %}<div class="font-body text-body-sm text-on-surface-subtle-text">{{ fn.description }}</div>{% endif %}
+            </td>
+            {% for role in roles %}
+            <td class="px-3 py-3 text-center">
+              <input type="checkbox" name="func_{{ role.id }}" value="{{ fn.id }}" {% if (role.id, fn.id) in assigned_role_functions %}checked{% endif %} aria-label="{{ role.name }} {{ fn.name }}" class="h-4 w-4 rounded border-outline text-primary focus:ring-primary/20">
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="px-5 py-4 border-t border-outline-subtle bg-surface-canvas flex items-center justify-between gap-3">
+      <span class="font-body text-body-sm text-on-surface-subtle-text">Define las responsabilidades esperadas de cada cargo (no modifica permisos técnicos).</span>
+      <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]">save</span>
+        <span>Guardar funciones por cargo</span>
+      </button>
+    </div>
+  </form>
+</div>
+
+<!-- TAB 2: FUNCIONES POR COLABORADOR ESPECÍFICO -->
+<div id="tab-fn-individual" class="{{ '' if active_tab == 'individual' else 'hidden' }} flex flex-col gap-4">
+  <section class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <form method="get" class="flex flex-col sm:flex-row sm:items-end gap-3">
+      <input type="hidden" name="tab" value="individual">
+      <div class="flex-1 flex flex-col gap-1">
+        <label for="sel-fn-emp" class="font-label text-label-sm text-on-surface-muted">Seleccionar colaborador</label>
+        <select id="sel-fn-emp" name="employee_id" onchange="this.form.submit()" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+          {% for emp in employees %}
+          <option value="{{ emp.id }}" {% if selected_employee and selected_employee.id == emp.id %}selected{% endif %}>
+            {{ emp.name }} ({{ emp.identification_number }}){% if emp.position %} · {{ emp.position }}{% endif %}{% if emp.fn_count %} — {{ emp.fn_count }} función(es){% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="px-4 py-2 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-md text-on-surface">Cargar</button>
+    </form>
+  </section>
+
+  {% if selected_employee %}
+  <form method="post" action="{{ url_for('admin.employee_functions_update', employee_id=selected_employee.id) }}" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="px-5 py-3.5 border-b border-outline-subtle">
+      <h2 class="font-headline text-title-md text-on-surface">Funciones asignadas a {{ selected_employee.name }}</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Cargo actual: {{ selected_employee.position or 'Sin cargo' }} · Puedes asignar funciones adicionales o específicas sin cambiar su cargo.</p>
+    </div>
+    <div class="divide-y divide-outline-subtle">
+      {% for fn in functions %}
+      <label class="px-5 py-3 flex items-start gap-3 hover:bg-surface-subtle/50 cursor-pointer">
+        <input type="checkbox" name="function_ids" value="{{ fn.id }}" {% if fn.id in assigned_emp_functions %}checked{% endif %} class="mt-1 h-4 w-4 rounded border-outline text-primary focus:ring-primary/20">
+        <div class="flex flex-col gap-0.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-label text-label-md text-on-surface">{{ fn.name }}</span>
+            <span class="px-2 py-0.5 rounded bg-surface-subtle font-label text-[11px] text-on-surface-muted">{{ fn.area }}</span>
+          </div>
+          {% if fn.description %}<span class="font-body text-body-sm text-on-surface-subtle-text">{{ fn.description }}</span>{% endif %}
+        </div>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="px-5 py-4 border-t border-outline-subtle bg-surface-canvas flex items-center justify-between gap-3">
+      <span class="font-body text-body-sm text-on-surface-subtle-text">Queda trazado en el historial de auditoría.</span>
+      <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]">save</span>
+        <span>Guardar funciones de {{ selected_employee.name }}</span>
+      </button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const btns = document.querySelectorAll('.fn-tab-btn');
+  const rTab = document.getElementById('tab-fn-roles');
+  const iTab = document.getElementById('tab-fn-individual');
+  btns.forEach(b => {
+    b.addEventListener('click', () => {
+      const t = b.dataset.fnTab;
+      btns.forEach(x => {
+        const active = x.dataset.fnTab === t;
+        x.setAttribute('aria-selected', active ? 'true' : 'false');
+        x.classList.toggle('bg-surface', active);
+        x.classList.toggle('text-on-surface', active);
+        x.classList.toggle('shadow-xs', active);
+        x.classList.toggle('text-on-surface-muted', !active);
+      });
+      rTab.classList.toggle('hidden', t !== 'roles');
+      iTab.classList.toggle('hidden', t !== 'individual');
+    });
+  });
+})();
+</script>
+{% endblock %}

@@ -13,7 +13,7 @@ bp = Blueprint("notifications", __name__)
 def _log_audit(action, entity_type, entity_id=None, metadata=None):
     user = g.get("user")
     execute(
-        "INSERT INTO audit_log (user_id, action, entity_type, entity_id, metadata_json) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO audit_log (user_id, action, entity_type, entity_id, metadata_json) VALUES (%s, %s, %s, %s, %s)",
         (
             user["id"] if user else None,
             action,
@@ -26,10 +26,12 @@ def _log_audit(action, entity_type, entity_id=None, metadata=None):
 
 def _current_role_names():
     roles = {row["name"] for row in g.get("user_roles", [])}
-    if roles.intersection({"supervisor_operaciones", "coordinador_operativo"}):
+    if roles.intersection({"gerencia", "supervisor_operaciones", "coordinador_operativo"}):
         roles.add("operaciones")
-    if roles.intersection({"supervisor_sst"}):
+    if roles.intersection({"gerencia", "supervisor_sst"}):
         roles.add("sst")
+    if "gerencia" in roles:
+        roles.update({"rrhh", "contabilidad"})
     return roles
 
 
@@ -39,12 +41,17 @@ def _visibility_clause():
         return "1=0", []
     roles = _current_role_names()
     if "admin" in roles:
-        return "(user_id = ? OR user_id IS NULL)", [user["id"]]
+        return "(user_id = %s OR user_id IS NULL)", [user["id"]]
     if not roles:
-        return "user_id = ?", [user["id"]]
-    placeholders = ", ".join("?" for _ in roles)
+        return "user_id = %s", [user["id"]]
+    placeholders = ", ".join("%s" for _ in roles)
+    if roles <= {"jardinero", "conductor"}:
+        return (
+            f"(user_id = %s OR (user_id IS NULL AND target_role IN ({placeholders})))",
+            [user["id"], *sorted(roles)],
+        )
     return (
-        f"(user_id = ? OR (user_id IS NULL AND (target_role IS NULL OR target_role IN ({placeholders}))))",
+        f"(user_id = %s OR (user_id IS NULL AND (target_role IS NULL OR target_role IN ({placeholders}))))",
         [user["id"], *sorted(roles)],
     )
 
@@ -65,7 +72,7 @@ def create_notification(
     """Inserta una notificación evitando duplicados activos por dedupe_key."""
     if dedupe_key:
         existing = fetch_one(
-            "SELECT id FROM notifications WHERE dedupe_key = ? AND is_read = 0",
+            "SELECT id FROM notifications WHERE dedupe_key = %s AND is_read = 0",
             (dedupe_key,),
         )
         if existing is not None:
@@ -74,7 +81,8 @@ def create_notification(
         """
         INSERT INTO notifications
         (user_id, target_role, category, severity, title, message, link_url, entity_type, entity_id, dedupe_key, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
         """,
         (
             user_id,
@@ -108,7 +116,7 @@ def evaluate_automatic_notifications():
     in_7_days = (today + timedelta(days=7)).isoformat()
     in_15_days = (today + timedelta(days=15)).isoformat()
     created_count = 0
-    breakdown = {"inventory": 0, "equipment": 0, "sst": 0, "projects": 0, "payroll": 0}
+    breakdown = {"inventory": 0, "equipment": 0, "sst": 0, "projects": 0, "payroll": 0, "attendance": 0}
 
     low_materials = fetch_all(
         """
@@ -139,7 +147,7 @@ def evaluate_automatic_notifications():
         SELECT id, asset_code, name, next_service_date
         FROM equipment
         WHERE deleted_at IS NULL AND status != 'out_of_service'
-          AND next_service_date IS NOT NULL AND next_service_date <= ?
+          AND next_service_date IS NOT NULL AND next_service_date <= %s
         """,
         (in_7_days,),
     )
@@ -187,7 +195,7 @@ def evaluate_automatic_notifications():
         """
         SELECT id, description, due_date
         FROM action_plans
-        WHERE status != 'completed' AND due_date IS NOT NULL AND due_date < ?
+        WHERE status != 'completed' AND due_date IS NOT NULL AND due_date < %s
         """,
         (today_iso,),
     )
@@ -224,7 +232,7 @@ def evaluate_automatic_notifications():
             f"Nómina pendiente de contabilización ({period['period_start']} → {period['period_end']})",
             f"El período #{period['id']} está en estado '{period['status']}' y aún no tiene comprobante contable.",
             severity="info",
-            target_role="rrhh",
+            target_role="contabilidad",
             link_url=f"/rrhh/nomina/{period['id']}",
             entity_type="payroll_periods",
             entity_id=period["id"],
@@ -239,7 +247,7 @@ def evaluate_automatic_notifications():
         SELECT id, first_name || ' ' || last_name AS full_name, contract_end_date
         FROM employees
         WHERE status = 'active' AND deleted_at IS NULL
-          AND contract_end_date IS NOT NULL AND contract_end_date BETWEEN ? AND ?
+          AND contract_end_date IS NOT NULL AND contract_end_date BETWEEN %s AND %s
         """,
         (today_iso, in_15_days),
     )
@@ -259,6 +267,36 @@ def evaluate_automatic_notifications():
             created_count += 1
             breakdown["payroll"] += 1
 
+    # 6. Asistencia: reincidencia de inasistencias injustificadas (>=2 en 15 días) y cuadrillas sin marcar hoy
+    cutoff_15d = (today - timedelta(days=15)).isoformat()
+    repeated_absences = fetch_all(
+        """
+        SELECT e.id, e.first_name || ' ' || e.last_name AS full_name, COUNT(*) AS absences
+        FROM attendance_records ar
+        JOIN employees e ON e.id = ar.employee_id
+        WHERE ar.status = 'absent' AND ar.attendance_date >= %s AND e.deleted_at IS NULL
+        GROUP BY e.id, e.first_name, e.last_name
+        HAVING COUNT(*) >= 2
+        """,
+        (cutoff_15d,),
+    )
+    for row in repeated_absences:
+        for role_target in ("coordinador_operativo", "rrhh"):
+            _, created = create_notification(
+                "attendance",
+                f"Ausentismo reiterado: {row['full_name']} ({row['absences']} inasistencias)",
+                f"Acumula {row['absences']} inasistencias sin justificar en los últimos 15 días.",
+                severity="critical",
+                target_role=role_target,
+                link_url="/asistencia",
+                entity_type="employees",
+                entity_id=row["id"],
+                dedupe_key=f"att_repeat:{role_target}:{row['id']}:{today_iso}",
+            )
+            if created:
+                created_count += 1
+                breakdown["attendance"] += 1
+
     return {"created": created_count, "breakdown": breakdown}
 
 
@@ -272,7 +310,7 @@ def notification_list():
     if only_unread:
         filters.append("is_read = 0")
     if category:
-        filters.append("category = ?")
+        filters.append("category = %s")
         args.append(category)
     where_sql = " AND ".join(filters)
     items = fetch_all(
@@ -297,7 +335,7 @@ def notification_list():
 
 @bp.post("/notificaciones/evaluar")
 @login_required
-@roles_required("admin", "gerencia", "rrhh", "asistente_administrativa", "coordinador_operativo", "supervisor_operaciones", "sst", "supervisor_sst")
+@roles_required("admin", "gerencia", "contabilidad", "rrhh", "asistente_administrativa", "coordinador_operativo", "supervisor_operaciones", "sst", "supervisor_sst")
 def evaluate_now():
     summary = evaluate_automatic_notifications()
     _log_audit("evaluate", "notifications", metadata=summary)
@@ -309,12 +347,12 @@ def evaluate_now():
 @login_required
 def mark_read(notification_id):
     clause, args = _visibility_clause()
-    item = fetch_one(f"SELECT id, is_read FROM notifications WHERE id = ? AND {clause}", [notification_id, *args])
+    item = fetch_one(f"SELECT id, is_read FROM notifications WHERE id = %s AND {clause}", [notification_id, *args])
     if item is None:
         return render_template("error.html", code=404, message="Notificación no encontrada."), 404
     if not item["is_read"]:
         execute(
-            "UPDATE notifications SET is_read = 1, read_at = ? WHERE id = ?",
+            "UPDATE notifications SET is_read = 1, read_at = %s WHERE id = %s",
             (datetime.now(timezone.utc).isoformat(), notification_id),
         )
         _log_audit("mark_read", "notifications", notification_id)
@@ -327,7 +365,7 @@ def mark_all_read():
     clause, args = _visibility_clause()
     now_iso = datetime.now(timezone.utc).isoformat()
     cursor = execute(
-        f"UPDATE notifications SET is_read = 1, read_at = ? WHERE is_read = 0 AND {clause}",
+        f"UPDATE notifications SET is_read = 1, read_at = %s WHERE is_read = 0 AND {clause}",
         [now_iso, *args],
     )
     _log_audit("mark_all_read", "notifications", metadata={"updated": cursor.rowcount})

@@ -1,11 +1,33 @@
 from datetime import date
+from pathlib import Path
+import uuid
 
-from flask import Blueprint, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, g, redirect, render_template, request, send_from_directory, url_for
+from werkzeug.utils import secure_filename
 
 from .db import IntegrityError, execute, fetch_all, fetch_one
 from .utils import audit_event, delete_confirmation, login_required, roles_required, soft_delete_entity
 
 bp = Blueprint("projects", __name__, url_prefix="/proyectos")
+
+PROJECT_DOC_CATEGORIES = {
+    "factura": "Facturas",
+    "acta": "Actas",
+    "dossier": "Dossieres",
+    "contrato": "Contratos y otrosíes",
+    "informe": "Informes",
+    "plano": "Planos y diseños",
+    "soporte_sst": "Soportes SST",
+    "otro": "Otros",
+}
+PROJECT_DOC_ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".xlsx", ".xls", ".csv", ".doc", ".docx", ".zip"}
+PROJECT_DOC_UPLOAD_ROLES = ("admin", "gerencia", "coordinador_operativo", "asistente_administrativa", "rrhh", "contabilidad", "sst", "supervisor_sst")
+
+
+def _project_docs_folder() -> Path:
+    folder = Path(current_app.instance_path) / "project_documents"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 PROGRESS_MODES = {
     "quantity": "Cantidades ejecutadas",
@@ -26,6 +48,31 @@ CONTRACT_STATUSES = {
     "completed": "Completado",
     "cancelled": "Cancelado",
 }
+
+
+def _next_project_code() -> str:
+    year = date.today().year
+    prefix = f"JDC-PRY-{year}-"
+    row = fetch_one("SELECT COUNT(*) AS c FROM projects WHERE code LIKE %s", (f"{prefix}%",))
+    seq = int(row["c"] if row else 0) + 1
+    while True:
+        cand = f"{prefix}{seq:03d}"
+        if fetch_one("SELECT 1 FROM projects WHERE code = %s", (cand,)) is None:
+            return cand
+        seq += 1
+
+
+def _next_contract_code(contract_type: str = "main") -> str:
+    year = date.today().year
+    tag = "OTR" if contract_type == "addendum" else "CTR"
+    prefix = f"JDC-{tag}-{year}-"
+    row = fetch_one("SELECT COUNT(*) AS c FROM project_contracts WHERE contract_number LIKE %s", (f"{prefix}%",))
+    seq = int(row["c"] if row else 0) + 1
+    while True:
+        cand = f"{prefix}{seq:03d}"
+        if fetch_one("SELECT 1 FROM project_contracts WHERE contract_number = %s", (cand,)) is None:
+            return cand
+        seq += 1
 
 
 def _is_admin_user():
@@ -282,13 +329,13 @@ def project_list():
 def project_create():
     if request.method == "POST":
         data = request.form
-        if not data.get("code", "").strip() or not data.get("name", "").strip():
-            flash("Código y nombre del proyecto son obligatorios.", "danger")
+        code = (data.get("code") or "").strip().upper() or _next_project_code()
+        if not data.get("name", "").strip():
+            flash("El nombre del proyecto u obra es obligatorio.", "danger")
         else:
             try:
                 progress_mode = _normalize_progress_mode(data.get("progress_mode"))
                 client_id, client_name, client_contact = _resolve_client(data)
-                code = data["code"].strip()
                 name = data["name"].strip()
                 start_date = data.get("start_date") or None
                 planned_end_date = data.get("planned_end_date") or None
@@ -313,9 +360,9 @@ def project_create():
                 ).lastrowid
 
                 # Crear contrato inicial vinculado al proyecto (Cliente -> Proyecto -> Contrato)
-                contract_number = (data.get("initial_contract_number") or "").strip() or code
-                contract_name = (data.get("initial_contract_name") or "").strip() or name
                 contract_type = data.get("initial_contract_type") if data.get("initial_contract_type") in CONTRACT_TYPES else "main"
+                contract_number = (data.get("initial_contract_number") or "").strip().upper() or _next_contract_code(contract_type)
+                contract_name = (data.get("initial_contract_name") or "").strip() or f"Contrato principal · {name}"
                 contract_status = "draft" if status == "planning" else status
                 contract_id = execute(
                     """
@@ -359,6 +406,8 @@ def project_create():
         managers=managers,
         clients=clients,
         contract_types=CONTRACT_TYPES,
+        suggested_code=_next_project_code(),
+        suggested_contract=_next_contract_code("main"),
     )
 
 
@@ -533,6 +582,16 @@ def project_detail(project_id):
     )
     contractors = fetch_all("SELECT id, legal_name AS name FROM contractors WHERE status='active' AND deleted_at IS NULL ORDER BY name")
     crews = fetch_all("SELECT id, name FROM crews WHERE status='active' AND deleted_at IS NULL ORDER BY name")
+    project_documents = fetch_all(
+        """
+        SELECT d.*, u.full_name AS uploader_name
+        FROM project_documents d
+        LEFT JOIN users u ON u.id = d.uploaded_by
+        WHERE d.project_id = %s AND d.deleted_at IS NULL
+        ORDER BY COALESCE(d.doc_date, d.created_at) DESC, d.id DESC
+        """,
+        (project_id,),
+    )
     return render_template(
         "projects/detail.html",
         project=project,
@@ -545,11 +604,112 @@ def project_detail(project_id):
         employees=employees,
         contractors=contractors,
         crews=crews,
+        project_documents=project_documents,
+        doc_categories=PROJECT_DOC_CATEGORIES,
+        today_iso=date.today().isoformat(),
         progress_modes=PROGRESS_MODES,
         contract_types=CONTRACT_TYPES,
         contract_statuses=CONTRACT_STATUSES,
         project_progress_mode=(project["progress_mode"] if "progress_mode" in project.keys() and project["progress_mode"] else "quantity"),
     )
+
+
+# ── DOCUMENTACIÓN DEL PROYECTO (Facturas, Actas, Dossieres, Planos, etc.) ─────
+
+@bp.post("/<int:project_id>/documentos")
+@login_required
+@roles_required(*PROJECT_DOC_UPLOAD_ROLES)
+def project_document_upload(project_id):
+    project = fetch_one("SELECT id, code FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,))
+    if project is None:
+        return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
+    file_obj = request.files.get("document_file")
+    if not file_obj or not file_obj.filename:
+        flash("Selecciona un archivo para subir al proyecto.", "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id) + "#documentacion")
+
+    original_name = secure_filename(file_obj.filename) or "documento.pdf"
+    ext = Path(original_name).suffix.lower()
+    if ext not in PROJECT_DOC_ALLOWED_EXT:
+        flash("Tipo de archivo no permitido. Usa PDF, imagen, Excel, Word, CSV o ZIP.", "danger")
+        return redirect(url_for("projects.project_detail", project_id=project_id) + "#documentacion")
+
+    category = (request.form.get("category") or "otro").strip().lower()
+    if category not in PROJECT_DOC_CATEGORIES:
+        category = "otro"
+    title = (request.form.get("title") or "").strip() or Path(original_name).stem.replace("_", " ")
+    reference_code = (request.form.get("reference_code") or "").strip() or None
+    doc_date = (request.form.get("doc_date") or "").strip() or date.today().isoformat()
+    notes = (request.form.get("notes") or "").strip() or None
+
+    stored_name = f"pry_{project_id}_{category}_{uuid.uuid4().hex[:10]}{ext}"
+    dest = _project_docs_folder() / stored_name
+    file_obj.save(dest)
+    file_size = dest.stat().st_size if dest.exists() else 0
+
+    created = execute(
+        """
+        INSERT INTO project_documents
+            (project_id, category, title, reference_code, doc_date, notes,
+             original_name, stored_name, mime_type, file_size, uploaded_by)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            project_id, category, title, reference_code, doc_date, notes,
+            original_name, stored_name, file_obj.mimetype or "application/octet-stream",
+            file_size, g.user["id"],
+        ),
+    )
+    audit_event(
+        "upload_project_document",
+        "projects",
+        "project_documents",
+        created.lastrowid,
+        after={"project_id": project_id, "category": category, "title": title, "reference_code": reference_code},
+    )
+    flash(f"Documento '{title}' guardado en {PROJECT_DOC_CATEGORIES[category]}.", "success")
+    return redirect(url_for("projects.project_detail", project_id=project_id) + "#documentacion")
+
+
+@bp.get("/<int:project_id>/documentos/<int:doc_id>/descargar")
+@login_required
+def project_document_download(project_id, doc_id):
+    doc = fetch_one(
+        "SELECT * FROM project_documents WHERE id = %s AND project_id = %s AND deleted_at IS NULL",
+        (doc_id, project_id),
+    )
+    if doc is None:
+        return render_template("error.html", code=404, message="Documento no encontrado."), 404
+    inline = Path(doc["stored_name"]).suffix.lower() in {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+    return send_from_directory(
+        _project_docs_folder(),
+        doc["stored_name"],
+        as_attachment=not inline,
+        download_name=doc["original_name"],
+    )
+
+
+@bp.post("/<int:project_id>/documentos/<int:doc_id>/eliminar")
+@login_required
+@roles_required("admin", "gerencia", "coordinador_operativo", "asistente_administrativa", "rrhh")
+def project_document_delete(project_id, doc_id):
+    doc = fetch_one(
+        "SELECT * FROM project_documents WHERE id = %s AND project_id = %s AND deleted_at IS NULL",
+        (doc_id, project_id),
+    )
+    if doc is None:
+        return render_template("error.html", code=404, message="Documento no encontrado."), 404
+    execute("UPDATE project_documents SET deleted_at = CURRENT_TIMESTAMP WHERE id = %s", (doc_id,))
+    audit_event(
+        "delete_project_document",
+        "projects",
+        "project_documents",
+        doc_id,
+        before={"project_id": project_id, "title": doc["title"], "category": doc["category"]},
+    )
+    flash("Documento retirado del expediente del proyecto.", "success")
+    return redirect(url_for("projects.project_detail", project_id=project_id) + "#documentacion")
 
 
 # ── CONTRATOS (Nivel 3) ───────────────────────────────────────────────────────
@@ -562,13 +722,13 @@ def contract_create(project_id):
     if project is None:
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
     data = request.form
-    contract_number = (data.get("contract_number") or "").strip()
+    contract_type = data.get("contract_type") if data.get("contract_type") in CONTRACT_TYPES else "main"
+    contract_number = (data.get("contract_number") or "").strip().upper() or _next_contract_code(contract_type)
     name = (data.get("name") or "").strip()
-    if not contract_number or not name:
-        flash("El número y nombre del contrato son obligatorios.", "danger")
+    if not name:
+        flash("El nombre o alcance del contrato es obligatorio.", "danger")
         return redirect(url_for("projects.project_detail", project_id=project_id))
 
-    contract_type = data.get("contract_type") if data.get("contract_type") in CONTRACT_TYPES else "main"
     status = data.get("status") if data.get("status") in CONTRACT_STATUSES else "active"
     progress_mode = _normalize_progress_mode(data.get("progress_mode") or project["progress_mode"])
     try:

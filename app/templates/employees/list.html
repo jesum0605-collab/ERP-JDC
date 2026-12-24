@@ -62,7 +62,102 @@
   {% endif %}
 </section>
 
+{% if mode == 'employees' and pending_status_changes %}
+<section id="bandeja-estatus" class="bg-surface border border-warning/40 rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle bg-warning-container/20 flex flex-wrap items-center justify-between gap-2">
+    <div>
+      <h2 class="font-headline text-title-md text-on-surface">Cambios de estatus pendientes por validar ({{ pending_status_changes|length }})</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Todo cambio de estatus exige documento soporte verificado y validación del área autorizada (también visible en Novedades de nómina y SST).</p>
+    </div>
+    <a href="{{ url_for('hr.cutoff_novelties') }}" class="font-label text-label-sm text-primary hover:underline">Ir a Novedades de nómina →</a>
+  </div>
+  <div class="divide-y divide-outline-subtle">
+    {% set nov_labels = {'vacaciones': 'Paso a Vacaciones', 'incapacidad': 'Paso a Incapacitado', 'suspension': 'Paso a Suspendido', 'renuncia': 'Renuncia / Retiro', 'reintegro': 'Reintegro a Activo'} %}
+    {% for chg in pending_status_changes %}
+    {% set can_val_this = (chg.novelty_type == 'vacaciones' and can_validate_vacation)
+                       or (chg.novelty_type in ['suspension', 'reintegro'] and can_validate_suspension)
+                       or (chg.novelty_type == 'renuncia' and can_validate_resignation)
+                       or (chg.novelty_type == 'incapacidad' and can_validate_incapacity) %}
+    <div class="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-col gap-0.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle font-label text-label-sm text-on-surface">{{ nov_labels.get(chg.novelty_type, chg.novelty_type) }}</span>
+          <span class="font-label text-label-md text-on-surface">{{ chg.employee_name }} <span class="font-mono text-mono-sm text-on-surface-subtle-text">({{ chg.identification_number }})</span></span>
+        </div>
+        <div class="font-body text-body-sm text-on-surface-muted">
+          Vigencia: <strong>{{ chg.start_date }}{% if chg.end_date and chg.end_date != chg.start_date %} → {{ chg.end_date }}{% endif %}</strong>
+          {% if chg.notes %} · {{ chg.notes }}{% endif %}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        {% if chg.support_stored_name %}
+        <a href="{{ url_for('hr.download_support', stored_name=chg.support_stored_name) }}" target="_blank" class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary-container text-on-primary-container font-label text-label-sm">
+          <span class="material-symbols-outlined text-[15px]">attach_file</span>
+          <span>Ver soporte</span>
+        </a>
+        {% else %}
+        <form method="post" enctype="multipart/form-data"
+              action="{{ url_for('attendance.upload_support', record_id=chg.id) if chg.origin == 'attendance' else url_for('hr.cutoff_novelty_upload_support', novelty_id=chg.id) }}"
+              class="inline-flex items-center gap-1.5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('employees.employee_list') }}">
+          <input type="file" name="support_file" accept=".pdf,.png,.jpg,.jpeg,.webp" required class="text-[11px] text-on-surface-muted max-w-[165px]">
+          <button type="submit" class="px-2 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-[11px]">Subir soporte</button>
+        </form>
+        {% endif %}
+        {% if can_val_this %}
+          {% if chg.origin == 'attendance' %}
+          <form method="post" action="{{ url_for('attendance.validate_record', record_id=chg.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('employees.employee_list') }}">
+            <input type="hidden" name="decision" value="validated">
+            <button type="submit" class="px-3 py-1 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Validar</button>
+          </form>
+          <form method="post" action="{{ url_for('attendance.validate_record', record_id=chg.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('employees.employee_list') }}">
+            <input type="hidden" name="decision" value="rejected">
+            <button type="submit" class="px-2.5 py-1 rounded border border-error text-error hover:bg-error-container font-label text-label-sm">Rechazar</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=chg.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('employees.employee_list') }}">
+            <input type="hidden" name="status" value="approved">
+            <button type="submit" class="px-3 py-1 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Validar</button>
+          </form>
+          <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=chg.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('employees.employee_list') }}">
+            <input type="hidden" name="status" value="rejected">
+            <button type="submit" class="px-2.5 py-1 rounded border border-error text-error hover:bg-error-container font-label text-label-sm">Rechazar</button>
+          </form>
+          {% endif %}
+        {% else %}
+        <span class="font-label text-label-sm text-on-surface-subtle-text">En espera de validador</span>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  {% if mode == 'employees' and employees %}
+  <div id="emp-status-pills" class="px-5 py-2.5 border-b border-outline-subtle bg-surface-canvas flex flex-wrap items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button type="button" data-status-filter="" class="emp-pill px-2.5 py-1 rounded-full border border-primary bg-primary-container text-on-primary-container font-label text-label-sm">Todos (<span data-count="">{{ employees|length }}</span>)</button>
+      <button type="button" data-status-filter="active" class="emp-pill px-2.5 py-1 rounded-full border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-sm">Activos (<span data-count="active">0</span>)</button>
+      <button type="button" data-status-filter="vacation" class="emp-pill px-2.5 py-1 rounded-full border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-sm">Vacaciones (<span data-count="vacation">0</span>)</button>
+      <button type="button" data-status-filter="incapacitated" class="emp-pill px-2.5 py-1 rounded-full border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-sm">Incapacitados (<span data-count="incapacitated">0</span>)</button>
+      <button type="button" data-status-filter="suspended" class="emp-pill px-2.5 py-1 rounded-full border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-sm">Suspendidos (<span data-count="suspended">0</span>)</button>
+      <button type="button" data-status-filter="inactive" class="emp-pill px-2.5 py-1 rounded-full border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-sm">Inactivos (<span data-count="inactive">0</span>)</button>
+      <button type="button" data-status-filter="__no_arl__" class="emp-pill px-2.5 py-1 rounded-full border border-warning/40 bg-warning-container/30 text-on-warning-container hover:bg-warning-container/60 font-label text-label-sm">Sin ARL (<span data-count="no_arl">0</span>)</button>
+    </div>
+    <span id="emp-visible-hint" class="font-body text-body-sm text-on-surface-subtle-text tabular-nums">{{ employees|length }} mostrados</span>
+  </div>
+  {% endif %}
   <div class="overflow-x-auto">
     <table class="w-full text-left border-collapse">
       {% if mode == 'employees' %}
@@ -73,14 +168,17 @@
           <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">CARGO</th>
           <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">EPS / ARL</th>
           <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[160px]">ESTADO</th>
-          {% if can_manage|default(false) %}
+          {% if can_manage|default(false) or can_delete|default(false) %}
           <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
           {% endif %}
         </tr>
       </thead>
       <tbody class="divide-y divide-outline-subtle">
         {% for employee in employees %}
-        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
+        <tr class="emp-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change"
+            data-status="{{ employee.status }}"
+            data-no-arl="{{ '1' if (employee.status == 'active' and not (employee.arl_display or '').strip()) else '0' }}"
+            data-search="{{ (employee.first_name ~ ' ' ~ employee.last_name ~ ' ' ~ employee.identification_number ~ ' ' ~ (employee.position or '') ~ ' ' ~ (employee.eps_display or ''))|lower }}">
           <td class="px-5 py-3.5">
             <a href="{{ url_for('employees.employee_profile', employee_id=employee.id) }}" class="font-label text-label-lg text-primary hover:underline">{{ employee.first_name }} {{ employee.last_name }}</a>
             {% if employee.email %}
@@ -100,28 +198,33 @@
             </div>
           </td>
           <td class="px-4 py-3.5">
-            {% if can_manage|default(false) %}
-            <form method="post" action="{{ url_for('employees.employee_status_update', employee_id=employee.id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <select name="status" onchange="this.form.submit()" aria-label="Cambiar estado de {{ employee.first_name }} {{ employee.last_name }}" class="rounded-full border border-outline-subtle px-3 py-1 text-label-sm font-label focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none {{ 'bg-success-container text-on-success-container' if employee.status == 'active' else 'bg-info-container text-on-info-container' if employee.status == 'vacation' else 'bg-error-container text-on-error-container' if employee.status in ['incapacitated','suspended'] else 'bg-surface-subtle text-on-surface-muted' }}">
-                {% for option, label in [('active','Activo'),('inactive','Inactivo'),('suspended','Suspendido'),('incapacitated','Incapacitado'),('vacation','En vacaciones')] %}
-                <option value="{{ option }}" {% if employee.status == option %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-              </select>
-            </form>
-            {% else %}
-            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shrink-0 {{ 'bg-success-container text-on-success-container' if employee.status == 'active' else 'bg-info-container text-on-info-container' if employee.status == 'vacation' else 'bg-error-container text-on-error-container' if employee.status in ['incapacitated','suspended'] else 'bg-surface-subtle text-on-surface-muted' }}">
-              <span class="w-1.5 h-1.5 rounded-full {{ 'bg-success' if employee.status == 'active' else 'bg-info' if employee.status == 'vacation' else 'bg-error' if employee.status in ['incapacitated','suspended'] else 'bg-outline' }}" aria-hidden="true"></span>
-              <span class="font-label text-label-sm">{{ {'active':'Activo','inactive':'Inactivo','suspended':'Suspendido','incapacitated':'Incapacitado','vacation':'En vacaciones'}.get(employee.status, employee.status|replace('_',' ')|title) }}</span>
-            </span>
-            {% endif %}
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shrink-0 {{ 'bg-success-container text-on-success-container' if employee.status == 'active' else 'bg-info-container text-on-info-container' if employee.status == 'vacation' else 'bg-error-container text-on-error-container' if employee.status in ['incapacitated','suspended'] else 'bg-surface-subtle text-on-surface-muted' }}">
+                <span class="w-1.5 h-1.5 rounded-full {{ 'bg-success' if employee.status == 'active' else 'bg-info' if employee.status == 'vacation' else 'bg-error' if employee.status in ['incapacitated','suspended'] else 'bg-outline' }}" aria-hidden="true"></span>
+                <span class="font-label text-label-sm">{{ {'active':'Activo','inactive':'Inactivo','suspended':'Suspendido','incapacitated':'Incapacitado','vacation':'En vacaciones'}.get(employee.status, employee.status|replace('_',' ')|title) }}</span>
+              </span>
+              {% if can_request_status|default(can_manage|default(false)) %}
+              <button type="button"
+                      data-open-status-modal
+                      data-emp-id="{{ employee.id }}"
+                      data-emp-name="{{ employee.first_name }} {{ employee.last_name }}"
+                      data-emp-status="{{ employee.status }}"
+                      data-action="{{ url_for('employees.employee_status_update', employee_id=employee.id) }}"
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:text-primary hover:border-primary/40 font-label text-[11px] transition-colors">
+                <span class="material-symbols-outlined text-[13px]" aria-hidden="true">swap_horiz</span>
+                <span>Cambiar</span>
+              </button>
+              {% endif %}
+            </div>
           </td>
-          {% if can_manage|default(false) %}
+          {% if can_manage|default(false) or can_delete|default(false) %}
           <td class="px-5 py-3.5 text-right">
             <div class="inline-flex items-center justify-end gap-1.5">
+              {% if can_manage|default(false) %}
               <a href="{{ url_for('employees.employee_edit', employee_id=employee.id) }}" aria-label="Editar empleado {{ employee.first_name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
                 <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
               </a>
+              {% endif %}
               {% if can_delete|default(false) %}
               <form class="inline" method="post" action="{{ url_for('employees.employee_delete', employee_id=employee.id) }}" onsubmit="return confirm('¿Confirmas eliminar este empleado? La eliminación será lógica y quedará trazada.');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -137,7 +240,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="{{ 6 if can_manage|default(false) else 5 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay empleados que mostrar.</td>
+          <td colspan="{{ 6 if (can_manage|default(false) or can_delete|default(false)) else 5 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay empleados que mostrar.</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -148,7 +251,7 @@
           <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">NIT</th>
           <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">CONTACTO</th>
           <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">ESTADO</th>
-          {% if can_manage|default(false) %}
+          {% if can_manage|default(false) or can_delete|default(false) %}
           <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIONES</th>
           {% endif %}
         </tr>
@@ -165,12 +268,14 @@
               <span class="font-label text-label-sm">{{ {'active':'Activo','inactive':'Inactivo'}.get(contractor.status, contractor.status|title) }}</span>
             </span>
           </td>
-          {% if can_manage|default(false) %}
+          {% if can_manage|default(false) or can_delete|default(false) %}
           <td class="px-5 py-3.5 text-right">
             <div class="inline-flex items-center justify-end gap-1.5">
+              {% if can_manage|default(false) %}
               <a href="{{ url_for('employees.contractor_edit', contractor_id=contractor.id) }}" aria-label="Editar contratista" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
                 <span class="material-symbols-outlined text-[17px]" aria-hidden="true">edit</span>
               </a>
+              {% endif %}
               {% if can_delete|default(false) %}
               <form class="inline" method="post" action="{{ url_for('employees.contractor_delete', contractor_id=contractor.id) }}" onsubmit="return confirm('¿Confirmas eliminar este contratista?');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -186,7 +291,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="{{ 5 if can_manage|default(false) else 4 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay contratistas que mostrar.</td>
+          <td colspan="{{ 5 if (can_manage|default(false) or can_delete|default(false)) else 4 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">No hay contratistas que mostrar.</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -246,4 +351,149 @@
     </table>
   </div>
 </section>
+
+{% if mode == 'employees' and (can_request_status|default(can_manage|default(false))) %}
+<div id="status-change-modal" class="hidden fixed inset-0 z-50 bg-on-surface/40 flex items-center justify-center p-4">
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-lg max-w-lg w-full p-5 flex flex-col gap-4">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <span class="font-label text-label-sm uppercase text-primary">CONTROL DE ESTATUS CON SOPORTE</span>
+        <h2 class="font-headline text-headline-md text-on-surface" id="scm-title">Solicitar cambio de estatus</h2>
+      </div>
+      <button type="button" id="scm-close" class="w-7 h-7 rounded hover:bg-surface-subtle inline-flex items-center justify-center text-on-surface-muted">
+        <span class="material-symbols-outlined text-[18px]">close</span>
+      </button>
+    </div>
+
+    <form id="scm-form" method="post" enctype="multipart/form-data" class="flex flex-col gap-3.5">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <label class="flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Nuevo estatus solicitado *</span>
+        <select id="scm-status" name="status" data-no-filter required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+          <option value="vacation">En vacaciones (requiere carta JDC-GH-VAC-001)</option>
+          <option value="incapacitated">Incapacitado (requiere incapacidad EPS/ARL)</option>
+          <option value="suspended">Suspendido (requiere notificación JDC-GH-SUS-001)</option>
+          <option value="inactive">Inactivo / Retiro (requiere carta de renuncia o paz y salvo)</option>
+          <option value="active">Activo / Reintegro (sin soporte adicional)</option>
+        </select>
+      </label>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Fecha inicio / efectiva *</span>
+          <input type="date" name="start_date" value="{{ today_iso|default('') }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+        </label>
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Fecha fin (si aplica)</span>
+          <input type="date" name="end_date" value="{{ today_iso|default('') }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+        </label>
+      </div>
+
+      <label class="flex flex-col gap-1">
+        <span id="scm-file-label" class="font-label text-label-md text-on-surface">Documento soporte firmado (PDF, PNG o JPG) *</span>
+        <input id="scm-file" type="file" name="support_file" accept=".pdf,.png,.jpg,.jpeg,.webp" required class="block w-full text-body-sm text-on-surface-muted file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface-subtle file:text-label-md file:font-label file:text-on-surface">
+      </label>
+
+      <label class="flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Motivo / observación</span>
+        <input type="text" name="notes" placeholder="Detalle breve para el validador..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+      </label>
+
+      <div class="pt-2 border-t border-outline-subtle flex items-center justify-end gap-2.5">
+        <button type="button" id="scm-cancel" class="px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-md">Cancelar</button>
+        <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shadow-xs">
+          <span class="material-symbols-outlined text-[16px]">fact_check</span>
+          <span>Enviar a validación</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const modal = document.getElementById('status-change-modal');
+  const form = document.getElementById('scm-form');
+  const title = document.getElementById('scm-title');
+  const sel = document.getElementById('scm-status');
+  const fileInp = document.getElementById('scm-file');
+  const fileLbl = document.getElementById('scm-file-label');
+  if (!modal || !form) return;
+  function syncFileReq() {
+    const isReactivate = sel && sel.value === 'active';
+    if (fileInp) fileInp.required = !isReactivate;
+    if (fileLbl) fileLbl.textContent = isReactivate
+      ? 'Documento soporte (opcional para reactivar)'
+      : 'Documento soporte firmado (PDF, PNG o JPG) *';
+  }
+  sel?.addEventListener('change', syncFileReq);
+  function close() { modal.classList.add('hidden'); }
+  document.getElementById('scm-close')?.addEventListener('click', close);
+  document.getElementById('scm-cancel')?.addEventListener('click', close);
+  modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+  document.querySelectorAll('[data-open-status-modal]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      form.action = btn.dataset.action;
+      title.textContent = 'Cambiar estatus · ' + btn.dataset.empName;
+      if (sel) {
+        const cur = btn.dataset.empStatus;
+        for (const opt of sel.options) {
+          if (opt.value !== cur) { sel.value = opt.value; break; }
+        }
+      }
+      syncFileReq();
+      modal.classList.remove('hidden');
+    });
+  });
+  // Filtros rápidos por estatus + búsqueda instantánea en la lista de empleados
+  const empRows = Array.from(document.querySelectorAll('.emp-row'));
+  const pills = Array.from(document.querySelectorAll('.emp-pill'));
+  const qInp = document.getElementById('q');
+  const visibleHint = document.getElementById('emp-visible-hint');
+  if (empRows.length && pills.length) {
+    const counts = { active: 0, vacation: 0, incapacitated: 0, suspended: 0, inactive: 0, no_arl: 0 };
+    empRows.forEach(tr => {
+      const st = tr.dataset.status || '';
+      if (st in counts) counts[st] += 1;
+      if (tr.dataset.noArl === '1') counts.no_arl += 1;
+    });
+    Object.keys(counts).forEach(st => {
+      const span = document.querySelector('[data-count="' + st + '"]');
+      if (span) span.textContent = counts[st];
+    });
+    let activeStatus = '';
+    function applyEmpFilters() {
+      const q = (qInp?.value || '').trim().toLowerCase();
+      let visible = 0;
+      empRows.forEach(tr => {
+        const okSt = !activeStatus || (activeStatus === '__no_arl__' ? tr.dataset.noArl === '1' : tr.dataset.status === activeStatus);
+        const okQ = !q || (tr.dataset.search || '').includes(q);
+        const show = okSt && okQ;
+        tr.classList.toggle('hidden', !show);
+        if (show) visible += 1;
+      });
+      if (visibleHint) visibleHint.textContent = visible + ' mostrado' + (visible === 1 ? '' : 's');
+    }
+    pills.forEach(p => {
+      p.addEventListener('click', () => {
+        activeStatus = p.dataset.statusFilter || '';
+        pills.forEach(x => {
+          const on = (x.dataset.statusFilter || '') === activeStatus;
+          x.classList.toggle('border-primary', on);
+          x.classList.toggle('bg-primary-container', on);
+          x.classList.toggle('text-on-primary-container', on);
+          x.classList.toggle('border-outline-subtle', !on);
+          x.classList.toggle('bg-surface', !on);
+          x.classList.toggle('text-on-surface-muted', !on);
+        });
+        applyEmpFilters();
+      });
+    });
+    qInp?.addEventListener('input', applyEmpFilters);
+  }
+})();
+</script>
 {% endblock %}

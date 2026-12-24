@@ -51,6 +51,50 @@ MAINTENANCE_TYPES = {
     "inspection": "Inspección técnica",
 }
 
+MATERIAL_SKU_PREFIXES = {
+    "fertilizantes": "JDC-MAT-FER",
+    "plantas": "JDC-MAT-PLA",
+    "riego": "JDC-MAT-RIE",
+    "herramienta": "JDC-MAT-HER",
+    "combustible": "JDC-MAT-COM",
+    "epp": "JDC-MAT-EPP",
+    "general": "JDC-MAT-GEN",
+}
+
+EQUIPMENT_CODE_PREFIXES = {
+    "Vehículo": "JDC-EQP-VEH",
+    "Guadaña": "JDC-EQP-GUA",
+    "Motosierra": "JDC-EQP-MOT",
+    "Podadora": "JDC-EQP-POD",
+    "Sopladora": "JDC-EQP-SOP",
+    "Fumigadora": "JDC-EQP-FUM",
+    "Cortasetos": "JDC-EQP-COR",
+    "Equipo de riego": "JDC-EQP-RIE",
+    "Otro": "JDC-EQP-GEN",
+}
+
+
+def _next_material_sku(category: str = "general") -> str:
+    prefix = MATERIAL_SKU_PREFIXES.get(category, "JDC-MAT-GEN")
+    row = fetch_one("SELECT COUNT(*) AS c FROM materials WHERE sku LIKE %s", (f"{prefix}-%",))
+    seq = int(row["c"] if row else 0) + 1
+    while True:
+        cand = f"{prefix}-{seq:03d}"
+        if fetch_one("SELECT 1 FROM materials WHERE sku = %s", (cand,)) is None:
+            return cand
+        seq += 1
+
+
+def _next_equipment_code(equipment_type: str = "Otro") -> str:
+    prefix = EQUIPMENT_CODE_PREFIXES.get(equipment_type or "Otro", "JDC-EQP-GEN")
+    row = fetch_one("SELECT COUNT(*) AS c FROM equipment WHERE asset_code LIKE %s", (f"{prefix}-%",))
+    seq = int(row["c"] if row else 0) + 1
+    while True:
+        cand = f"{prefix}-{seq:03d}"
+        if fetch_one("SELECT 1 FROM equipment WHERE asset_code = %s", (cand,)) is None:
+            return cand
+        seq += 1
+
 
 # ── MATERIALES E INVENTARIO ───────────────────────────────────────────────────
 
@@ -137,6 +181,7 @@ def material_create():
         category = data.get("category", "general")
         if category not in MATERIAL_CATEGORIES:
             category = "general"
+        sku = (data.get("sku") or "").strip().upper() or _next_material_sku(category)
         try:
             material_id = execute(
                 """
@@ -145,18 +190,18 @@ def material_create():
                 RETURNING id
                 """,
                 (
-                    data.get("sku", "").strip(), data.get("name", "").strip(), category,
+                    sku, data.get("name", "").strip(), category,
                     data.get("unit", "").strip(),
                     data.get("minimum_stock") or 0, data.get("current_stock") or 0,
                     data.get("unit_cost") or 0, data.get("supplier", "").strip() or None,
                 ),
             ).lastrowid
-            audit_event("create", "inventory", "materials", material_id, after={"sku": data.get("sku"), "name": data.get("name"), "category": category})
-            flash("Material registrado correctamente.", "success")
+            audit_event("create", "inventory", "materials", material_id, after={"sku": sku, "name": data.get("name"), "category": category})
+            flash(f"Material {sku} registrado correctamente.", "success")
             return redirect(url_for("resources.materials_list"))
         except IntegrityError:
             flash("El SKU ya existe o faltan datos obligatorios.", "danger")
-    return render_template("resources/material_form.html", material=None, categories=MATERIAL_CATEGORIES)
+    return render_template("resources/material_form.html", material=None, categories=MATERIAL_CATEGORIES, suggested_sku=_next_material_sku("fertilizantes"))
 
 
 @bp.route("/materiales/<int:material_id>/editar", methods=("GET", "POST"))
@@ -351,6 +396,8 @@ def equipment_create():
     projects = fetch_all("SELECT id, code, name FROM projects WHERE status IN ('planning','active') AND deleted_at IS NULL ORDER BY code")
     if request.method == "POST":
         data = request.form
+        eq_type = data.get("equipment_type", "").strip() or None
+        asset_code = (data.get("asset_code") or "").strip().upper() or _next_equipment_code(eq_type or "Otro")
         try:
             equipment_id = execute(
                 """
@@ -359,7 +406,7 @@ def equipment_create():
                 RETURNING id
                 """,
                 (
-                    data.get("asset_code", "").strip(), data.get("name", "").strip(), data.get("equipment_type", "").strip() or None,
+                    asset_code, data.get("name", "").strip(), eq_type,
                     data.get("brand", "").strip() or None, data.get("model", "").strip() or None,
                     data.get("serial_number", "").strip() or None, data.get("status", "available"),
                     data.get("location", "").strip() or None, data.get("project_id") or None,
@@ -367,8 +414,8 @@ def equipment_create():
                     data.get("next_service_date") or None, data.get("notes", "").strip() or None,
                 ),
             ).lastrowid
-            audit_event("create", "equipment", "equipment", equipment_id, after={"asset_code": data.get("asset_code"), "name": data.get("name"), "status": data.get("status", "available")})
-            flash("Equipo registrado correctamente.", "success")
+            audit_event("create", "equipment", "equipment", equipment_id, after={"asset_code": asset_code, "name": data.get("name"), "status": data.get("status", "available")})
+            flash(f"Equipo {asset_code} registrado correctamente.", "success")
             return redirect(url_for("resources.equipment_list"))
         except IntegrityError:
             flash("El código de activo ya existe o los datos no son válidos.", "danger")
@@ -380,6 +427,7 @@ def equipment_create():
         drivers=drivers,
         equipment_statuses=EQUIPMENT_STATUSES,
         equipment_types=EQUIPMENT_TYPES,
+        suggested_code=_next_equipment_code("Guadaña"),
     )
 
 

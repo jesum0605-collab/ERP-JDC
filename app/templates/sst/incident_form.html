@@ -7,9 +7,9 @@
     <h1 class="font-headline text-headline-lg text-on-surface">Reportar novedad</h1>
     <p class="font-body text-body-md text-on-surface-muted">Registra novedades operativas, fallas mecánicas, incidentes SST, eventos viales o de personal.</p>
   </div>
-  <a href="{{ url_for('sst.novedades_panel') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+  <a href="{{ back_url|default(url_for('sst.novedades_panel')) }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
     <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
-    <span class="font-label text-label-lg">Volver al panel</span>
+    <span class="font-label text-label-lg">Volver</span>
   </a>
 </section>
 
@@ -43,6 +43,7 @@
           {% endfor %}
         </select>
       </div>
+      {% if not is_field_only|default(false) %}
       <div class="md:col-span-6 flex flex-col gap-1.5">
         <label for="nov_emp" class="font-label text-label-md text-on-surface">Colaborador relacionado (opcional)</label>
         <select id="nov_emp" name="employee_id" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
@@ -61,22 +62,23 @@
           <option value="illness">Enfermedad / malestar laboral</option>
         </select>
       </div>
+      {% endif %}
       <div class="md:col-span-6 flex flex-col gap-1.5">
         <label for="nov_date" class="font-label text-label-md text-on-surface">Fecha y hora del evento</label>
-        <input id="nov_date" type="datetime-local" name="occurred_at" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        <input id="nov_date" type="datetime-local" name="occurred_at" value="{{ default_occurred_at|default('') }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
       </div>
       <div class="md:col-span-12 flex flex-col gap-1.5">
-        <label for="nov_desc" class="font-label text-label-md text-on-surface">Descripción detallada *</label>
-        <textarea id="nov_desc" name="description" rows="4" required placeholder="Describe qué ocurrió, ubicación exacta, personas o equipos involucrados y acción inmediata..."
+        <label for="nov_desc" class="font-label text-label-md text-on-surface">¿Qué ocurrió? *</label>
+        <textarea id="nov_desc" name="description" rows="4" required placeholder="Cuenta brevemente qué pasó, en qué lugar o frente y si requiere atención urgente..."
                   class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
       </div>
     </div>
     <div class="pt-3 border-t border-outline-subtle flex items-center gap-3">
       <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
         <span class="material-symbols-outlined text-[18px]" aria-hidden="true">send</span>
-        <span>Registrar novedad</span>
+        <span>Enviar reporte</span>
       </button>
-      <a href="{{ url_for('sst.novedades_panel') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+      <a href="{{ back_url|default(url_for('sst.novedades_panel')) }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
     </div>
   </form>
 </section>

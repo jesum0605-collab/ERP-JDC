@@ -1,7 +1,508 @@
 {% extends 'base.html' %}
-{% block title %}Generar documento{% endblock %}
+{% block title %}Emitir {{ template.name }} · SIG{% endblock %}
 {% block content %}
-<div class="page-heading"><div><span class="eyebrow">Gestión documental</span><h1 class="h2 mb-1">Generar documento</h1><p class="text-muted mb-0">Plantilla: {{ template.name }}</p></div><a class="btn btn-outline-secondary" href="{{ url_for('documents.index') }}">Volver</a></div>
-<div class="row justify-content-center"><div class="col-12 col-lg-7"><div class="card border-0 shadow-sm"><div class="card-body"><form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label">Colaborador *</label><select id="document-employee" class="form-select" name="employee_id" required><option value="">Selecciona un colaborador</option>{% for employee in employees %}<option value="{{ employee.id }}" data-position="{{ employee.position or '' }}">{{ employee.name }} · {{ employee.identification_number }}{% if employee.position %} · {{ employee.position }}{% endif %}</option>{% endfor %}</select><div id="document-profile-preview" class="small text-muted mt-3">Al seleccionar, se utilizarán los datos vigentes del perfil.</div><div class="form-text">El sistema reemplazará los campos de la plantilla con los datos disponibles del perfil.</div><button class="btn btn-primary mt-4">Generar documento personalizado</button></form></div></div></div></div>
+{% set fset = builtin_spec.fields if builtin_spec else () %}
+{% set is_act = (template.template_code == 'JDC-GH-ACT-001') %}
+{% set needs_validity = builtin_spec.require_validity_notice if builtin_spec else False %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">
+      GESTIÓN DOCUMENTAL{% if template.template_code %} · {{ template.template_code }}{% endif %}
+    </span>
+    <h1 class="font-headline text-headline-lg text-on-surface">{{ template.name }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">{{ template.description or 'Diligencia los datos por partes para generar el PDF oficial membretado con campo de firma libre.' }}</p>
+  </div>
+  <a href="{{ url_for('documents.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver al catálogo</span>
+  </a>
+</section>
+
+<form method="post" class="flex flex-col gap-5 max-w-4xl">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <!-- PARTE 1: COLABORADOR Y DATOS GENERALES -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+    <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
+      <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">1</span>
+      <h2 class="font-headline text-title-md text-on-surface">Colaborador y datos generales</h2>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-12 flex flex-col gap-1.5">
+        <label for="document-employee" class="font-label text-label-md text-on-surface">Colaborador *</label>
+        <select id="document-employee" name="employee_id" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="">Selecciona un colaborador...</option>
+          {% for employee in employees %}
+          <option value="{{ employee.id }}" data-position="{{ employee.position or '' }}">
+            {{ employee.name }} · {{ employee.identification_number }}{% if employee.position %} · {{ employee.position }}{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+        <span id="document-profile-preview" class="font-body text-body-sm text-on-surface-subtle-text">Se insertarán automáticamente nombre completo, cédula formateada, cargo y fecha de ingreso.</span>
+      </div>
+
+      {% if builtin_spec %}
+        {% if 'event_date' in fset %}
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">
+            {% if template.template_code == 'JDC-GH-RET-001' %}Fecha efectiva de retiro *
+            {% elif template.template_code == 'JDC-SST-EPP-001' %}Fecha de entrega *
+            {% elif template.template_code == 'JDC-GH-MEM-001' %}Fecha del hecho *
+            {% else %}Fecha de la diligencia *{% endif %}
+          </label>
+          <input type="date" name="event_date" value="{{ current_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'event_time' in fset %}
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">{{ 'Hora de apertura' if is_act else 'Hora' }}</label>
+          <input type="text" name="event_time" value="08:30 a. m." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'end_time' in fset %}
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Hora de cierre (opcional)</label>
+          <input type="text" name="end_time" placeholder="Espacio libre si va vacío" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'event_place' in fset %}
+        <div class="{{ 'md:col-span-3' if is_act else 'md:col-span-6' }} flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Lugar</label>
+          <input type="text" name="event_place" value="Oficina Administrativa · Cartagena" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'withdrawal_cause' in fset %}
+        <div class="md:col-span-9 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Causal de retiro *</label>
+          <select name="withdrawal_cause" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="Renuncia voluntaria">Renuncia voluntaria</option>
+            <option value="Terminación de obra o labor contratada">Terminación de obra o labor contratada</option>
+            <option value="Terminación de mutuo acuerdo">Terminación de mutuo acuerdo</option>
+            <option value="Vencimiento de plazo fijo">Vencimiento de plazo fijo</option>
+            <option value="Terminación con justa causa">Terminación con justa causa</option>
+            <option value="Terminación sin justa causa">Terminación sin justa causa</option>
+          </select>
+        </div>
+        {% endif %}
+
+        {% if 'start_date' in fset %}
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Fecha de inicio *</label>
+          <input type="date" id="tpl-start" name="start_date" value="{{ current_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'end_date' in fset %}
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Fecha de finalización *</label>
+          <input type="date" id="tpl-end" name="end_date" value="{{ current_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'days_count' in fset %}
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Total días *</label>
+          <input type="number" id="tpl-days" min="1" step="1" name="days_count" value="1" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'return_date' in fset %}
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Fecha de reintegro *</label>
+          <input type="date" id="tpl-return" name="return_date" value="{{ current_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'replacement_name' in fset %}
+        <div class="md:col-span-12 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Reemplazo operativo asignado (opcional)</label>
+          <input type="text" name="replacement_name" placeholder="Nombre del colaborador que cubre el puesto o 'No requiere reemplazo'" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+      {% endif %}
+    </div>
+  </section>
+
+  {% if builtin_spec %}
+    <!-- PARTE 2: CONTENIDO PRINCIPAL SEGÚN EL TIPO DE DOCUMENTO -->
+    {% if 'reason' in fset or 'rit_clause' in fset or 'epp_items' in fset or 'commitments' in fset %}
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+      <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">2</span>
+        <h2 class="font-headline text-title-md text-on-surface">
+          {% if template.template_code == 'JDC-SST-EPP-001' %}Elementos de dotación y EPP entregados
+          {% elif template.template_code == 'JDC-GH-VAC-001' %}Detalles adicionales
+          {% elif template.template_code == 'JDC-GH-RET-001' %}Notas de paz y salvo
+          {% else %}Hechos y sustento del documento{% endif %}
+        </h2>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4">
+        {% if 'epp_items' in fset %}
+        <div class="flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Listado (uno por línea: descripción · cantidad · estado) *</label>
+          <textarea name="epp_items" rows="4" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:outline-none">Camisa y pantalón de dotación operativa · Cant: 2 · Estado: Nuevo
+Botas de seguridad dieléctricas con puntera · Cant: 1 par · Estado: Nuevo
+Guantes de protección / carnaza · Cant: 1 par · Estado: Nuevo
+Gafas de seguridad y protector auditivo · Cant: 1 kit · Estado: Nuevo</textarea>
+        </div>
+        {% endif %}
+
+        {% if 'reason' in fset %}
+        <div class="flex flex-col gap-2">
+          <label for="reason-preset" class="font-label text-label-md text-on-surface">
+            {{ builtin_spec.reason_label or 'Descripción' }}{% if builtin_spec.reason_required %} *{% endif %}
+          </label>
+          {% if template.template_code == 'JDC-GH-VAC-001' %}
+          <select id="reason-preset" name="reason_preset" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="">Sin nota adicional</option>
+            {% for note_txt in vacation_notes %}
+            <option value="{{ note_txt }}">{{ note_txt }}</option>
+            {% endfor %}
+            <option value="__extra__">Otro / caso extraordinario (escribir manualmente)...</option>
+          </select>
+          <textarea id="reason-extra" name="reason" rows="2" placeholder="{{ builtin_spec.reason_placeholder or 'Detalle extraordinario...' }}" class="hidden w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          {% else %}
+          <select id="reason-preset" name="reason_preset" data-no-filter required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="">Selecciona un motivo tipificado según el RIT...</option>
+            {% for r_text, r_art in disciplinary_reasons %}
+            <option value="{{ r_text }}" data-rit="{{ r_art }}">{{ r_text }} ({{ r_art }})</option>
+            {% endfor %}
+            <option value="__extra__">Otro / caso extraordinario (escribir manualmente)...</option>
+          </select>
+          <textarea id="reason-extra" name="reason" rows="3" placeholder="Detalle adicional opcional (fecha exacta, frente de obra, reporte) o descripción completa si es un caso extraordinario..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          <span class="font-body text-[12px] text-on-surface-subtle-text">Al elegir un motivo del reglamento se selecciona automáticamente el artículo del RIT correspondiente. Usa el cuadro inferior solo para precisar fecha/frente o redactar un caso extraordinario.</span>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {% if 'rit_clause' in fset %}
+        <div class="flex flex-col gap-2">
+          <label for="rit-clause-sel" class="font-label text-label-md text-on-surface">Norma / Artículo del Reglamento Interno (RIT)</label>
+          <select id="rit-clause-sel" name="rit_clause" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="">Sin especificar artículo</option>
+            {% for art, desc in rit_clauses %}
+            <option value="{{ art }}">{{ art }} — {{ desc }}</option>
+            {% endfor %}
+            <option value="__extra__">Otra norma / artículo extraordinario (escribir manualmente)...</option>
+          </select>
+          <input id="rit-clause-extra" type="text" name="rit_clause_extra" placeholder="Ej. Contrato individual cláusula cuarta / Decreto / Ley específica..." class="hidden w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+
+        {% if 'commitments' in fset %}
+        <div class="flex flex-col gap-2">
+          <label for="commitments-preset" class="font-label text-label-md text-on-surface">
+            {{ 'Compromisos de mejora (opcional)' if template.template_code == 'JDC-GH-MEM-001' else 'Notas adicionales del paz y salvo (opcional)' }}
+          </label>
+          <select id="commitments-preset" name="commitments_preset" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="">{{ 'Usar exhortación estándar del formato' if template.template_code == 'JDC-GH-MEM-001' else 'Sin notas adicionales' }}</option>
+            {% for c_txt in (memo_commitments if template.template_code == 'JDC-GH-MEM-001' else ret_notes) %}
+            <option value="{{ c_txt }}">{{ c_txt }}</option>
+            {% endfor %}
+            <option value="__extra__">Otro / caso extraordinario (escribir manualmente)...</option>
+          </select>
+          <textarea id="commitments-extra" name="commitments" rows="2" placeholder="{{ 'Escribe un compromiso específico si es necesario...' if template.template_code == 'JDC-GH-MEM-001' else 'Solo si hay descuento, entrega pendiente o aclaración...' }}" class="hidden w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+    <!-- PARTE ESPECIAL PARA ACTA DE DESCARGOS: PREGUNTAS Y RESPUESTAS + PRUEBAS + VERSIÓN LIBRE -->
+    {% if 'qa_pairs' in fset %}
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-outline-subtle">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">3</span>
+          <h2 class="font-headline text-title-md text-on-surface">Preguntas y respuestas de la diligencia</h2>
+        </div>
+        <button type="button" id="add-qa-btn" class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-primary/40 bg-primary-container/40 text-on-primary-container hover:bg-primary-container font-label text-label-sm">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+          <span>Agregar pregunta</span>
+        </button>
+      </div>
+      <p class="font-body text-body-sm text-on-surface-muted">Si dejas las preguntas y respuestas en blanco, el PDF imprimirá renglones limpios para diligenciar a mano durante la audiencia.</p>
+      <div id="qa-list" class="flex flex-col gap-3">
+        <div class="qa-item grid grid-cols-1 md:grid-cols-12 gap-2.5 p-3 rounded border border-outline-subtle bg-surface-canvas">
+          <div class="md:col-span-5 flex flex-col gap-1">
+            <label class="font-label text-[11px] text-on-surface-muted qa-q-lbl">Pregunta 1</label>
+            <textarea name="qa_question" rows="2" placeholder="Ej. ¿Tiene conocimiento de los hechos descritos?" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          </div>
+          <div class="md:col-span-6 flex flex-col gap-1">
+            <label class="font-label text-[11px] text-on-surface-muted qa-a-lbl">Respuesta 1</label>
+            <textarea name="qa_answer" rows="2" placeholder="Respuesta textual del colaborador..." class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          </div>
+          <div class="md:col-span-1 flex items-end justify-end">
+            <button type="button" class="remove-qa-btn p-1.5 rounded border border-outline-subtle text-on-surface-muted hover:text-error hover:bg-error-container/30" title="Quitar pregunta">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+            </button>
+          </div>
+        </div>
+        <div class="qa-item grid grid-cols-1 md:grid-cols-12 gap-2.5 p-3 rounded border border-outline-subtle bg-surface-canvas">
+          <div class="md:col-span-5 flex flex-col gap-1">
+            <label class="font-label text-[11px] text-on-surface-muted qa-q-lbl">Pregunta 2</label>
+            <textarea name="qa_question" rows="2" placeholder="Ej. ¿Qué explicación ofrece frente a lo ocurrido?" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          </div>
+          <div class="md:col-span-6 flex flex-col gap-1">
+            <label class="font-label text-[11px] text-on-surface-muted qa-a-lbl">Respuesta 2</label>
+            <textarea name="qa_answer" rows="2" placeholder="Respuesta textual del colaborador..." class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          </div>
+          <div class="md:col-span-1 flex items-end justify-end">
+            <button type="button" class="remove-qa-btn p-1.5 rounded border border-outline-subtle text-on-surface-muted hover:text-error hover:bg-error-container/30" title="Quitar pregunta">
+              <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {% if 'evidence_notes' in fset or 'employee_statement' in fset %}
+      <div class="grid grid-cols-1 gap-4 pt-2 border-t border-outline-subtle">
+        {% if 'evidence_notes' in fset %}
+        <div class="flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Pruebas o soportes aportados (opcional)</label>
+          <textarea name="evidence_notes" rows="2" placeholder="Ej. Registro fotográfico, reporte de supervisor, incapacidad o descargos escritos..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+        </div>
+        {% endif %}
+        {% if 'employee_statement' in fset %}
+        <div class="flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Versión libre final / observaciones del colaborador (opcional)</label>
+          <textarea name="employee_statement" rows="2" placeholder="Si va vacío, se imprimen renglones para diligenciar a mano..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <!-- PARTE FINAL: FIRMAS -->
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+      <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">{{ 4 if is_act else (2 if template.template_code == 'JDC-GH-RET-001' and 'commitments' not in fset else 3) }}</span>
+        <h2 class="font-headline text-title-md text-on-surface">Firmas y responsables</h2>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        {% if 'witness_name' in fset %}
+        <div class="md:col-span-4 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">{{ 'Testigo / acompañante (opcional)' if is_act else 'Nombre del testigo (opcional)' }}</label>
+          <input type="text" name="witness_name" placeholder="Espacio libre si va vacío" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        {% endif %}
+        <div class="{{ 'md:col-span-4' if 'witness_name' in fset else 'md:col-span-6' }} flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Responsable que emite (opcional)</label>
+          <input type="text" name="signer_name" placeholder="Espacio libre sobre la línea de firma" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        <div class="{{ 'md:col-span-4' if 'witness_name' in fset else 'md:col-span-6' }} flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Cargo del emisor</label>
+          <input type="text" name="signer_role" value="{{ 'Seguridad y Salud en el Trabajo (SST)' if template.template_code == 'JDC-SST-EPP-001' else 'Departamento de Recursos Humanos' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+      </div>
+
+      <div class="pt-3 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+        <span class="font-body text-body-sm text-on-surface-subtle-text">
+          {% if needs_validity %}
+          El PDF incluirá campos de firma libres y la cláusula de validez supeditada a firma.
+          {% else %}
+          Documento interno: incluirá campos de firma libres sin cláusula de validez externa.
+          {% endif %}
+        </span>
+        <div class="flex items-center gap-3">
+          <a href="{{ url_for('documents.index') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+          <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">picture_as_pdf</span>
+            <span>Generar documento oficial</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  {% else %}
+    <!-- PLANTILLA PERSONALIZADA (CONSTRUCTOR) O ARCHIVO -->
+    {% if custom_fields %}
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+      <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">2</span>
+        <h2 class="font-headline text-title-md text-on-surface">Datos del documento</h2>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        {% for cf in custom_fields %}
+        <div class="{{ 'md:col-span-12' if cf.type == 'textarea' else 'md:col-span-6' }} flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">{{ cf.label }}{% if cf.required %} *{% endif %}</label>
+          {% if cf.type == 'textarea' %}
+          <textarea name="cf_{{ cf.key }}" rows="3" {% if cf.required %}required{% endif %} class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          {% elif cf.type == 'date' %}
+          <input type="date" name="cf_{{ cf.key }}" value="{{ current_date }}" {% if cf.required %}required{% endif %} class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+          {% elif cf.type == 'number' %}
+          <input type="number" step="any" name="cf_{{ cf.key }}" {% if cf.required %}required{% endif %} class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+          {% else %}
+          <input type="text" name="cf_{{ cf.key }}" {% if cf.required %}required{% endif %} class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+      <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">{{ 3 if custom_fields else 2 }}</span>
+        <h2 class="font-headline text-title-md text-on-surface">Firmas y emisión</h2>
+      </div>
+      {% if is_builder %}
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Responsable que emite (opcional)</label>
+          <input type="text" name="signer_name" placeholder="Espacio libre sobre la línea de firma" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Cargo del emisor</label>
+          <input type="text" name="signer_role" value="Departamento de Recursos Humanos" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+      </div>
+      {% endif %}
+      <div class="pt-3 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+        <span class="font-body text-body-sm text-on-surface-subtle-text">
+          {% if template.require_validity_notice %}
+          El PDF incluirá campos de firma libres y la cláusula de validez supeditada a firma.
+          {% else %}
+          El documento se generará con los datos del colaborador y los campos diligenciados.
+          {% endif %}
+        </span>
+        <div class="flex items-center gap-3">
+          <a href="{{ url_for('documents.index') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+          <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">picture_as_pdf</span>
+            <span>Generar documento</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  {% endif %}
+</form>
 {% endblock %}
-{% block scripts %}<script>document.getElementById('document-employee')?.addEventListener('change', function(){const o=this.options[this.selectedIndex]; const p=document.getElementById('document-profile-preview'); p.textContent=o?.value ? ('Cargo: '+(o.dataset.position||'No registrado')+' · Los demás datos se consultan del perfil al generar.') : 'Al seleccionar, se utilizarán los datos vigentes del perfil.';});</script>{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const emp = document.getElementById('document-employee');
+  const prev = document.getElementById('document-profile-preview');
+  emp?.addEventListener('change', function () {
+    const o = this.options[this.selectedIndex];
+    prev.textContent = o?.value
+      ? ('Cargo actual: ' + (o.dataset.position || 'Colaborador Operativo') + ' · Los demás datos del expediente se insertan automáticamente en el PDF.')
+      : 'Se insertarán automáticamente nombre completo, cédula formateada, cargo y fecha de ingreso.';
+  });
+
+  const s = document.getElementById('tpl-start');
+  const e = document.getElementById('tpl-end');
+  const d = document.getElementById('tpl-days');
+  const r = document.getElementById('tpl-return');
+  function syncDates() {
+    if (!s?.value || !e?.value) return;
+    if (e.value < s.value) e.value = s.value;
+    const d1 = new Date(s.value + 'T00:00:00');
+    const d2 = new Date(e.value + 'T00:00:00');
+    if (d && d2 >= d1) d.value = Math.round((d2 - d1) / 86400000) + 1;
+    if (r) {
+      const nextDay = new Date(d2.getTime() + 86400000);
+      r.value = nextDay.toISOString().slice(0, 10);
+    }
+  }
+  s?.addEventListener('change', syncDates);
+  e?.addEventListener('change', syncDates);
+
+  // Desplegables del Reglamento Interno (RIT) + campo extraordinario
+  const reasonPreset = document.getElementById('reason-preset');
+  const reasonExtra = document.getElementById('reason-extra');
+  const ritSel = document.getElementById('rit-clause-sel');
+  const ritExtra = document.getElementById('rit-clause-extra');
+  const commitsPreset = document.getElementById('commitments-preset');
+  const commitsExtra = document.getElementById('commitments-extra');
+
+  reasonPreset?.addEventListener('change', () => {
+    const opt = reasonPreset.options[reasonPreset.selectedIndex];
+    const isExtra = reasonPreset.value === '__extra__';
+    if (reasonExtra) {
+      if (reasonExtra.classList.contains('hidden') && isExtra) {
+        reasonExtra.classList.remove('hidden');
+      } else if (!isExtra && reasonExtra.dataset.vacOnly === '1') {
+        reasonExtra.classList.add('hidden');
+      }
+      if (reasonPreset.hasAttribute('required')) {
+        reasonExtra.required = isExtra;
+      }
+      if (isExtra) reasonExtra.focus();
+    }
+    const suggestedRit = opt?.dataset?.rit;
+    if (suggestedRit && ritSel) {
+      ritSel.value = suggestedRit;
+      ritExtra?.classList.add('hidden');
+    }
+  });
+  if (reasonExtra && reasonExtra.classList.contains('hidden')) {
+    reasonExtra.dataset.vacOnly = '1';
+  }
+  ritSel?.addEventListener('change', () => {
+    const isExtra = ritSel.value === '__extra__';
+    ritExtra?.classList.toggle('hidden', !isExtra);
+    if (ritExtra) ritExtra.required = isExtra;
+    if (isExtra) ritExtra?.focus();
+  });
+  commitsPreset?.addEventListener('change', () => {
+    const isExtra = commitsPreset.value === '__extra__';
+    commitsExtra?.classList.toggle('hidden', !isExtra);
+    if (isExtra) commitsExtra?.focus();
+  });
+
+  // Preguntas y respuestas dinámicas en Acta de Descargos
+  const qaList = document.getElementById('qa-list');
+  const addQaBtn = document.getElementById('add-qa-btn');
+  function renumberQa() {
+    if (!qaList) return;
+    qaList.querySelectorAll('.qa-item').forEach((row, idx) => {
+      const ql = row.querySelector('.qa-q-lbl');
+      const al = row.querySelector('.qa-a-lbl');
+      if (ql) ql.textContent = 'Pregunta ' + (idx + 1);
+      if (al) al.textContent = 'Respuesta ' + (idx + 1);
+    });
+  }
+  qaList?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.remove-qa-btn');
+    if (!btn) return;
+    const items = qaList.querySelectorAll('.qa-item');
+    if (items.length <= 1) {
+      btn.closest('.qa-item')?.querySelectorAll('textarea').forEach(t => { t.value = ''; });
+      return;
+    }
+    btn.closest('.qa-item')?.remove();
+    renumberQa();
+  });
+  addQaBtn?.addEventListener('click', () => {
+    if (!qaList) return;
+    const count = qaList.querySelectorAll('.qa-item').length;
+    if (count >= 6) return;
+    const div = document.createElement('div');
+    div.className = 'qa-item grid grid-cols-1 md:grid-cols-12 gap-2.5 p-3 rounded border border-outline-subtle bg-surface-canvas';
+    div.innerHTML =
+      '<div class="md:col-span-5 flex flex-col gap-1">' +
+        '<label class="font-label text-[11px] text-on-surface-muted qa-q-lbl">Pregunta ' + (count + 1) + '</label>' +
+        '<textarea name="qa_question" rows="2" placeholder="Escribe la pregunta formulada..." class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>' +
+      '</div>' +
+      '<div class="md:col-span-6 flex flex-col gap-1">' +
+        '<label class="font-label text-[11px] text-on-surface-muted qa-a-lbl">Respuesta ' + (count + 1) + '</label>' +
+        '<textarea name="qa_answer" rows="2" placeholder="Respuesta textual del colaborador..." class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>' +
+      '</div>' +
+      '<div class="md:col-span-1 flex items-end justify-end">' +
+        '<button type="button" class="remove-qa-btn p-1.5 rounded border border-outline-subtle text-on-surface-muted hover:text-error hover:bg-error-container/30" title="Quitar pregunta">' +
+          '<span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>' +
+        '</button>' +
+      '</div>';
+    qaList.appendChild(div);
+    div.querySelector('textarea')?.focus();
+  });
+})();
+</script>
+{% endblock %}

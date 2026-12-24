@@ -1,0 +1,281 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'Editar plantilla' if template else 'Nueva plantilla' }} · SIG{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">GESTIÓN DOCUMENTAL · SIG</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">{{ 'Editar plantilla' if template else 'Nueva plantilla de documento' }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Define el nombre, los campos que se deben diligenciar y el texto del documento. El sistema genera el PDF oficial en papel membretado.</p>
+  </div>
+  <a href="{{ url_for('documents.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver al catálogo</span>
+  </a>
+</section>
+
+<form method="post" id="tpl-builder-form" class="flex flex-col gap-5 max-w-5xl">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="custom_fields_json" id="custom-fields-json" value='{{ (custom_fields or [])|tojson|forceescape }}'>
+
+  <!-- 1. Datos generales -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+    <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
+      <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">1</span>
+      <h2 class="font-headline text-title-md text-on-surface">Nombre y código del documento</h2>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <label class="md:col-span-6 flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Nombre del documento *</span>
+        <input type="text" name="name" required value="{{ template.name if template else '' }}" placeholder="Ej. Otrosí de prórroga, Acta de entrega, Paz y salvo..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </label>
+
+      <label class="md:col-span-3 flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Código de formato</span>
+        <input type="text" name="template_code" value="{{ (template.template_code or '') if template else '' }}" placeholder="Ej. JDC-GH-OTR-001" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface uppercase focus:border-primary focus:outline-none">
+      </label>
+
+      <label class="md:col-span-3 flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Prefijo de radicado</span>
+        <input type="text" name="prefix_code" value="{{ (template.prefix_code or '') if template else '' }}" placeholder="Ej. JDC-GH-OTR" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface uppercase focus:border-primary focus:outline-none">
+      </label>
+
+      <label class="md:col-span-12 flex flex-col gap-1.5">
+        <span class="font-label text-label-md text-on-surface">Descripción breve (opcional)</span>
+        <input type="text" name="description" value="{{ (template.description or '') if template else '' }}" placeholder="Para qué se usa o qué área lo emite..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </label>
+
+      <label class="md:col-span-12 inline-flex items-start gap-2.5 pt-1 cursor-pointer">
+        <input type="checkbox" name="require_validity_notice" value="1" {% if template and template.require_validity_notice %}checked{% endif %} class="mt-0.5 rounded border-outline-subtle text-primary focus:ring-primary">
+        <span class="flex flex-col">
+          <span class="font-label text-label-md text-on-surface">Incluir recuadro de «CONDICIÓN DE VALIDEZ»</span>
+          <span class="font-body text-body-sm text-on-surface-muted">Actívalo para documentos externos o legales (solo válido si está firmado). Déjalo desactivado para formatos internos.</span>
+        </span>
+      </label>
+    </div>
+  </section>
+
+  {% if not is_legacy_file %}
+  <!-- 2. Campos personalizados -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-outline-subtle">
+      <div class="flex items-center gap-2">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">2</span>
+        <div>
+          <h2 class="font-headline text-title-md text-on-surface">Campos a diligenciar</h2>
+          <p class="font-body text-body-sm text-on-surface-muted">El nombre, cédula, cargo y fecha de ingreso del colaborador ya se incluyen automáticamente.</p>
+        </div>
+      </div>
+      <button type="button" id="add-field-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-primary/40 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors font-label text-label-md">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+        <span>Agregar campo</span>
+      </button>
+    </div>
+
+    <div id="fields-container" class="flex flex-col gap-2.5"></div>
+    <p id="fields-empty" class="text-body-sm text-on-surface-subtle-text italic hidden">No hay campos adicionales todavía. Usa «Agregar campo» si este documento necesita datos extra (ej. motivo, fecha de inicio, valor, etc.).</p>
+  </section>
+
+  <!-- 3. Texto del documento -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+    <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
+      <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">3</span>
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Texto del documento</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Haz clic en cualquier etiqueta para insertarla donde esté el cursor. Usa una línea en blanco para separar párrafos y <code class="font-mono text-mono-sm bg-surface-subtle px-1 rounded">**negrita**</code> si lo necesitas.</p>
+      </div>
+    </div>
+
+    <div class="flex flex-col gap-2">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="font-label text-label-sm text-on-surface-muted mr-1">Datos automáticos:</span>
+        {% for key, label in [
+          ('nombre', 'Nombre'),
+          ('cedula', 'Cédula'),
+          ('cargo', 'Cargo'),
+          ('salario', 'Salario'),
+          ('fecha_ingreso', 'Fecha ingreso'),
+          ('fecha_actual', 'Hoy'),
+          ('ciudad', 'Ciudad'),
+          ('eps', 'EPS'),
+          ('arl', 'ARL'),
+          ('pension', 'Pensión'),
+          ('radicado', 'Radicado'),
+        ] %}
+        <button type="button" data-insert="{{ '{{' ~ key ~ '}}' }}" class="insert-chip px-2 py-0.5 rounded-full border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:border-primary/40 hover:text-on-primary-container font-label text-[12px] text-on-surface transition-colors">+ {{ label }}</button>
+        {% endfor %}
+      </div>
+      <div id="custom-chips-row" class="flex flex-wrap items-center gap-1.5"></div>
+    </div>
+
+    <textarea id="template-body" name="body_text" rows="12" required placeholder="Ejemplo:&#10;&#10;Por medio de la presente se hace constar que **{{nombre}}**, identificado(a) con cédula de ciudadanía No. **{{cedula}}**, quien ocupa el cargo de **{{cargo}}** desde el {{fecha_ingreso}}, ...&#10;&#10;Se expide en {{ciudad}} el {{fecha_actual}}." class="w-full rounded border border-outline-subtle bg-surface px-3.5 py-3 text-body-md font-body text-on-surface leading-relaxed focus:border-primary focus:outline-none">{{ (template.body_text or '') if template else '' }}</textarea>
+  </section>
+  {% else %}
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-3">
+    <h2 class="font-headline text-title-md text-on-surface">Archivo adjunto existente</h2>
+    <p class="font-body text-body-sm text-on-surface-muted">Esta plantilla fue creada subiendo el archivo <code class="font-mono text-mono-sm bg-surface-subtle px-1 rounded">{{ template.original_name }}</code>. Puedes editar su nombre, código, descripción y mapeo de campos.</p>
+    <label class="flex flex-col gap-1.5">
+      <span class="font-label text-label-md text-on-surface">Mapeo de campos (JSON opcional)</span>
+      <textarea name="field_mapping" rows="4" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">{{ template.field_mapping or '' }}</textarea>
+    </label>
+  </section>
+  {% endif %}
+
+  <div class="flex flex-wrap items-center justify-end gap-3 pt-1">
+    <a href="{{ url_for('documents.index') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+    <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+      <span>{{ 'Guardar cambios' if template else 'Crear plantilla' }}</span>
+    </button>
+  </div>
+</form>
+
+{% if not is_legacy_file %}
+<script>
+(function () {
+  const container = document.getElementById('fields-container');
+  const emptyMsg = document.getElementById('fields-empty');
+  const hiddenJson = document.getElementById('custom-fields-json');
+  const chipsRow = document.getElementById('custom-chips-row');
+  const bodyArea = document.getElementById('template-body');
+
+  let fields = [];
+  try {
+    fields = JSON.parse(hiddenJson.value || '[]');
+    if (!Array.isArray(fields)) fields = [];
+  } catch (e) {
+    fields = [];
+  }
+
+  function slugify(str) {
+    return (str || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32);
+  }
+
+  function insertAtCursor(text) {
+    if (!bodyArea) return;
+    const start = bodyArea.selectionStart ?? bodyArea.value.length;
+    const end = bodyArea.selectionEnd ?? bodyArea.value.length;
+    bodyArea.value = bodyArea.value.slice(0, start) + text + bodyArea.value.slice(end);
+    bodyArea.focus();
+    bodyArea.selectionStart = bodyArea.selectionEnd = start + text.length;
+  }
+
+  function syncChips() {
+    chipsRow.innerHTML = '';
+    const valid = fields.filter(f => f.key && f.label);
+    if (!valid.length) return;
+    const title = document.createElement('span');
+    title.className = 'font-label text-label-sm text-primary mr-1';
+    title.textContent = 'Tus campos:';
+    chipsRow.appendChild(title);
+    valid.forEach(f => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'px-2 py-0.5 rounded-full border border-primary/40 bg-primary-container hover:bg-emerald-tint font-label text-[12px] text-on-primary-container transition-colors';
+      btn.textContent = '+ ' + f.label + ' ({{' + f.key + '}})';
+      btn.addEventListener('click', () => insertAtCursor('{{' + f.key + '}}'));
+      chipsRow.appendChild(btn);
+    });
+  }
+
+  function syncHidden() {
+    hiddenJson.value = JSON.stringify(fields.filter(f => (f.label || '').trim() || (f.key || '').trim()));
+    syncChips();
+  }
+
+  function renderFields() {
+    container.innerHTML = '';
+    emptyMsg.classList.toggle('hidden', fields.length > 0);
+    fields.forEach((f, idx) => {
+      const row = document.createElement('div');
+      row.className = 'grid grid-cols-1 md:grid-cols-12 gap-2.5 p-3 rounded border border-outline-subtle bg-surface-canvas items-end';
+
+      row.innerHTML = `
+        <label class="md:col-span-4 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Etiqueta visible *</span>
+          <input type="text" class="f-label w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm focus:border-primary focus:outline-none" placeholder="Ej. Fecha de inicio" value="${(f.label || '').replace(/"/g, '&quot;')}">
+        </label>
+        <label class="md:col-span-3 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Clave ({{clave}})</span>
+          <input type="text" class="f-key w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none" placeholder="fecha_inicio" value="${(f.key || '').replace(/"/g, '&quot;')}">
+        </label>
+        <label class="md:col-span-2 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Tipo</span>
+          <select class="f-type w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <option value="text" ${f.type === 'text' ? 'selected' : ''}>Texto corto</option>
+            <option value="textarea" ${f.type === 'textarea' ? 'selected' : ''}>Texto largo</option>
+            <option value="date" ${f.type === 'date' ? 'selected' : ''}>Fecha</option>
+            <option value="number" ${f.type === 'number' ? 'selected' : ''}>Número</option>
+          </select>
+        </label>
+        <label class="md:col-span-2 inline-flex items-center gap-1.5 pb-1.5 cursor-pointer">
+          <input type="checkbox" class="f-req rounded border-outline-subtle text-primary focus:ring-primary" ${f.required ? 'checked' : ''}>
+          <span class="font-label text-[12px] text-on-surface">Obligatorio</span>
+        </label>
+        <div class="md:col-span-1 flex justify-end">
+          <button type="button" class="f-del p-1.5 rounded border border-outline-subtle text-on-surface-muted hover:text-error hover:bg-error-container/30" title="Quitar campo">
+            <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
+          </button>
+        </div>
+      `;
+
+      const lblInput = row.querySelector('.f-label');
+      const keyInput = row.querySelector('.f-key');
+      let keyTouched = Boolean(f.key);
+
+      lblInput.addEventListener('input', () => {
+        fields[idx].label = lblInput.value;
+        if (!keyTouched) {
+          fields[idx].key = slugify(lblInput.value);
+          keyInput.value = fields[idx].key;
+        }
+        syncHidden();
+      });
+      keyInput.addEventListener('input', () => {
+        keyTouched = true;
+        fields[idx].key = slugify(keyInput.value);
+        keyInput.value = fields[idx].key;
+        syncHidden();
+      });
+      row.querySelector('.f-type').addEventListener('change', (e) => {
+        fields[idx].type = e.target.value;
+        syncHidden();
+      });
+      row.querySelector('.f-req').addEventListener('change', (e) => {
+        fields[idx].required = e.target.checked;
+        syncHidden();
+      });
+      row.querySelector('.f-del').addEventListener('click', () => {
+        fields.splice(idx, 1);
+        renderFields();
+        syncHidden();
+      });
+
+      container.appendChild(row);
+    });
+  }
+
+  document.getElementById('add-field-btn')?.addEventListener('click', () => {
+    fields.push({ key: '', label: '', type: 'text', required: false });
+    renderFields();
+    syncHidden();
+    container.lastElementChild?.querySelector('.f-label')?.focus();
+  });
+
+  document.querySelectorAll('.insert-chip').forEach(btn => {
+    btn.addEventListener('click', () => insertAtCursor(btn.dataset.insert || ''));
+  });
+
+  document.getElementById('tpl-builder-form')?.addEventListener('submit', syncHidden);
+
+  renderFields();
+  syncChips();
+})();
+</script>
+{% endif %}
+{% endblock %}

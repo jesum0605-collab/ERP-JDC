@@ -1,76 +1,97 @@
 {% extends 'base.html' %}
 {% block title %}Comprobante {{ entry.entry_number }}{% endblock %}
 {% block content %}
-<div class="page-heading">
-  <div>
-    <span class="eyebrow">Contabilidad · {{ entry.source_module }}</span>
-    <h1 class="h2 mb-1">{{ entry.entry_number }}</h1>
-    <p class="text-muted mb-0">{{ entry.description }} · Fecha: {{ entry.entry_date }} · Estado: <strong>{{ entry.status }}</strong></p>
+{% set st_labels = {'draft':'Borrador','posted':'Contabilizado','exported':'Exportado','void':'Anulado'} %}
+{% set mod_labels = {'payroll':'Nómina','inventory':'Inventario','maintenance':'Mantenimiento','manual':'Manual'} %}
+<section class="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTABILIDAD · {{ mod_labels.get(entry.source_module, entry.source_module) }}</span>
+    <h1 class="font-headline text-headline-lg text-on-surface font-mono">{{ entry.entry_number }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">{{ entry.description }} · Fecha: <span class="font-mono">{{ entry.entry_date }}</span> · Estado: <strong>{{ st_labels.get(entry.status, entry.status) }}</strong></p>
   </div>
-  <div class="d-flex flex-wrap gap-2">
-    <a class="btn btn-outline-secondary" href="{{ url_for('accounting.index') }}">Volver</a>
-    <a class="btn btn-outline-primary" href="{{ url_for('accounting.export_entry_csv', entry_id=entry.id) }}"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
-    <a class="btn btn-outline-secondary" href="{{ url_for('accounting.entry_pdf', entry_id=entry.id) }}"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</a>
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="{{ url_for('accounting.index') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-md">Volver</a>
+    <a href="{{ url_for('accounting.export_entry_csv', entry_id=entry.id) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint font-label text-label-md">Excel / CSV</a>
+    <a href="{{ url_for('accounting.entry_pdf', entry_id=entry.id) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-md">PDF</a>
     {% if entry.status == 'draft' %}
-    <form method="post" action="{{ url_for('accounting.entry_post', entry_id=entry.id) }}">
+    <form method="post" action="{{ url_for('accounting.entry_post', entry_id=entry.id) }}" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-success" {% if not is_balanced %}disabled title="El comprobante no está cuadrado"{% endif %}>Contabilizar</button>
+      <button type="submit" {% if not is_balanced %}disabled title="El comprobante no está cuadrado"{% endif %} class="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover disabled:opacity-50 font-label text-label-md shadow-xs">Contabilizar</button>
     </form>
     {% endif %}
-    {% if entry.status != 'void' and has_role('admin', 'gerencia', 'coordinador_operativo') %}
-    <form method="post" action="{{ url_for('accounting.entry_void', entry_id=entry.id) }}">
+    {% if entry.status != 'void' and (has_role('admin', 'gerencia', 'contabilidad') or has_permission('accounting.void')) %}
+    <form method="post" action="{{ url_for('accounting.entry_void', entry_id=entry.id) }}" onsubmit="return confirm('¿Anular este comprobante?');" class="inline">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn btn-outline-danger">Anular</button>
+      <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-error text-error hover:bg-error-container font-label text-label-md">Anular</button>
     </form>
     {% endif %}
   </div>
-</div>
+</section>
 
 {% if not is_balanced %}
-<div class="alert alert-danger">El comprobante está descuadrado: Débito (${{ '{:,.2f}'.format(entry.total_debit or 0) }}) vs Crédito (${{ '{:,.2f}'.format(entry.total_credit or 0) }}).</div>
+<div class="rounded-lg border border-error/40 bg-error-container text-on-error-container px-4 py-3 font-body text-body-sm">
+  El comprobante está descuadrado: Débito (<strong>${{ '{:,.2f}'.format(entry.total_debit or 0) }}</strong>) vs Crédito (<strong>${{ '{:,.2f}'.format(entry.total_credit or 0) }}</strong>).
+</div>
 {% endif %}
 
-<div class="row g-3 mb-4">
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Total débito</div><div class="metric-value">${{ '{:,.2f}'.format(entry.total_debit or 0) }}</div></div></div>
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Total crédito</div><div class="metric-value">${{ '{:,.2f}'.format(entry.total_credit or 0) }}</div></div></div>
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Centro de costo</div><div class="metric-value fs-5">{{ entry.project_code or 'General' }}</div></div></div>
-  <div class="col-6 col-lg-3"><div class="metric-card"><div class="metric-label">Creado por</div><div class="metric-value fs-5">{{ entry.creator_name or 'Sistema' }}</div></div></div>
-</div>
+<section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">Total débito</div>
+    <div class="font-kpi text-title-lg text-on-surface tabular-nums mt-1">${{ '{:,.2f}'.format(entry.total_debit or 0) }}</div>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">Total crédito</div>
+    <div class="font-kpi text-title-lg text-on-surface tabular-nums mt-1">${{ '{:,.2f}'.format(entry.total_credit or 0) }}</div>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">Centro de costo</div>
+    <div class="font-headline text-title-md text-on-surface mt-1">{{ entry.project_code or 'General' }}</div>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">Creado por</div>
+    <div class="font-headline text-title-md text-on-surface mt-1 truncate">{{ entry.creator_name or 'Sistema' }}</div>
+  </div>
+</section>
 
-<div class="card border-0 shadow-sm">
-  <div class="card-header bg-white"><h2 class="h5 mb-0">Detalle de imputación contable</h2></div>
-  <div class="table-responsive">
-    <table class="table align-middle mb-0">
-      <thead>
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle">
+    <h2 class="font-headline text-title-md text-on-surface">Detalle de imputación contable</h2>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
         <tr>
-          <th>Cuenta</th>
-          <th>Nombre de cuenta</th>
-          <th>Descripción</th>
-          <th>Tercero</th>
-          <th class="text-end">Débito</th>
-          <th class="text-end">Crédito</th>
+          <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">CUENTA</th>
+          <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">NOMBRE</th>
+          <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">DESCRIPCIÓN</th>
+          <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">TERCERO</th>
+          <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted text-right">DÉBITO</th>
+          <th class="px-5 py-3 font-label text-label-sm text-on-surface-muted text-right">CRÉDITO</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody class="divide-y divide-outline-subtle">
         {% for line in lines %}
-        <tr>
-          <td><code>{{ line.account_code }}</code></td>
-          <td>{{ line.account_name }}</td>
-          <td>{{ line.description or '—' }}</td>
-          <td>{{ line.third_party_name or '—' }}{% if line.third_party_id %}<div class="small text-muted">{{ line.third_party_id }}</div>{% endif %}</td>
-          <td class="text-end">${{ '{:,.2f}'.format(line.debit or 0) }}</td>
-          <td class="text-end">${{ '{:,.2f}'.format(line.credit or 0) }}</td>
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+          <td class="px-4 py-3 font-mono text-mono-sm font-semibold text-primary">{{ line.account_code }}</td>
+          <td class="px-4 py-3 font-body text-body-sm text-on-surface">{{ line.account_name }}</td>
+          <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">{{ line.description or '—' }}</td>
+          <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted">
+            {{ line.third_party_name or '—' }}
+            {% if line.third_party_id %}<div class="font-mono text-[11px] text-on-surface-subtle-text">{{ line.third_party_id }}</div>{% endif %}
+          </td>
+          <td class="px-4 py-3 text-right font-mono text-mono-sm tabular-nums text-on-surface">${{ '{:,.2f}'.format(line.debit or 0) }}</td>
+          <td class="px-5 py-3 text-right font-mono text-mono-sm tabular-nums text-on-surface">${{ '{:,.2f}'.format(line.credit or 0) }}</td>
         </tr>
         {% endfor %}
       </tbody>
-      <tfoot>
-        <tr class="table-light fw-bold">
-          <td colspan="4" class="text-end">Sumas iguales</td>
-          <td class="text-end">${{ '{:,.2f}'.format(entry.total_debit or 0) }}</td>
-          <td class="text-end">${{ '{:,.2f}'.format(entry.total_credit or 0) }}</td>
+      <tfoot class="bg-surface-subtle border-t border-outline-subtle font-semibold">
+        <tr>
+          <td colspan="4" class="px-4 py-3 text-right font-label text-label-md text-on-surface">Sumas iguales</td>
+          <td class="px-4 py-3 text-right font-mono text-mono-sm tabular-nums text-on-surface">${{ '{:,.2f}'.format(entry.total_debit or 0) }}</td>
+          <td class="px-5 py-3 text-right font-mono text-mono-sm tabular-nums text-on-surface">${{ '{:,.2f}'.format(entry.total_credit or 0) }}</td>
         </tr>
       </tfoot>
     </table>
   </div>
-</div>
+</section>
 {% endblock %}

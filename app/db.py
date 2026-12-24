@@ -616,6 +616,8 @@ def apply_schema_extensions(db):
         "marital_status": "TEXT",
         "sex": "TEXT",
         "profile_photo": "TEXT",
+        "community": "TEXT",
+        "labor_category": "TEXT",
     }
     for name, definition in additions.items():
         if name not in employee_columns:
@@ -730,6 +732,22 @@ def apply_schema_extensions(db):
     template_columns = set(_table_columns(db, "document_templates").keys())
     if "field_mapping" not in template_columns:
         db.execute("ALTER TABLE document_templates ADD COLUMN field_mapping TEXT")
+    if "template_code" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN template_code TEXT")
+    if "body_text" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN body_text TEXT")
+    if "custom_fields_json" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN custom_fields_json TEXT")
+    if "prefix_code" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN prefix_code TEXT")
+    if "require_validity_notice" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN require_validity_notice INTEGER NOT NULL DEFAULT 0")
+    if "template_kind" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN template_kind TEXT NOT NULL DEFAULT 'file'")
+
+    gen_doc_columns = set(_table_columns(db, "generated_documents").keys())
+    if "doc_code" not in gen_doc_columns:
+        db.execute("ALTER TABLE generated_documents ADD COLUMN doc_code TEXT")
 
     audit_columns = set(_table_columns(db, "audit_log").keys())
     audit_additions = {
@@ -808,6 +826,7 @@ def apply_schema_extensions(db):
             ('attendance.manage_tolerance', 'attendance', 'Modificar margen de tolerancia de horarios de asistencia'),
             ('hr.validate_resignations', 'hr', 'Validar manualmente renuncias y retiros de personal'),
             ('hr.validate_vacations', 'hr', 'Aprobar vacaciones con soporte y actualizar estatus del colaborador'),
+            ('hr.validate_suspensions', 'hr', 'Validar suspensiones disciplinarias y reintegros con soporte documental'),
             ('sst.validate_incapacities', 'sst', 'Validar o rechazar incapacidades médicas y actualizar estatus')
         ON CONFLICT DO NOTHING
     """)
@@ -976,7 +995,7 @@ def apply_schema_extensions(db):
             payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE SET NULL,
             employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
             project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
-            novelty_type TEXT NOT NULL CHECK (novelty_type IN ('inasistencia', 'horas_extra', 'vacaciones', 'incapacidad', 'reembolso_dias', 'renuncia', 'ingreso', 'licencia_permiso', 'otro')),
+            novelty_type TEXT NOT NULL CHECK (novelty_type IN ('inasistencia', 'horas_extra', 'vacaciones', 'incapacidad', 'suspension', 'reintegro', 'reembolso_dias', 'renuncia', 'ingreso', 'licencia_permiso', 'otro')),
             start_date TEXT NOT NULL,
             end_date TEXT,
             quantity NUMERIC NOT NULL DEFAULT 1 CHECK (quantity >= 0),
@@ -992,6 +1011,61 @@ def apply_schema_extensions(db):
         )
     """)
     db.execute("CREATE INDEX IF NOT EXISTS idx_hr_cutoff_novelties_dates ON hr_cutoff_novelties(start_date, novelty_type)")
+    if is_pg:
+        db.execute("ALTER TABLE hr_cutoff_novelties DROP CONSTRAINT IF EXISTS hr_cutoff_novelties_novelty_type_check")
+        db.execute(
+            "ALTER TABLE hr_cutoff_novelties ADD CONSTRAINT hr_cutoff_novelties_novelty_type_check "
+            "CHECK (novelty_type IN ('inasistencia', 'horas_extra', 'vacaciones', 'incapacidad', 'suspension', 'reintegro', 'reembolso_dias', 'renuncia', 'ingreso', 'licencia_permiso', 'otro'))"
+        )
+    else:
+        cn_sql_row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='hr_cutoff_novelties'").fetchone()
+        if cn_sql_row and cn_sql_row["sql"] and "'suspension'" not in cn_sql_row["sql"]:
+            cn_existing_cols = set(_table_columns(db, "hr_cutoff_novelties").keys())
+            for cname, cdef in {
+                "requires_replacement": "INTEGER NOT NULL DEFAULT 0",
+                "replacement_employee_id": "INTEGER REFERENCES employees(id) ON DELETE SET NULL",
+                "support_document_name": "TEXT",
+                "support_stored_name": "TEXT",
+            }.items():
+                if cname not in cn_existing_cols:
+                    db.execute(f"ALTER TABLE hr_cutoff_novelties ADD COLUMN {cname} {cdef}")
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("""
+                CREATE TABLE hr_cutoff_novelties_v2 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    payroll_period_id INTEGER REFERENCES payroll_periods(id) ON DELETE SET NULL,
+                    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+                    novelty_type TEXT NOT NULL CHECK (novelty_type IN ('inasistencia', 'horas_extra', 'vacaciones', 'incapacidad', 'suspension', 'reintegro', 'reembolso_dias', 'renuncia', 'ingreso', 'licencia_permiso', 'otro')),
+                    start_date TEXT NOT NULL,
+                    end_date TEXT,
+                    quantity NUMERIC NOT NULL DEFAULT 1 CHECK (quantity >= 0),
+                    unit TEXT NOT NULL DEFAULT 'días',
+                    amount NUMERIC NOT NULL DEFAULT 0 CHECK (amount >= 0),
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'applied', 'rejected')),
+                    notes TEXT,
+                    created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    approved_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    approved_at TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    requires_replacement INTEGER NOT NULL DEFAULT 0,
+                    replacement_employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+                    support_document_name TEXT,
+                    support_stored_name TEXT
+                )
+            """)
+            db.execute("""
+                INSERT INTO hr_cutoff_novelties_v2
+                (id, payroll_period_id, employee_id, project_id, novelty_type, start_date, end_date, quantity, unit, amount, status, notes, created_by_user_id, approved_by_user_id, approved_at, created_at, updated_at, requires_replacement, replacement_employee_id, support_document_name, support_stored_name)
+                SELECT id, payroll_period_id, employee_id, project_id, novelty_type, start_date, end_date, quantity, unit, amount, status, notes, created_by_user_id, approved_by_user_id, approved_at, created_at, updated_at, requires_replacement, replacement_employee_id, support_document_name, support_stored_name
+                FROM hr_cutoff_novelties
+            """)
+            db.execute("DROP TABLE hr_cutoff_novelties")
+            db.execute("ALTER TABLE hr_cutoff_novelties_v2 RENAME TO hr_cutoff_novelties")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_hr_cutoff_novelties_dates ON hr_cutoff_novelties(start_date, novelty_type)")
+            db.commit()
+            db.execute("PRAGMA foreign_keys=ON")
 
     att_cols = set(_table_columns(db, "attendance_records").keys())
     for name, definition in {
@@ -1037,6 +1111,41 @@ def apply_schema_extensions(db):
           AND p.code = 'sst.validate_incapacities'
         ON CONFLICT DO NOTHING
     """)
+    db.execute("""
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id FROM roles r, permissions p
+        WHERE r.name IN ('gerencia', 'rrhh', 'coordinador_operativo')
+          AND p.code = 'hr.validate_suspensions'
+        ON CONFLICT DO NOTHING
+    """)
+
+    # Plantillas documentales oficiales SIG (PDF membretado nativo con campos de firma libres)
+    builtin_templates = [
+        ("JDC-GH-CIT-001", "Citación a Diligencia de Descargos", "Notificación formal de citación a descargos con relación de hechos, fecha, hora y garantías de defensa.", "JDC-GH-CIT-001_Citacion_Descargos.pdf", "builtin:JDC-GH-CIT-001"),
+        ("JDC-GH-ACT-001", "Acta de Diligencia de Descargos", "Formato oficial para registrar preguntas, versión libre del colaborador, pruebas y firmas con testigo.", "JDC-GH-ACT-001_Acta_Descargos.pdf", "builtin:JDC-GH-ACT-001"),
+        ("JDC-GH-SUS-001", "Notificación de Suspensión Disciplinaria", "Comunicación formal de sanción de suspensión con fechas de inicio, fin, reintegro y soporte para nómina.", "JDC-GH-SUS-001_Notificacion_Suspension.pdf", "builtin:JDC-GH-SUS-001"),
+        ("JDC-GH-MEM-001", "Llamado de Atención Escrito / Memorando", "Registro preventivo o disciplinario formal con compromisos de mejora operativa o SST.", "JDC-GH-MEM-001_Llamado_Atencion.pdf", "builtin:JDC-GH-MEM-001"),
+        ("JDC-GH-VAC-001", "Solicitud y Autorización de Vacaciones", "Formato oficial con fechas de disfrute, días, reemplazo y firmas para validar cambio a estatus Vacaciones.", "JDC-GH-VAC-001_Autorizacion_Vacaciones.pdf", "builtin:JDC-GH-VAC-001"),
+        ("JDC-GH-RET-001", "Constancia de Retiro y Paz y Salvo Laboral", "Acta de entrega de puesto, herramientas, EPP y validación de retiro definitivo.", "JDC-GH-RET-001_Paz_y_Salvo_Retiro.pdf", "builtin:JDC-GH-RET-001"),
+        ("JDC-SST-EPP-001", "Acta de Entrega de Dotación y EPP", "Constancia firmada de entrega de elementos de protección personal y dotación de campo.", "JDC-SST-EPP-001_Entrega_EPP_Dotacion.pdf", "builtin:JDC-SST-EPP-001"),
+        ("JDC-GH-REL-001", "Relación de Personal en Obra (Compromiso Social)", "Listado por obra/contrato separado en personal calificado y no calificado con % de cumplimiento comunitario y 4 firmas.", "JDC-GH-REL-001_Relacion_Personal_Obra.pdf", "builtin:JDC-GH-REL-001"),
+    ]
+    for t_code, t_name, t_desc, t_orig, t_stored in builtin_templates:
+        db.execute(
+            """
+            INSERT INTO document_templates (template_code, name, description, original_name, stored_name, mime_type, is_active)
+            VALUES (%s, %s, %s, %s, %s, 'application/pdf', 1)
+            ON CONFLICT (stored_name) DO UPDATE SET
+                template_code = EXCLUDED.template_code,
+                name = EXCLUDED.name,
+                description = EXCLUDED.description,
+                original_name = EXCLUDED.original_name
+            """,
+            (t_code, t_name, t_desc, t_orig, t_stored),
+        )
+    db.execute(
+        "UPDATE document_templates SET template_code = 'JDC-GH-CER-001' WHERE stored_name = 'certificate-base' AND (template_code IS NULL OR template_code = '')"
+    )
 
     db.execute("""
         CREATE TABLE IF NOT EXISTS user_permissions (
@@ -1074,6 +1183,24 @@ def apply_schema_extensions(db):
             assigned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
             assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (employee_id, function_id)
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS project_documents (
+            id {pk_def},
+            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            category TEXT NOT NULL DEFAULT 'otro',
+            title TEXT NOT NULL,
+            reference_code TEXT,
+            doc_date TEXT,
+            notes TEXT,
+            original_name TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            mime_type TEXT,
+            file_size INTEGER NOT NULL DEFAULT 0,
+            uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            deleted_at TEXT
         )
     """)
     db.execute("""

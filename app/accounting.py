@@ -1,18 +1,22 @@
+import base64
 import csv
 import html
 import json
+import os
 from datetime import date, datetime, timezone
 from io import BytesIO, StringIO
+from pathlib import Path
 
 from flask import Blueprint, Response, flash, g, jsonify, redirect, render_template, request, send_file, url_for
 
 from .db import execute, fetch_all, fetch_one, transaction
 from .notifications import create_notification
-from .utils import audit_event, login_required, permission_required, roles_required
+from .utils import access_required, audit_event, login_required, permission_required, roles_required
 
 bp = Blueprint("accounting", __name__, url_prefix="/contabilidad")
 
 ACCOUNTING_ROLES = ("admin", "gerencia", "contabilidad")
+ACCOUNTING_PERMS = ("accounting.create", "accounting.post", "accounting.void", "accounting.export")
 
 
 def _log_audit(action, entity_type, entity_id=None, metadata=None, result="success"):
@@ -20,12 +24,13 @@ def _log_audit(action, entity_type, entity_id=None, metadata=None, result="succe
 
 
 def _next_entry_number(prefix, entry_date):
+    clean_prefix = prefix if str(prefix).startswith("JDC-") else f"JDC-CC-{prefix}"
     compact_date = (entry_date or date.today().isoformat()).replace("-", "")[:6]
-    pattern = f"{prefix}-{compact_date}-%"
+    pattern = f"{clean_prefix}-{compact_date}-%"
     row = fetch_one("SELECT COUNT(*) AS total FROM accounting_entries WHERE entry_number LIKE %s", (pattern,))
     seq = int(row["total"] if row else 0) + 1
     while True:
-        candidate = f"{prefix}-{compact_date}-{seq:04d}"
+        candidate = f"{clean_prefix}-{compact_date}-{seq:04d}"
         if fetch_one("SELECT 1 FROM accounting_entries WHERE entry_number = %s", (candidate,)) is None:
             return candidate
         seq += 1
@@ -103,7 +108,7 @@ def _create_entry_with_lines(entry_date, source_module, source_id, description, 
 
 @bp.get("")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 def index():
     status_filter = request.args.get("estado", "").strip()
     module_filter = request.args.get("modulo", "").strip()
@@ -186,7 +191,7 @@ def index():
 
 @bp.get("/cuentas")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 def accounts_list():
     accounts = fetch_all("SELECT * FROM accounting_accounts ORDER BY code")
     return render_template("accounting/accounts.html", accounts=accounts)
@@ -215,12 +220,144 @@ def account_create():
     return redirect(url_for("accounting.accounts_list"))
 
 
+def _gemini_invoice_available() -> bool:
+    return bool((os.environ.get("GEMINI_API_KEY") or "").strip())
+
+
+def _extract_invoice_with_gemini(file_bytes: bytes, mime_type: str, accounts: list) -> dict:
+    """Extrae datos de una factura/recibo y sugiere líneas contables cuadradas usando Gemini (gemini-helium)."""
+    from google import genai
+
+    account_list_txt = "\n".join(f"- {a['code']}: {a['name']} ({a['account_type']})" for a in accounts)
+    schema = {
+        "type": "object",
+        "properties": {
+            "invoice_date": {"type": ["string", "null"], "description": "Fecha en formato YYYY-MM-DD"},
+            "invoice_number": {"type": ["string", "null"]},
+            "supplier_name": {"type": ["string", "null"]},
+            "supplier_nit": {"type": ["string", "null"]},
+            "description": {"type": "string", "description": "Resumen corto del gasto o compra para el comprobante"},
+            "subtotal": {"type": "number"},
+            "iva": {"type": "number"},
+            "total": {"type": "number"},
+            "lines": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "account_code": {"type": "string"},
+                        "description": {"type": "string"},
+                        "debit": {"type": "number"},
+                        "credit": {"type": "number"},
+                    },
+                    "required": ["account_code", "description", "debit", "credit"],
+                },
+            },
+        },
+        "required": ["description", "subtotal", "iva", "total", "lines"],
+    }
+
+    prompt = (
+        "Analiza esta factura o recibo colombiano de compra/servicio para Jardines de la Costa S.A.S. "
+        "Extrae fecha (YYYY-MM-DD), número de factura, proveedor, NIT/CC, subtotal, IVA y total en COP. "
+        "Sugiere un asiento contable de partida doble (suma de débitos EXACTAMENTE igual a suma de créditos) "
+        "usando ÚNICAMENTE códigos existentes en este plan de cuentas:\n"
+        f"{account_list_txt}\n"
+        "Si no hay IVA discriminado, pon iva=0 y total=subtotal. Usa cuentas de gasto/costo/inventario al débito "
+        "y proveedores (220505) o bancos (111005) al crédito."
+    )
+
+    content_type = "document" if mime_type == "application/pdf" else "image"
+    b64_data = base64.b64encode(file_bytes).decode("ascii")
+    client = genai.Client()
+    interaction = client.interactions.create(
+        model="gemini-helium",
+        input=[
+            {"type": content_type, "mime_type": mime_type, "data": b64_data},
+            {"type": "text", "text": prompt},
+        ],
+        response_format={
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": schema,
+        },
+        store=False,
+    )
+    raw = (interaction.output_text or "{}").strip()
+    data = json.loads(raw)
+    valid_codes = {a["code"] for a in accounts}
+    cleaned_lines = []
+    for ln in data.get("lines") or []:
+        code = str(ln.get("account_code") or "").strip()
+        if code not in valid_codes:
+            continue
+        cleaned_lines.append(
+            {
+                "account_code": code,
+                "description": str(ln.get("description") or data.get("description") or "")[:180],
+                "third_party_name": (data.get("supplier_name") or "").strip() or None,
+                "third_party_id": (data.get("supplier_nit") or "").strip() or None,
+                "debit": round(float(ln.get("debit") or 0), 2),
+                "credit": round(float(ln.get("credit") or 0), 2),
+            }
+        )
+    data["lines"] = cleaned_lines
+    return data
+
+
+@bp.post("/asientos/leer-factura-ia")
+@login_required
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
+def read_invoice_ai():
+    if not _gemini_invoice_available():
+        return jsonify(
+            ok=False,
+            error="Falta configurar GEMINI_API_KEY en el archivo .env (y ejecutar: pip install -U google-genai).",
+        ), 400
+    file_obj = request.files.get("invoice_file")
+    if not file_obj or not file_obj.filename:
+        return jsonify(ok=False, error="Selecciona una factura en PDF o imagen (PNG/JPG/WEBP)."), 400
+    ext = Path(file_obj.filename).suffix.lower()
+    mime_map = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }
+    mime_type = mime_map.get(ext)
+    if not mime_type:
+        return jsonify(ok=False, error="Formato no compatible. Sube PDF, PNG, JPG o WEBP."), 400
+    file_bytes = file_obj.read()
+    if len(file_bytes) > 12 * 1024 * 1024:
+        return jsonify(ok=False, error="El archivo supera el límite de 12 MB."), 400
+    accounts = fetch_all("SELECT code, name, account_type FROM accounting_accounts WHERE is_active = 1 ORDER BY code")
+    try:
+        extracted = _extract_invoice_with_gemini(file_bytes, mime_type, accounts)
+    except ImportError:
+        return jsonify(
+            ok=False,
+            error="El paquete google-genai no está instalado todavía. Ejecuta: .venv\\Scripts\\python.exe -m pip install -U google-genai",
+        ), 500
+    except Exception as exc:
+        _log_audit("ai_invoice_read_failed", "accounting_entries", result="failure", metadata={"error": str(exc)[:200]})
+        return jsonify(ok=False, error=f"No se pudo leer la factura con Gemini: {exc}"), 500
+
+    _log_audit(
+        "ai_invoice_read",
+        "accounting_entries",
+        metadata={"supplier": extracted.get("supplier_name"), "total": extracted.get("total"), "lines": len(extracted.get("lines") or [])},
+    )
+    return jsonify(ok=True, data=extracted)
+
+
 @bp.route("/asientos/nuevo", methods=("GET", "POST"))
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 def entry_create():
     accounts = fetch_all("SELECT id, code, name, account_type FROM accounting_accounts WHERE is_active = 1 ORDER BY code")
     projects = fetch_all("SELECT id, code, name FROM projects WHERE deleted_at IS NULL ORDER BY code")
+    gemini_ready = _gemini_invoice_available()
     if request.method == "POST":
         entry_date = request.form.get("entry_date") or date.today().isoformat()
         description = request.form.get("description", "").strip()
@@ -232,23 +369,31 @@ def entry_create():
         debits = request.form.getlist("debit[]")
         credits = request.form.getlist("credit[]")
         lines = []
-        for idx, code in enumerate(codes):
-            code = (code or "").strip()
-            if not code:
-                continue
-            lines.append(
-                {
-                    "account_code": code,
-                    "description": descs[idx].strip() if idx < len(descs) else description,
-                    "third_party_name": tp_names[idx].strip() if idx < len(tp_names) and tp_names[idx].strip() else None,
-                    "third_party_id": tp_ids[idx].strip() if idx < len(tp_ids) and tp_ids[idx].strip() else None,
-                    "debit": float(debits[idx] or 0) if idx < len(debits) and debits[idx] else 0,
-                    "credit": float(credits[idx] or 0) if idx < len(credits) and credits[idx] else 0,
-                }
-            )
+        try:
+            for idx, code in enumerate(codes):
+                code = (code or "").strip()
+                if not code:
+                    continue
+                d_val = round(float(debits[idx] or 0), 2) if idx < len(debits) and debits[idx] else 0.0
+                c_val = round(float(credits[idx] or 0), 2) if idx < len(credits) and credits[idx] else 0.0
+                if d_val < 0 or c_val < 0:
+                    raise ValueError("Los débitos y créditos no pueden ser negativos.")
+                lines.append(
+                    {
+                        "account_code": code,
+                        "description": descs[idx].strip() if idx < len(descs) else description,
+                        "third_party_name": tp_names[idx].strip() if idx < len(tp_names) and tp_names[idx].strip() else None,
+                        "third_party_id": tp_ids[idx].strip() if idx < len(tp_ids) and tp_ids[idx].strip() else None,
+                        "debit": d_val,
+                        "credit": c_val,
+                    }
+                )
+        except ValueError as err:
+            flash(f"Valores numéricos no válidos: {err}", "danger")
+            return render_template("accounting/entry_form.html", accounts=accounts, projects=projects, today=date.today().isoformat(), gemini_ready=gemini_ready)
         if not description or not lines:
             flash("Debes indicar una descripción y al menos una línea contable.", "danger")
-            return render_template("accounting/entry_form.html", accounts=accounts, projects=projects, today=date.today().isoformat())
+            return render_template("accounting/entry_form.html", accounts=accounts, projects=projects, today=date.today().isoformat(), gemini_ready=gemini_ready)
         try:
             with transaction():
                 entry_id, entry_number, total_debit, total_credit = _create_entry_with_lines(
@@ -259,12 +404,12 @@ def entry_create():
             return redirect(url_for("accounting.entry_detail", entry_id=entry_id))
         except ValueError as error:
             flash(str(error), "danger")
-    return render_template("accounting/entry_form.html", accounts=accounts, projects=projects, today=date.today().isoformat())
+    return render_template("accounting/entry_form.html", accounts=accounts, projects=projects, today=date.today().isoformat(), gemini_ready=gemini_ready)
 
 
 @bp.get("/asientos/<int:entry_id>")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 def entry_detail(entry_id):
     entry = fetch_one(
         """
@@ -287,7 +432,7 @@ def entry_detail(entry_id):
 
 @bp.post("/asientos/<int:entry_id>/contabilizar")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 @permission_required("accounting.post")
 def entry_post(entry_id):
     entry = fetch_one("SELECT * FROM accounting_entries WHERE id = %s", (entry_id,))
@@ -333,7 +478,7 @@ def entry_void(entry_id):
 
 @bp.post("/generar-nomina/<int:period_id>")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 @permission_required("accounting.create")
 def generate_from_payroll(period_id):
     period = fetch_one("SELECT * FROM payroll_periods WHERE id = %s", (period_id,))
@@ -425,7 +570,7 @@ def generate_from_payroll(period_id):
 
 @bp.post("/generar-operacion")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 @permission_required("accounting.create")
 def generate_operational_entries():
     with transaction():
@@ -564,7 +709,7 @@ def _build_csv_response(entry_ids):
 
 @bp.get("/asientos/exportar.csv")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 @permission_required("accounting.export")
 def export_all_csv():
     rows = fetch_all("SELECT id FROM accounting_entries WHERE status IN ('posted', 'exported') ORDER BY entry_date, id")
@@ -576,7 +721,7 @@ def export_all_csv():
 
 @bp.get("/asientos/<int:entry_id>/exportar.csv")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 @permission_required("accounting.export")
 def export_entry_csv(entry_id):
     entry = fetch_one("SELECT id FROM accounting_entries WHERE id = %s", (entry_id,))
@@ -677,7 +822,7 @@ def _report_filters_and_data():
 
 @bp.get("/reportes")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 def reports():
     filters, by_account, by_project, by_third_party, _, totals = _report_filters_and_data()
     projects = fetch_all("SELECT id, code, name FROM projects WHERE deleted_at IS NULL ORDER BY code")
@@ -694,7 +839,7 @@ def reports():
 
 @bp.get("/reportes/exportar.csv")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 @permission_required("accounting.export")
 def reports_export_csv():
     tipo = request.args.get("tipo", "detalle").strip()
@@ -735,7 +880,7 @@ def reports_export_csv():
 
 @bp.get("/reportes/pdf")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 def reports_pdf():
     try:
         from reportlab.platypus import Paragraph, Spacer
@@ -868,20 +1013,21 @@ def reports_pdf():
         )
     )
 
+    rep_code = f"JDC-FIN-PUC-{date.today().strftime('%Y%m%d')}"
     buffer = render_corporate_pdf(
         story,
-        doc_code=f"FIN-PUC-{date.today().strftime('%Y%m%d')}",
+        doc_code=rep_code,
         doc_category="INFORME CONTABLE",
-        title="Informe Contable Consolidado - Jardines de la Costa S.A.S.",
+        title=f"{rep_code} · Informe Contable Consolidado - Jardines de la Costa S.A.S.",
         issued_by=g.user["full_name"] if g.get("user") else None,
     )
     _log_audit("export_report_pdf", "accounting_entries", metadata=filters)
-    return send_file(buffer, mimetype="application/pdf", as_attachment=True, download_name="reporte_contable_jdc.pdf")
+    return send_file(buffer, mimetype="application/pdf", as_attachment=True, download_name=f"{rep_code}_Informe_Contable.pdf")
 
 
 @bp.get("/asientos/<int:entry_id>/pdf")
 @login_required
-@roles_required(*ACCOUNTING_ROLES)
+@access_required(roles=ACCOUNTING_ROLES, permissions=ACCOUNTING_PERMS)
 def entry_pdf(entry_id):
     try:
         from reportlab.platypus import Paragraph, Spacer

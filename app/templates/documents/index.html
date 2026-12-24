@@ -1,115 +1,202 @@
 {% extends 'base.html' %}
-{% block title %}Documentos y plantillas{% endblock %}
+{% block title %}Documentos y plantillas · SIG{% endblock %}
 {% block content %}
-<section class="flex flex-col gap-1">
-  <span class="font-label text-label-sm uppercase text-primary">GESTIÓN DOCUMENTAL</span>
-  <h1 class="font-headline text-headline-lg text-on-surface text-balance">Documentos y plantillas</h1>
-  <p class="font-body text-body-md text-on-surface-muted">Carga formatos y genera documentos personalizados por colaborador.</p>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">GESTIÓN DOCUMENTAL · SIG</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Catálogo de formatos y documentos oficiales</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Emite certificaciones, actas disciplinarias, suspensiones, autorizaciones de vacaciones, paz y salvos y actas SST en papelería oficial.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2 shrink-0">
+    <a href="{{ url_for('documents.template_new') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded border border-primary/30 bg-surface text-primary hover:bg-primary-container transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span class="font-label text-label-md">Nueva plantilla</span>
+    </a>
+    <a href="{{ url_for('documents.personnel_report') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">groups</span>
+      <span class="font-label text-label-md">Relación de personal</span>
+    </a>
+    <a href="{{ url_for('documents.labor_certificate') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">workspace_premium</span>
+      <span class="font-label text-label-lg">Emitir certificado laboral</span>
+    </a>
+  </div>
 </section>
 
-<section class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-  <div class="bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col gap-4">
-    <h2 class="font-headline text-headline-md text-on-surface">Cargar plantilla</h2>
-
-    <form method="post" enctype="multipart/form-data" action="{{ url_for('documents.template_upload') }}" class="flex flex-col gap-4">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-      <label class="flex flex-col gap-1.5">
-        <span class="font-label text-label-md text-on-surface">Nombre *</span>
-        <input name="name" type="text" required placeholder="Ej. Certificación laboral estándar" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
-      </label>
-
-      <label class="flex flex-col gap-1.5">
-        <span class="font-label text-label-md text-on-surface">Descripción</span>
-        <textarea name="description" rows="2" placeholder="Uso previsto o notas del formato..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"></textarea>
-      </label>
-
-      <div class="flex flex-col gap-1.5">
-        <label for="template-file" class="font-label text-label-md text-on-surface">Archivo PDF o DOCX *</label>
-        <input id="template-file" type="file" name="template" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" required class="block w-full text-body-sm text-on-surface-muted file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface-subtle file:text-label-md file:font-label file:text-on-surface hover:file:bg-outline-subtle">
-      </div>
-
-      <label class="flex flex-col gap-1.5">
-        <span class="font-label text-label-md text-on-surface">Asignación de campos opcional</span>
-        <textarea name="field_mapping" rows="3" placeholder='{"NOMBRE":"full_name","DOCUMENTO":"document","CARGO":"position"}' class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface-muted focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"></textarea>
-        <span class="font-body text-body-sm text-on-surface-subtle-text">Los DOCX marcados se reemplazan y se exportan a PDF conservando el membrete.</span>
-      </label>
-
-      <div>
-        <button type="submit" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
-          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">upload_file</span>
-          <span class="font-label text-label-lg">Guardar plantilla</span>
-        </button>
-      </div>
-    </form>
-  </div>
-
-  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+<section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+  <!-- Catálogo oficial de plantillas -->
+  <div class="lg:col-span-8 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
     <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
-      <h2 class="font-headline text-headline-md text-on-surface">Plantillas disponibles</h2>
-      <span class="font-label text-label-sm text-on-surface-subtle-text tabular-nums">{{ templates|length }} activas</span>
+      <div>
+        <h2 class="font-headline text-headline-md text-on-surface">Formatos oficiales disponibles</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Todos incluyen membrete con márgenes de impresión, consecutivo normalizado y campo de firma libre.</p>
+      </div>
+      <span class="px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm tabular-nums">{{ templates|length }} activos</span>
     </div>
     <ul class="divide-y divide-outline-subtle">
-      {% for template in templates %}
-      <li class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <li class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-primary-container/20">
         <div class="flex flex-col gap-0.5 min-w-0 flex-1">
-          <span class="font-label text-label-lg text-on-surface">{{ template.name }}</span>
-          <span class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums break-all">{{ template.original_name }} · {{ (template.created_at or '')[:10] }}</span>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded bg-primary-container text-on-primary-container font-mono text-mono-sm font-semibold">JDC-GH-CER-001</span>
+            <span class="font-label text-label-lg text-on-surface">Certificación Laboral Oficial</span>
+          </div>
+          <span class="font-body text-body-sm text-on-surface-muted">Certificado en papelería membretada con o sin asignación salarial, campo de firma libre y condición de validez.</span>
         </div>
         <div class="flex items-center gap-2 shrink-0">
-          <a href="{{ url_for('documents.generate_form', template_id=template.id) }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
-            <span class="font-label text-label-md">Generar</span>
+          <a href="{{ url_for('documents.labor_certificate') }}" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shadow-xs">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">picture_as_pdf</span>
+            <span>Emitir PDF</span>
+          </a>
+        </div>
+      </li>
+      {% for template in templates if template.stored_name != 'certificate-base' %}
+      {% set is_builtin = (template.stored_name or '').startswith('builtin:') %}
+      <li class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-surface-subtle/50 transition-colors">
+        <div class="flex flex-col gap-0.5 min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2">
+            {% if template.template_code %}
+            <span class="px-2 py-0.5 rounded {{ 'bg-surface-subtle border border-outline-subtle text-on-surface' if is_builtin else 'bg-info-container text-on-info-container' }} font-mono text-mono-sm">{{ template.template_code }}</span>
+            {% endif %}
+            <span class="font-label text-label-lg text-on-surface">{{ template.name }}</span>
+          </div>
+          {% if template.description %}
+          <span class="font-body text-body-sm text-on-surface-muted">{{ template.description }}</span>
+          {% else %}
+          <span class="font-mono text-mono-sm text-on-surface-subtle-text">{{ template.original_name }}</span>
+          {% endif %}
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a href="{{ url_for('documents.generate_form', template_id=template.id) }}" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors font-label text-label-md">
+            <span class="material-symbols-outlined text-[16px] text-primary" aria-hidden="true">description</span>
+            <span>Diligenciar</span>
+          </a>
+          {% if not is_builtin %}
+          <a href="{{ url_for('documents.template_edit', template_id=template.id) }}" aria-label="Editar plantilla {{ template.name }}" class="inline-flex items-center justify-center gap-1 px-2.5 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-primary-container hover:text-on-primary-container transition-colors font-label text-label-sm">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">edit</span>
+            <span>Editar</span>
           </a>
           <form method="post" action="{{ url_for('documents.template_delete', template_id=template.id) }}" onsubmit="return confirm('¿Eliminar o archivar esta plantilla?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" aria-label="Eliminar plantilla {{ template.name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-error-container hover:text-error transition-colors duration-state-change">
+            <button type="submit" aria-label="Eliminar plantilla {{ template.name }}" class="inline-flex items-center justify-center w-8 h-8 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-error-container hover:text-error transition-colors">
               <span class="material-symbols-outlined text-[17px]" aria-hidden="true">delete</span>
             </button>
           </form>
+          {% endif %}
         </div>
       </li>
-      {% else %}
-      <li class="p-6 text-center font-body text-body-md text-on-surface-subtle-text">Todavía no hay plantillas.</li>
       {% endfor %}
     </ul>
+  </div>
+
+  <!-- Crear plantilla con texto y campos -->
+  <div class="lg:col-span-4 bg-surface border border-outline-subtle rounded-lg p-5 shadow-xs flex flex-col gap-4">
+    <div class="flex flex-col gap-1">
+      <h2 class="font-headline text-headline-md text-on-surface">Crear plantilla propia</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Escribe el nombre, el texto y los campos que debe llenar cada usuario. El PDF sale automáticamente en papel membretado oficial.</p>
+    </div>
+
+    <a href="{{ url_for('documents.template_new') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">edit_document</span>
+      <span>Crear nueva plantilla</span>
+    </a>
+
+    <div class="pt-3 border-t border-outline-subtle">
+      <details class="text-body-sm">
+        <summary class="cursor-pointer font-label text-label-sm text-on-surface-muted hover:text-primary">Opción avanzada: subir archivo (PDF, DOCX, HTML o TXT)</summary>
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('documents.template_upload') }}" class="flex flex-col gap-3 mt-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-md text-on-surface">Nombre del formato *</span>
+            <input name="name" type="text" required placeholder="Ej. Otro sí contractual" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-md text-on-surface">Descripción</span>
+            <textarea name="description" rows="2" placeholder="Uso previsto o área responsable..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none"></textarea>
+          </label>
+          <div class="flex flex-col gap-1">
+            <label for="template-file" class="font-label text-label-md text-on-surface">Archivo *</label>
+            <input id="template-file" type="file" name="template" accept=".pdf,.docx,.html,.htm,.txt" required class="block w-full text-body-sm text-on-surface-muted file:mr-2 file:py-1 file:px-2.5 file:rounded file:border file:border-outline-subtle file:bg-surface-subtle file:text-label-sm file:font-label file:text-on-surface">
+          </div>
+          <textarea name="field_mapping" rows="2" placeholder='Mapeo JSON opcional: {"NOMBRE":"full_name"}' class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 font-mono text-mono-sm text-on-surface-muted focus:border-primary focus:outline-none"></textarea>
+          <button type="submit" class="inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded border border-outline-subtle bg-surface-subtle text-on-surface hover:bg-surface-canvas transition-colors font-label text-label-sm">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">upload_file</span>
+            <span>Subir archivo</span>
+          </button>
+        </form>
+      </details>
+    </div>
   </div>
 </section>
 
 <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-  <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-3">
-    <h2 class="font-headline text-headline-md text-on-surface">Documentos generados</h2>
-    <span class="font-label text-label-sm text-on-surface-subtle-text tabular-nums">Historial reciente</span>
+  <div class="px-5 py-4 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+    <h2 class="font-headline text-headline-md text-on-surface">Historial de documentos emitidos</h2>
+    <div class="flex flex-wrap items-center gap-2.5">
+      <label class="relative">
+        <span class="material-symbols-outlined text-[16px] text-on-surface-subtle-text absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+        <input id="doc-hist-search" type="search" placeholder="Buscar radicado, persona o tipo..." class="w-60 rounded border border-outline-subtle bg-surface pl-8 pr-2.5 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+      </label>
+      <span class="font-label text-label-sm text-on-surface-subtle-text tabular-nums whitespace-nowrap">{{ generated|length }} radicados</span>
+    </div>
   </div>
 
   <div class="overflow-x-auto">
     <table class="w-full text-left border-collapse">
       <thead class="bg-surface-subtle border-b border-outline-subtle">
         <tr>
-          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">DOCUMENTO</th>
+          <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted">RADICADO / CÓDIGO</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">TIPO DE DOCUMENTO</th>
           <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">COLABORADOR</th>
-          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[160px]">FECHA</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">EMITIDO POR</th>
+          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">FECHA</th>
           <th scope="col" class="px-5 py-3 font-label text-label-md text-on-surface-muted text-right">ACCIÓN</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-outline-subtle">
         {% for document in generated %}
-        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors duration-state-change">
-          <td class="px-5 py-3.5"><span class="font-mono text-mono-sm text-on-surface">{{ document.original_name }}</span></td>
-          <td class="px-4 py-3.5"><span class="font-label text-label-md text-on-surface">{{ document.employee_name }}</span></td>
-          <td class="px-4 py-3.5"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ (document.created_at or '')[:16]|replace('T',' ') }}</span></td>
+        <tr class="doc-hist-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors" data-search="{{ ((document.doc_code or '') ~ ' ' ~ (document.template_name or '') ~ ' ' ~ (document.employee_name or '') ~ ' ' ~ (document.identification_number or '') ~ ' ' ~ (document.generated_by_name or ''))|lower }}">
+          <td class="px-5 py-3.5 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle font-mono text-mono-sm text-on-surface font-semibold">
+              {{ document.doc_code or ('DOC-' ~ document.id) }}
+            </span>
+          </td>
+          <td class="px-4 py-3.5">
+            <div class="font-label text-label-md text-on-surface">{{ document.template_name }}</div>
+            <div class="font-mono text-mono-sm text-on-surface-subtle-text break-all">{{ document.original_name }}</div>
+          </td>
+          <td class="px-4 py-3.5">
+            <div class="font-label text-label-md text-on-surface">{{ document.employee_name }}</div>
+            <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ document.identification_number }}</div>
+          </td>
+          <td class="px-4 py-3.5">
+            <div class="font-body text-body-sm text-on-surface">{{ document.generated_by_name or 'Sistema' }}</div>
+            {% if document.generated_by_username %}<div class="font-mono text-[11px] text-on-surface-subtle-text">{{ document.generated_by_username }}</div>{% endif %}
+          </td>
+          <td class="px-4 py-3.5 whitespace-nowrap">
+            <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ (document.created_at or '')[:16]|replace('T',' ') }}</span>
+          </td>
           <td class="px-5 py-3.5 text-right">
-            <a target="_blank" href="{{ url_for('documents.download_generated', document_id=document.id) }}" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-on-surface border border-outline-subtle hover:bg-surface-subtle transition-colors duration-state-change">
-              <span class="font-label text-label-md">Abrir</span>
+            <a target="_blank" href="{{ url_for('documents.download_generated', document_id=document.id) }}" class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-surface text-primary border border-primary/30 hover:bg-primary-container transition-colors font-label text-label-md">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">picture_as_pdf</span>
+              <span>Abrir PDF</span>
             </a>
           </td>
         </tr>
         {% else %}
         <tr>
-          <td colspan="4" class="px-5 py-8 text-center font-body text-body-md text-on-surface-subtle-text">No hay documentos generados.</td>
+          <td colspan="6" class="px-5 py-8 text-center font-body text-body-md text-on-surface-subtle-text">Aún no se han emitido documentos en este corte.</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
+<script>
+document.getElementById('doc-hist-search')?.addEventListener('input', function () {
+  const q = (this.value || '').trim().toLowerCase();
+  document.querySelectorAll('.doc-hist-row').forEach(tr => {
+    tr.classList.toggle('hidden', Boolean(q && !(tr.dataset.search || '').includes(q)));
+  });
+});
+</script>
 {% endblock %}

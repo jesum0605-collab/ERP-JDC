@@ -106,10 +106,105 @@ class PdfDocumentsQualityTestCase(unittest.TestCase):
         self.assertIn("FREDY HERRERA PINEDA", cert_text)
         self.assertIn("73.199.422", cert_text)
         self.assertIn("UN MILLÓN SETECIENTOS CINCUENTA MIL NOVECIENTOS CINCO PESOS M/CTE ($1.750.905)", cert_text)
+        self.assertIn("JDC-GH-CER-", cert_text)
+        self.assertIn("CONDICIÓN DE VALIDEZ: Este documento solo es válido si se encuentra debidamente firmado", cert_text)
         self.assertNotIn("JESUS ADRIAN MONSALVE", cert_text)
         self.assertNotIn("a los la fecha", cert_text)
         if sample_dir:
             (Path(sample_dir) / "sample_certificado.pdf").write_bytes(cert_data)
+
+        # 1c. Las 8 plantillas oficiales SIG (citación, acta descargos, suspensión, memorando, vacaciones, paz y salvo, EPP, relación de personal)
+        with self.app.app_context():
+            from app.db import fetch_all
+            builtin_rows = fetch_all("SELECT id, template_code, name FROM document_templates WHERE stored_name LIKE 'builtin:%' ORDER BY template_code")
+            self.assertEqual(len(builtin_rows), 8)
+        for tpl in builtin_rows:
+            if tpl["template_code"] == "JDC-GH-REL-001":
+                rel_page = self.client.get("/documentos/relacion-personal")
+                self.assertEqual(rel_page.status_code, 200)
+                # Probar los 4 tipos de relación de personal y sus columnas/secciones dinámicas
+                for rtype, expect_in, expect_out, cols in [
+                    ("compromiso_social", "VERIFICACIÓN DE CUMPLIMIENTO COMPROMISO SOCIAL", None, ["entry_date", "eps", "pension", "arl", "community"]),
+                    ("obra_basica", "RELACIÓN DE PERSONAL EN OBRA", "COMUNIDAD", ["entry_date", "eps", "arl"]),
+                    ("seguridad_social", "RELACIÓN DE AFILIACIÓN A SEGURIDAD SOCIAL", "FECHA INGRESO", ["eps", "pension", "arl"]),
+                    ("lista_interna", "LISTADO DE PERSONAL", "PENSIÓN", ["row_signature"]),
+                ]:
+                    payload = {
+                        "relation_type": rtype,
+                        "employee_ids": [str(self.emp_id)],
+                        "contract_number": "NDSC-0585-2026" if rtype != "lista_interna" else "",
+                        "report_date": "2026-12-24",
+                        "include_cols": cols,
+                        "signer1_role": "JARDINES DE LA COSTA S.A.S.",
+                    }
+                    if rtype == "compromiso_social":
+                        payload["split_categories"] = "1"
+                        payload["show_community_kpi"] = "1"
+                    rel_res = self._post("/documentos/relacion-personal", payload)
+                    self.assertEqual(rel_res.status_code, 302, rtype)
+                    with self.client.get(rel_res.headers["Location"]) as rel_dl:
+                        self.assertEqual(rel_dl.status_code, 200, rtype)
+                        rel_text = self._extract_pdf_text(rel_dl.data)
+                        self.assertIn(expect_in, rel_text, rtype)
+                        if expect_out:
+                            self.assertNotIn(expect_out, rel_text, rtype)
+                continue
+            tpl_res = self._post(
+                f"/documentos/plantillas/{tpl['id']}/generar",
+                {
+                    "employee_id": str(self.emp_id),
+                    "event_date": "2026-12-18",
+                    "start_date": "2026-12-19",
+                    "end_date": "2026-12-21",
+                    "return_date": "2026-12-22",
+                    "days_count": "3",
+                    "reason": "Incumplimiento operativo verificado en frente de trabajo.",
+                },
+            )
+            self.assertEqual(tpl_res.status_code, 302, tpl["template_code"])
+            with self.client.get(tpl_res.headers["Location"]) as tpl_dl:
+                self.assertEqual(tpl_dl.status_code, 200)
+                tpl_text = self._extract_pdf_text(tpl_dl.data)
+                self.assertIn(tpl["template_code"], tpl_text)
+                self.assertIn("FREDY HERRERA PINEDA", tpl_text)
+                if tpl["template_code"] in {"JDC-GH-SUS-001", "JDC-GH-RET-001"}:
+                    self.assertIn("CONDICIÓN DE VALIDEZ: Este documento solo es válido si se encuentra debidamente firmado", tpl_text)
+                else:
+                    self.assertNotIn("CONDICIÓN DE VALIDEZ", tpl_text, tpl["template_code"])
+
+            form_res = self.client.get(f"/documentos/plantillas/{tpl['id']}/generar")
+            self.assertEqual(form_res.status_code, 200, tpl["template_code"])
+            form_html = form_res.get_data(as_text=True)
+            if tpl["template_code"] == "JDC-GH-ACT-001":
+                self.assertIn("Preguntas y respuestas de la diligencia", form_html)
+                act_res = self._post(
+                    f"/documentos/plantillas/{tpl['id']}/generar",
+                    {
+                        "employee_id": str(self.emp_id),
+                        "event_date": "2026-12-18",
+                        "event_time": "09:00 a. m.",
+                        "end_time": "09:45 a. m.",
+                        "event_place": "Sala de juntas",
+                        "reason": "Ausencia injustificada al frente norte.",
+                        "rit_clause": "Art. 58 numeral 4 CST",
+                        "qa_question": ["¿Asistió al turno?", "¿Informó la novedad?"],
+                        "qa_answer": ["No pude asistir.", "No alcancé a avisar."],
+                        "evidence_notes": "Planilla de asistencia del 18 de diciembre.",
+                    },
+                )
+                self.assertEqual(act_res.status_code, 302)
+                with self.client.get(act_res.headers["Location"]) as act_dl:
+                    act_text = self._extract_pdf_text(act_dl.data)
+                    self.assertIn("P1:", act_text)
+                    self.assertIn("R1:", act_text)
+                    self.assertIn("P2:", act_text)
+                    self.assertIn("R2:", act_text)
+                    self.assertIn("Art. 58 numeral 4 CST", act_text)
+                    self.assertIn("Planilla de asistencia", act_text)
+                    self.assertIn("09:45 a. m.", act_text)
+                    self.assertNotIn("CONDICIÓN DE VALIDEZ", act_text)
+            elif tpl["template_code"] == "JDC-SST-EPP-001":
+                self.assertNotIn('name="reason"', form_html)
 
         # 1b. Certificado laboral sin salario
         cert_no_sal = self._post(

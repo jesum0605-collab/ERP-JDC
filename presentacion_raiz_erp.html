@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RAÍZ · Presentación Ejecutiva ERP — Jardines de la Costa S.A.S.</title>
+  <style>
+    :root {
+      --green: #065f46;
+      --green-dark: #064e3b;
+      --green-soft: #ecfdf5;
+      --green-border: #a7f3d0;
+      --ink: #0f172a;
+      --muted: #475569;
+      --subtle: #64748b;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --line: #e2e8f0;
+      --amber-bg: #fffbeb;
+      --amber-ink: #92400e;
+      --blue-bg: #eff6ff;
+      --blue-ink: #1e40af;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: #0b1914;
+      color: var(--ink);
+      overflow: hidden;
+    }
+    .deck {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .slide {
+      display: none;
+      width: min(1240px, 95vw);
+      height: min(720px, 89vh);
+      background: var(--card);
+      border-radius: 16px;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.42);
+      padding: 46px 56px 54px;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      overflow: hidden;
+    }
+    .slide.active { display: flex; }
+    .slide.cover {
+      background: linear-gradient(135deg, #064e3b 0%, #065f46 58%, #047857 100%);
+      color: #ffffff;
+    }
+    .cover .eyebrow { color: #a7f3d0; }
+    .cover h1 { font-size: 52px; line-height: 1.08; letter-spacing: -0.02em; margin-top: 14px; }
+    .cover .subtitle { font-size: 21px; color: #d1fae5; max-width: 780px; margin-top: 18px; line-height: 1.45; }
+    .cover-meta {
+      display: flex;
+      gap: 28px;
+      flex-wrap: wrap;
+      border-top: 1px solid rgba(255,255,255,0.2);
+      padding-top: 20px;
+      font-size: 14px;
+      color: #d1fae5;
+    }
+    .cover-meta strong { color: #fff; display: block; font-size: 15px; margin-bottom: 2px; }
+    .accent-bar {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 6px;
+      background: linear-gradient(90deg, var(--green), #10b981);
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--green);
+    }
+    h2 {
+      font-size: 32px;
+      line-height: 1.15;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      margin-top: 6px;
+    }
+    .lead {
+      font-size: 16px;
+      color: var(--muted);
+      margin-top: 6px;
+      line-height: 1.45;
+    }
+    .content { flex: 1; display: flex; flex-direction: column; justify-content: center; margin: 18px 0 12px; gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .card {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .card.green { background: var(--green-soft); border-color: var(--green-border); }
+    .card.amber { background: var(--amber-bg); border-color: #fde68a; }
+    .card.blue { background: var(--blue-bg); border-color: #bfdbfe; }
+    .card h3 { font-size: 16px; color: var(--ink); margin-bottom: 8px; }
+    .card.green h3 { color: var(--green-dark); }
+    .card.amber h3 { color: var(--amber-ink); }
+    .card.blue h3 { color: var(--blue-ink); }
+    .card p, .card li { font-size: 13.8px; color: var(--muted); line-height: 1.48; }
+    .card ul { padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+    .kpi {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi .num { font-size: 30px; font-weight: 800; color: var(--green); line-height: 1.1; }
+    .kpi .lbl { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi .sub { font-size: 12px; color: var(--subtle); margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 11px; border-bottom: 1px solid var(--line); text-align: left; }
+    th {
+      background: var(--green-soft);
+      color: var(--green-dark);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    tr.rec { background: #f0fdf4; font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--green-soft);
+      color: var(--green-dark);
+      border: 1px solid var(--green-border);
+    }
+    .badge.warn { background: var(--amber-bg); color: var(--amber-ink); border-color: #fde68a; }
+    .flow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 6px;
+    }
+    .flow-step {
+      flex: 1;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--green);
+      border-radius: 10px;
+      padding: 14px 14px;
+      text-align: center;
+    }
+    .flow-step strong { display: block; font-size: 14px; color: var(--ink); margin-bottom: 4px; }
+    .flow-step span { font-size: 12px; color: var(--muted); }
+    .arrow { font-size: 20px; color: var(--green); font-weight: 700; }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--subtle);
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+    }
+    .cover .footer { border-top-color: rgba(255,255,255,0.18); color: #a7f3d0; }
+    .controls {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(255,255,255,0.15);
+      padding: 6px 14px;
+      border-radius: 999px;
+      color: #fff;
+      font-size: 13px;
+      backdrop-filter: blur(8px);
+      z-index: 10;
+    }
+    .controls button {
+      background: transparent;
+      border: 1px solid rgba(255,255,255,0.22);
+      color: #fff;
+      padding: 4px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .controls button:hover { background: var(--green); border-color: var(--green); }
+    @media print {
+      body { background: #fff; overflow: visible; }
+      .deck { display: block; height: auto; width: auto; }
+      .slide { display: flex !important; width: 100%; height: 100vh; border-radius: 0; box-shadow: none; page-break-after: always; }
+      .controls { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="deck">
+
+    <!-- SLIDE 1: PORTADA -->
+    <section class="slide cover active">
+      <div>
+        <span class="eyebrow">Presentación Ejecutiva del Proyecto · Diciembre 2026</span>
+        <h1>RAÍZ ERP<br>Jardines de la Costa S.A.S.</h1>
+        <p class="subtitle">
+          Plataforma integral para gestionar <strong>proyectos, cuadrillas, asistencia, novedades de nómina, documentos oficiales, SST y contabilidad</strong> con trazabilidad real en un solo sistema.
+        </p>
+      </div>
+      <div class="cover-meta">
+        <div><strong>Tecnología</strong>Python / Flask 3 + PostgreSQL 16 + ReportLab</div>
+        <div><strong>Alcance</strong>10 módulos · 8 plantillas oficiales · 42+ tablas</div>
+        <div><strong>Calidad verificada</strong>44 / 44 pruebas automáticas en verde</div>
+        <div><strong>Uso</strong>Red local hoy · Listo para escalar a la nube</div>
+      </div>
+      <div class="footer">
+        <span>Jardines de la Costa S.A.S. · Cartagena de Indias</span>
+        <span>1 / 9 · Usa ← → o Espacio para avanzar</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: PROBLEMA VS SOLUCIÓN -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Propósito</span>
+        <h2>De procesos dispersos a una sola fuente de verdad</h2>
+        <p class="lead">Diseñado específicamente para la operación diaria de paisajismo, obras y mantenimiento.</p>
+      </div>
+      <div class="content">
+        <div class="grid-2">
+          <div class="card amber">
+            <h3>Antes (operación manual)</h3>
+            <ul>
+              <li>Asistencia, horas extra y novedades regadas en chats y archivos Excel.</li>
+              <li>Documentos laborales y actas redactadas desde cero en Word.</li>
+              <li>Riesgo de errores en recargos de horas extra, fechas de vacaciones o retiros.</li>
+              <li>Poca visibilidad de quién generó cada soporte o modificó un dato.</li>
+              <li>Cierre de nómina y causación contable lentos y repetitivos.</li>
+            </ul>
+          </div>
+          <div class="card green">
+            <h3>Ahora con RAÍZ ERP</h3>
+            <ul>
+              <li><strong>Asistencia de 1 clic</strong> sincronizada con el horario de cada cuadrilla.</li>
+              <li><strong>Documentos oficiales automáticos</strong> basados en el Reglamento Interno real.</li>
+              <li><strong>Cálculo de horas extra Ley 2101</strong> (<code>/210</code> h/mes vigente) y control de duplicados.</li>
+              <li><strong>Auditoría inmutable y metadatos PDF</strong> con el nombre de quien emite cada archivo.</li>
+              <li><strong>Contabilidad por partida doble</strong> con lector de facturas vía Gemini IA.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>RAÍZ ERP · Jardines de la Costa S.A.S.</span>
+        <span>2 / 9</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: MAPA DE MÓDULOS -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Arquitectura funcional</span>
+        <h2>Todo el negocio conectado en 6 áreas</h2>
+        <p class="lead">Cada perfil ve únicamente lo que necesita según su rol, permisos individuales y funciones asignadas.</p>
+      </div>
+      <div class="content">
+        <div class="grid-3">
+          <div class="card">
+            <h3>1. Operación y Proyectos</h3>
+            <p>Clientes, proyectos, contratos/otrosíes, frentes de obra, avances (cantidad o tiempo), materiales, maquinaria y expediente documental.</p>
+          </div>
+          <div class="card">
+            <h3>2. Talento Humano</h3>
+            <p>Empleados, contratistas, cuadrillas, filtros por estatus (<code>Sin ARL</code>, vacaciones, incapacitados), evaluaciones 9-Box y funciones asignadas.</p>
+          </div>
+          <div class="card">
+            <h3>3. Asistencia y Nómina</h3>
+            <p>Marcación diaria rápida, horarios y tolerancias por obra, novedades por corte, liquidación, aportes, volantes PDF y acta de aprobación.</p>
+          </div>
+          <div class="card">
+            <h3>4. Documentos Oficiales</h3>
+            <p>Certificados laborales, relaciones de personal (4 formatos), citación, acta de descargos por partes, suspensión, memorando, vacaciones, retiro y EPP.</p>
+          </div>
+          <div class="card">
+            <h3>5. SST y Calidad</h3>
+            <p>Validación técnica de incapacidades con soporte, reporte simplificado de novedades desde campo, auditorías y planes de acción.</p>
+          </div>
+          <div class="card">
+            <h3>6. Contabilidad y Portal</h3>
+            <p>Plan de cuentas (PUC), partida doble, causación automática, reportes PDF/CSV, lector de facturas IA y autoservicio para cada colaborador.</p>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>RAÍZ ERP · Jardines de la Costa S.A.S.</span>
+        <span>3 / 9</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: PROYECTOS Y EXPEDIENTE -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Operación en campo</span>
+        <h2>Control de proyectos y expediente documental</h2>
+        <p class="lead">Trazabilidad completa desde el cliente hasta cada frente de obra y sus soportes.</p>
+      </div>
+      <div class="content">
+        <div class="flow">
+          <div class="flow-step"><strong>Cliente</strong><span>Directorio y NIT</span></div>
+          <div class="arrow">→</div>
+          <div class="flow-step"><strong>Proyecto</strong><span>Código JDC-PRY</span></div>
+          <div class="arrow">→</div>
+          <div class="flow-step"><strong>Contrato / Otrosí</strong><span>Valor y vigencia</span></div>
+          <div class="arrow">→</div>
+          <div class="flow-step"><strong>Frentes / Fases</strong><span>Cuadrillas asignadas</span></div>
+        </div>
+        <div class="grid-2" style="margin-top:8px">
+          <div class="card green">
+            <h3>Avance exclusivo (sin ambigüedad)</h3>
+            <ul>
+              <li><strong>Modo cantidades ejecutadas</strong> o <strong>modo tiempo pactado</strong> (uno a la vez).</li>
+              <li>Solo el perfil <strong>Administrador</strong> puede cambiar el método de medición.</li>
+              <li>Control de materiales (movimientos) y maquinaria (mantenimientos y fallas).</li>
+            </ul>
+          </div>
+          <div class="card blue">
+            <h3>Documentación del proyecto</h3>
+            <ul>
+              <li>Apartados: <strong>Facturas, Actas, Dossieres, Contratos, Informes, Planos, Soportes SST y Otros</strong>.</li>
+              <li>Filtros rápidos con contadores en vivo y apertura directa de PDF/imágenes.</li>
+              <li>Radicado, fecha, tamaño y usuario que cargó cada archivo.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>RAÍZ ERP · Jardines de la Costa S.A.S.</span>
+        <span>4 / 9</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: ASISTENCIA Y NOVEDADES -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Día del corte</span>
+        <h2>Asistencia ágil y novedades sin errores</h2>
+        <p class="lead">Pensado para que supervisores y coordinación cierren el día en minutos, incluso cansados.</p>
+      </div>
+      <div class="content">
+        <div class="grid-2">
+          <div class="card">
+            <h3>Asistencia diaria simplificada</h3>
+            <ul>
+              <li>Botones de 1 clic por fila: <strong>Asistió · Tarde · Falta · Otro…</strong></li>
+              <li>Acción masiva <strong>«Todos Asistió»</strong> + aviso de cambios sin guardar.</li>
+              <li>Navegación <strong>← Ayer / Hoy / Mañana →</strong> y buscador en vivo.</li>
+              <li><strong>Hora de entrada sincronizada automáticamente</strong> con la cuadrilla/proyecto.</li>
+              <li>Margen de tolerancia configurable solo por Administración y Coordinación.</li>
+            </ul>
+          </div>
+          <div class="card green">
+            <h3>Novedades por corte (Ley 2101)</h3>
+            <ul>
+              <li>Atajos <strong>Quincena actual / Quincena anterior</strong> en 1 clic.</li>
+              <li><strong>Horas extra automáticas</strong> con divisor legal (<code>/230</code>, <code>/220</code> o <strong><code>/210</code></strong> según fecha) y selector de recargo (<code>1.25×</code>, <code>1.75×</code>, <code>2.00×</code>, <code>2.50×</code>).</li>
+              <li>Bloquea duplicados traslapados y novedades sobre personal inactivo.</li>
+              <li><strong>Activación y reintegro automático</strong> de vacaciones, suspensiones e incapacidades vencidas.</li>
+              <li>Validación obligatoria con soporte antes de cambiar estatus (reintegro sin soporte adicional).</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>RAÍZ ERP · Jardines de la Costa S.A.S.</span>
+        <span>5 / 9</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: GESTIÓN DOCUMENTAL OFICIAL -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Gestión Documental y Reglamento Interno</span>
+        <h2>Documentos oficiales listos para firmar</h2>
+        <p class="lead">Cada formato tiene su propio llenado por partes y respaldado por el RIT de Jardines de la Costa S.A.S. (63 artículos).</p>
+      </div>
+      <div class="content">
+        <div class="grid-3">
+          <div class="card">
+            <h3>Certificado laboral</h3>
+            <p><strong>JDC-GH-CER-001</strong> · Con o sin salario, membrete con márgenes limpios, campo de firma libre y <code>CONDICIÓN DE VALIDEZ</code> sin superposiciones.</p>
+          </div>
+          <div class="card">
+            <h3>Relaciones de personal</h3>
+            <p><strong>4 tipos:</strong> Compromiso social, Acceso/portería, Seguridad social y Listado interno con columna <code>Firma</code>. Columnas y firmas opcionales en PDF horizontal.</p>
+          </div>
+          <div class="card green">
+            <h3>Acta de descargos</h3>
+            <p><strong>JDC-GH-ACT-001</strong> · Llenado por partes: apertura/cierre, hechos + artículo RIT, <strong>preguntas y respuestas dinámicas</strong>, pruebas y renglones si se imprime en blanco.</p>
+          </div>
+          <div class="card">
+            <h3>Disciplinarios y RIT</h3>
+            <p>Citación (<code>CIT</code>), Suspensión (<code>SUS</code>) y Memorando (<code>MEM</code>) con desplegables tipificados que autoseleccionan el artículo del RIT + opción extraordinaria.</p>
+          </div>
+          <div class="card">
+            <h3>Novedades y SST</h3>
+            <p>Vacaciones (<code>VAC</code>), Retiro y paz y salvo (<code>RET</code>) y Entrega de EPP (<code>EPP</code>) sin campos innecesarios.</p>
+          </div>
+          <div class="card blue">
+            <h3>Trazabilidad interna</h3>
+            <p><code>CONDICIÓN DE VALIDEZ</code> solo en formatos externos/legales. Cada PDF estampa en sus metadatos <strong>quién lo emitió y su radicado</strong>.</p>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>RAÍZ ERP · Jardines de la Costa S.A.S.</span>
+        <span>6 / 9</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: CONTABILIDAD, SEGURIDAD Y PERMISOS -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Control financiero y seguridad</span>
+        <h2>Contabilidad blindada, IA opcional y permisos reales</h2>
+        <p class="lead">Separación clara de responsabilidades y trazabilidad de cada acción sensible.</p>
+      </div>
+      <div class="content">
+        <div class="grid-2">
+          <div class="card">
+            <h3>Contabilidad + Gemini IA</h3>
+            <ul>
+              <li>Diseño moderno unificado en comprobantes, PUC, detalle y reportes.</li>
+              <li><strong>Cuadre en vivo</strong> (Débito vs Crédito) y bloqueo de asientos descuadrados.</li>
+              <li>Causación automática desde nómina, inventario y mantenimientos.</li>
+              <li><strong>Lector de facturas con Gemini (<code>gemini-helium</code>):</strong> sube PDF/foto y prellena fecha, proveedor, NIT y asiento sugerido contra el PUC real.</li>
+            </ul>
+          </div>
+          <div class="card green">
+            <h3>Permisos, funciones y auditoría</h3>
+            <ul>
+              <li><strong>Matriz de permisos</strong> por cargo <em>y</em> por colaborador específico (conceder/denegar).</li>
+              <li><strong>Matriz de funciones</strong> visible en el perfil y capaz de habilitar módulos reales (<code>Documentos</code>, <code>Novedades</code>, <code>SST</code>).</li>
+              <li>Acceso con cédula, cambio obligatorio de clave guiado y cabeceras de seguridad.</li>
+              <li><strong>Bitácora inmutable:</strong> registra actor, usuario, correlación UUID y metadatos completos.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>RAÍZ ERP · Jardines de la Costa S.A.S.</span>
+        <span>7 / 9</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 8: INVERSIÓN Y COSTOS AÑO 1 -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Hoja de costos · TRM $3.500 COP/USD</span>
+        <h2>Inversión en desarrollo y escenarios de infraestructura</h2>
+        <p class="lead">Construcción ejecutada entre septiembre y diciembre de 2026 (3,5 meses · 42+ tablas).</p>
+      </div>
+      <div class="content">
+        <div class="grid-3">
+          <div class="kpi">
+            <div class="num">$1.238.450</div>
+            <div class="lbl">Gastos directos desarrollo</div>
+            <div class="sub">Herramientas IA, formación, API y operación</div>
+          </div>
+          <div class="kpi">
+            <div class="num">250 h</div>
+            <div class="lbl">Ingeniería invertida</div>
+            <div class="sub">Aporte propio ($0 cobrados)</div>
+          </div>
+          <div class="kpi">
+            <div class="num">$0 COP</div>
+            <div class="lbl">Servicios esenciales</div>
+            <div class="sub">SSL, backups R2/Drive, monitoreo y correo</div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Escenario de infraestructura</th>
+              <th class="num">Dominio/año</th>
+              <th class="num">Mant. mensual</th>
+              <th class="num">Infra. Año 1</th>
+              <th class="num">Gran total Año 1</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1. Local + Cloudflare Tunnel (PC de oficina)</td>
+              <td class="num">$39.095</td>
+              <td class="num">$0</td>
+              <td class="num">$39.095</td>
+              <td class="num">$1.277.545</td>
+            </tr>
+            <tr class="rec">
+              <td>2. VPS Linux propio (Hetzner CX23) <span class="badge">Recomendado</span></td>
+              <td class="num">$39.095</td>
+              <td class="num">$24.500</td>
+              <td class="num">$333.095</td>
+              <td class="num">$1.571.545</td>
+            </tr>
+            <tr>
+              <td>3A. PaaS administrado (Railway Hobby)</td>
+              <td class="num">$39.095</td>
+              <td class="num">$17.500</td>
+              <td class="num">$249.095</td>
+              <td class="num">$1.487.545</td>
+            </tr>
+            <tr>
+              <td>3B. PaaS administrado (Render fijo)</td>
+              <td class="num">$39.095</td>
+              <td class="num">$45.500</td>
+              <td class="num">$585.095</td>
+              <td class="num">$1.823.545</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="footer">
+        <span>Cifras en COP · Dominio anual ref. USD $11.17</span>
+        <span>8 / 9</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 9: ESTADO Y PRÓXIMOS PASOS -->
+    <section class="slide">
+      <div class="accent-bar"></div>
+      <div>
+        <span class="eyebrow">Cierre y hoja de ruta</span>
+        <h2>Listo para estrenar en red local hoy</h2>
+        <p class="lead">Base limpia con usuarios activos, roles reiniciados y validación integral completada.</p>
+      </div>
+      <div class="content">
+        <div class="grid-4">
+          <div class="kpi"><div class="num">44 / 44</div><div class="lbl">Pruebas en verde</div><div class="sub">0 fallos, 0 errores</div></div>
+          <div class="kpi"><div class="num">55 / 55</div><div class="lbl">Vistas validadas</div><div class="sub">Sintaxis Jinja2 OK</div></div>
+          <div class="kpi"><div class="num">72</div><div class="lbl">Colaboradores</div><div class="sub">Activos y listos</div></div>
+          <div class="kpi"><div class="num">8</div><div class="lbl">Formatos SIG</div><div class="sub">PDFs oficiales</div></div>
+        </div>
+        <div class="grid-2" style="margin-top:6px">
+          <div class="card green">
+            <h3>Próximos pasos para salida a la nube</h3>
+            <ul>
+              <li>Adquirir dominio propio y activar VPS Linux o Cloudflare Tunnel.</li>
+              <li>Programar copia diaria cifrada de PostgreSQL 16 hacia R2 / Drive.</li>
+              <li>Asignar cuadrillas y frentes a los 70 colaboradores sin cuadrilla.</li>
+              <li>Activar <code>GEMINI_API_KEY</code> para lectura automática de facturas.</li>
+            </ul>
+          </div>
+          <div class="card blue">
+            <h3>Sostenibilidad y operación</h3>
+            <ul>
+              <li>Arranque local en 1 clic con <code>start_erp.cmd</code> y reinicio rápido.</li>
+              <li>Soporte técnico y evolución continua opcional por bolsa mensual.</li>
+              <li>Retorno claro: menos horas de reproceso, menos errores de nómina y control total de obra.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>Jardines de la Costa S.A.S. · RAÍZ ERP</span>
+        <span>9 / 9 · Ctrl+P para exportar a PDF</span>
+      </div>
+    </section>
+
+  </div>
+
+  <div class="controls">
+    <button type="button" id="prevBtn">← Anterior</button>
+    <span id="counter">1 / 9</span>
+    <button type="button" id="nextBtn">Siguiente →</button>
+    <button type="button" id="printBtn">PDF</button>
+  </div>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    const counter = document.getElementById('counter');
+    let idx = 0;
+    function show(n) {
+      idx = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach((s, i) => s.classList.toggle('active', i === idx));
+      if (counter) counter.textContent = (idx + 1) + ' / ' + slides.length;
+    }
+    document.getElementById('prevBtn').addEventListener('click', () => show(idx - 1));
+    document.getElementById('nextBtn').addEventListener('click', () => show(idx + 1));
+    document.getElementById('printBtn').addEventListener('click', () => window.print());
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); show(idx + 1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); show(idx - 1); }
+      else if (e.key === 'Home') show(0);
+      else if (e.key === 'End') show(slides.length - 1);
+    });
+  </script>
+</body>
+</html>

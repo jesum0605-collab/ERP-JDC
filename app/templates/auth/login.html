@@ -72,10 +72,10 @@
           <input type="hidden" name="next" value="{{ request.args.get('next', '') }}">
 
           <label class="flex flex-col gap-1.5">
-            <span class="font-label text-label-md text-on-surface">Usuario o número de documento</span>
+            <span class="font-label text-label-md text-on-surface">Número de cédula o correo</span>
             <div class="relative flex items-center">
               <span aria-hidden="true" class="material-symbols-outlined text-[18px] text-on-surface-subtle-text absolute left-3 pointer-events-none">person</span>
-              <input type="text" id="email" name="email" required autofocus autocomplete="username" placeholder="Documento o correo institucional" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-2.5 text-body-md font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change">
+              <input type="text" id="email" name="email" required autofocus autocomplete="username" placeholder="Ej. 1048435444 o correo" class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-2.5 text-body-md font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change">
             </div>
           </label>
 
@@ -95,6 +95,9 @@
           <button type="submit" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change shadow-xs mt-1">
             <span class="font-label text-label-lg">Ingresar al sistema</span>
           </button>
+          <p class="font-body text-body-sm text-on-surface-subtle-text text-center pt-1">
+            ¿Olvidaste tu contraseña? Solicita el restablecimiento a Recursos Humanos o Coordinación.
+          </p>
         </form>
       </div>
     </section>

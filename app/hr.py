@@ -13,7 +13,7 @@ from flask import Blueprint, Response, abort, current_app, flash, g, jsonify, re
 from werkzeug.utils import secure_filename
 
 from .db import execute, fetch_all, fetch_one, transaction
-from .utils import audit_event, login_required, permission_required, roles_required
+from .utils import access_required, audit_event, login_required, permission_required, roles_required
 
 bp = Blueprint("hr", __name__, url_prefix="/rrhh")
 
@@ -127,7 +127,7 @@ def _extract_slip_values(path, identification=None):
 
 @bp.get("/nomina")
 @login_required
-@roles_required(*PAYROLL_VIEW_ROLES)
+@access_required(roles=PAYROLL_VIEW_ROLES, permissions=("payroll.calculate", "payroll.review", "payroll.approve", "payroll.close"))
 def payroll_list():
     periods = fetch_all(
         """
@@ -143,7 +143,7 @@ def payroll_list():
 
 @bp.route("/nomina/nueva", methods=("GET", "POST"))
 @login_required
-@roles_required(*PAYROLL_PREP_ROLES)
+@access_required(roles=PAYROLL_PREP_ROLES, permissions=("payroll.calculate",))
 def payroll_create():
     if request.method == "POST":
         start = request.form.get("period_start")
@@ -166,7 +166,7 @@ def payroll_create():
 
 @bp.get("/nomina/<int:period_id>")
 @login_required
-@roles_required(*PAYROLL_VIEW_ROLES)
+@access_required(roles=PAYROLL_VIEW_ROLES, permissions=("payroll.calculate", "payroll.review", "payroll.approve", "payroll.close"))
 def payroll_detail(period_id):
     period = fetch_one("SELECT * FROM payroll_periods WHERE id = %s", (period_id,))
     if period is None:
@@ -211,7 +211,7 @@ def payroll_detail(period_id):
 
 @bp.get("/nomina/<int:period_id>/planilla-aportes")
 @login_required
-@roles_required(*PAYROLL_VIEW_ROLES)
+@access_required(roles=PAYROLL_VIEW_ROLES, permissions=("payroll.calculate", "payroll.review", "payroll.approve", "payroll.close"))
 def payroll_contributions(period_id):
     period = fetch_one("SELECT * FROM payroll_periods WHERE id=%s", (period_id,))
     if period is None:
@@ -234,7 +234,7 @@ def payroll_contributions(period_id):
 
 @bp.post("/nomina/<int:period_id>/importar-planilla")
 @login_required
-@roles_required(*PAYROLL_PREP_ROLES)
+@access_required(roles=PAYROLL_PREP_ROLES, permissions=("payroll.calculate",))
 def payroll_import(period_id):
     period = fetch_one("SELECT * FROM payroll_periods WHERE id = %s", (period_id,))
     upload = request.files.get("planilla")
@@ -289,7 +289,7 @@ def payroll_import(period_id):
 
 @bp.post("/nomina/<int:period_id>/volantes")
 @login_required
-@roles_required(*PAYROLL_PREP_ROLES)
+@access_required(roles=PAYROLL_PREP_ROLES, permissions=("payroll.calculate",))
 def payroll_upload_slip(period_id):
     period = fetch_one("SELECT * FROM payroll_periods WHERE id = %s", (period_id,))
     employee_id = request.form.get("employee_id")
@@ -319,7 +319,7 @@ def payroll_upload_slip(period_id):
 
 @bp.post("/nomina/<int:period_id>/volantes-consolidados")
 @login_required
-@roles_required(*PAYROLL_PREP_ROLES)
+@access_required(roles=PAYROLL_PREP_ROLES, permissions=("payroll.calculate",))
 def payroll_upload_consolidated_slips(period_id):
     period = fetch_one("SELECT * FROM payroll_periods WHERE id = %s", (period_id,))
     upload = request.files.get("volantes_consolidados")
@@ -413,7 +413,7 @@ def payroll_document(document_id):
 
 @bp.post("/nomina/<int:period_id>/eliminar-corte")
 @login_required
-@roles_required(*PAYROLL_PREP_ROLES)
+@access_required(roles=PAYROLL_PREP_ROLES, permissions=("payroll.calculate",))
 def payroll_delete_cut(period_id):
     documents = fetch_all("SELECT stored_name FROM payroll_documents WHERE payroll_period_id=%s AND document_type='pay_stub'", (period_id,))
     folder = Path(current_app.instance_path) / "payroll_documents"
@@ -431,7 +431,7 @@ def payroll_delete_cut(period_id):
 
 @bp.post("/nomina/<int:period_id>/calcular")
 @login_required
-@roles_required(*PAYROLL_PREP_ROLES)
+@access_required(roles=PAYROLL_PREP_ROLES, permissions=("payroll.calculate",))
 @permission_required("payroll.calculate")
 def payroll_calculate(period_id):
     # El cálculo toca liquidaciones, aportes y estado del período: todo debe
@@ -448,7 +448,7 @@ def _payroll_calculate_impl(period_id):
     end = date.fromisoformat(period["period_end"])
     days = (end - start).days + 1
     employees = fetch_all(
-        "SELECT * FROM employees WHERE status='active' AND deleted_at IS NULL ORDER BY last_name, first_name"
+        "SELECT * FROM employees WHERE status IN ('active', 'vacation', 'incapacitated') AND deleted_at IS NULL ORDER BY last_name, first_name"
     )
     execute(
         "DELETE FROM social_security_contributions WHERE period_start = %s AND period_end = %s",
@@ -656,7 +656,7 @@ def payroll_reject(period_id):
 
 @bp.get("/nomina/<int:period_id>/acta-aprobacion.pdf")
 @login_required
-@roles_required(*PAYROLL_VIEW_ROLES)
+@access_required(roles=PAYROLL_VIEW_ROLES, permissions=("payroll.calculate", "payroll.review", "payroll.approve", "payroll.close"))
 def payroll_approval_pdf(period_id):
     try:
         from reportlab.platypus import Paragraph, Spacer
@@ -816,14 +816,16 @@ def payroll_approval_pdf(period_id):
         )
     )
 
+    act_year = (period["period_start"] or str(date.today().year))[:4]
+    act_code = f"JDC-NOM-ACT-{act_year}-{period['id']:04d}"
     buffer = render_corporate_pdf(
         story,
-        doc_code=f"ACT-NOM-{period['id']:04d}",
+        doc_code=act_code,
         doc_category="ACTA DE NÓMINA",
-        title=f"Acta de Nómina {period['period_start']} a {period['period_end']}",
+        title=f"{act_code} · Acta de Nómina {period['period_start']} a {period['period_end']}",
         issued_by=g.user["full_name"] if g.get("user") else None,
     )
-    return send_file(buffer, mimetype="application/pdf", as_attachment=True, download_name=f"acta_nomina_{period['period_start']}_{period['period_end']}.pdf")
+    return send_file(buffer, mimetype="application/pdf", as_attachment=True, download_name=f"{act_code}_Nomina_{period['period_start']}_{period['period_end']}.pdf")
 
 
 @bp.post("/nomina/<int:period_id>/cerrar")
@@ -873,7 +875,7 @@ def payroll_delete(period_id):
 
 @bp.get("/nomina/<int:period_id>/planilla.csv")
 @login_required
-@roles_required(*PAYROLL_VIEW_ROLES)
+@access_required(roles=PAYROLL_VIEW_ROLES, permissions=("payroll.calculate", "payroll.review", "payroll.approve", "payroll.close"))
 def payroll_social_security_csv(period_id):
     period = fetch_one("SELECT * FROM payroll_periods WHERE id=%s", (period_id,))
     if period is None:
@@ -1024,11 +1026,20 @@ CUTOFF_NOVELTY_TYPES = {
     "horas_extra": "Horas extra",
     "vacaciones": "Vacaciones",
     "incapacidad": "Incapacidad médica",
+    "suspension": "Suspensión disciplinaria",
+    "reintegro": "Reintegro / Alta laboral",
     "reembolso_dias": "Reembolso de días laborados",
     "renuncia": "Renuncias/Retiros",
     "ingreso": "Ingreso de personal",
     "licencia_permiso": "Licencia / Permiso",
     "otro": "Otra novedad",
+}
+
+REQUIRED_STATUS_SUPPORT_LABELS = {
+    "vacaciones": "la autorización o carta de vacaciones firmada (formato JDC-GH-VAC-001)",
+    "incapacidad": "el certificado de incapacidad médica expedido por EPS o ARL",
+    "suspension": "la notificación de suspensión o acta de descargos firmada (formato JDC-GH-SUS-001)",
+    "renuncia": "la carta de renuncia o constancia de retiro firmada (formato JDC-GH-RET-001)",
 }
 
 CUTOFF_NOVELTY_STATUSES = {
@@ -1414,11 +1425,13 @@ def _collect_cutoff_consolidation(start_date, end_date, period_id=None, novelty_
             "horas_extra": 0.0,
             "vacaciones": 0.0,
             "incapacidades": 0.0,
+            "suspensiones": 0.0,
             "reembolso_dias": 0.0,
             "licencias": 0.0,
             "sst_events": 0,
             "ingreso": False,
             "renuncia": False,
+            "reintegro": False,
             "total_amount": 0.0,
             "count": 0,
         })
@@ -1436,6 +1449,8 @@ def _collect_cutoff_consolidation(start_date, end_date, period_id=None, novelty_
             emp_entry["vacaciones"] += it["quantity"]
         elif ntype == "incapacidad":
             emp_entry["incapacidades"] += it["quantity"]
+        elif ntype == "suspension":
+            emp_entry["suspensiones"] += it["quantity"]
         elif ntype == "reembolso_dias" and it["unit"] == "días":
             emp_entry["reembolso_dias"] += it["quantity"]
         elif ntype == "licencia_permiso":
@@ -1444,16 +1459,114 @@ def _collect_cutoff_consolidation(start_date, end_date, period_id=None, novelty_
             emp_entry["ingreso"] = True
         elif ntype == "renuncia":
             emp_entry["renuncia"] = True
+        elif ntype == "reintegro":
+            emp_entry["reintegro"] = True
 
     kpi_totals["sources"] = source_counts
     employee_summary = sorted(by_emp.values(), key=lambda r: r["employee_name"])
     return items, employee_summary, kpi_counts, kpi_totals
 
 
+OVERTIME_MULTIPLIERS = {
+    "diurna": ("Extra diurna (+25%)", 1.25),
+    "nocturna": ("Extra nocturna (+75%)", 1.75),
+    "dom_diurna": ("Extra dom./fest. diurna (+100%)", 2.00),
+    "dom_nocturna": ("Extra dom./fest. nocturna (+150%)", 2.50),
+}
+
+
+def _monthly_hours_divisor(ref_date_iso: str) -> int:
+    """Divisor mensual de horas según Ley 2101 de 2021 (Colombia)."""
+    d = (ref_date_iso or "").strip()[:10]
+    if d >= "2026-07-15":
+        return 210  # 42 h/sem
+    if d >= "2025-07-15":
+        return 220  # 44 h/sem
+    return 230  # 46 h/sem
+
+
+def _suggest_overtime_amount(base_salary: float, qty: float, ref_date_iso: str, kind: str = "diurna") -> float:
+    if base_salary <= 0 or qty <= 0:
+        return 0.0
+    divisor = _monthly_hours_divisor(ref_date_iso)
+    mult = OVERTIME_MULTIPLIERS.get(kind, OVERTIME_MULTIPLIERS["diurna"])[1]
+    return float(round((base_salary / divisor) * mult * qty))
+
+
+def _sync_expired_vacations():
+    """Sincroniza automáticamente estatus de colaboradores según vigencia de vacaciones, suspensiones e incapacidades aprobadas."""
+    today_iso = date.today().isoformat()
+    # 1. Activar novedades aprobadas cuya fecha de inicio ya llegó (si aún siguen vigentes)
+    for emp_status, nov_type, action_code in (
+        ("vacation", "vacaciones", "vacation_auto_start"),
+        ("suspended", "suspension", "suspension_auto_start"),
+        ("incapacitated", "incapacidad", "incapacity_auto_start"),
+    ):
+        starting = fetch_all(
+            """
+            SELECT e.id, e.status AS cur_status,
+                   MAX(cn.start_date) AS start_date,
+                   MAX(COALESCE(cn.end_date, cn.start_date)) AS end_date
+            FROM employees e
+            JOIN hr_cutoff_novelties cn
+              ON cn.employee_id = e.id AND cn.novelty_type = %s AND cn.status IN ('approved', 'applied')
+            WHERE e.status = 'active' AND e.deleted_at IS NULL
+              AND cn.start_date <= %s AND COALESCE(cn.end_date, cn.start_date) >= %s
+            GROUP BY e.id, e.status
+            """,
+            (nov_type, today_iso, today_iso),
+        )
+        for row in starting:
+            execute("UPDATE employees SET status = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s", (emp_status, row["id"]))
+            audit_event(
+                action_code,
+                "hr",
+                "employees",
+                row["id"],
+                before={"status": row["cur_status"]},
+                after={"status": emp_status, "start_date": row["start_date"], "end_date": row["end_date"]},
+            )
+
+    # 2. Reintegrar automáticamente a 'active' al vencer vacaciones, suspensiones o incapacidades aprobadas
+    for emp_status, nov_type, action_code in (
+        ("vacation", "vacaciones", "vacation_auto_return"),
+        ("suspended", "suspension", "suspension_auto_return"),
+        ("incapacitated", "incapacidad", "incapacity_auto_return"),
+    ):
+        expired = fetch_all(
+            """
+            SELECT e.id, e.first_name || ' ' || e.last_name AS name,
+                   MAX(COALESCE(cn.end_date, cn.start_date)) AS last_end
+            FROM employees e
+            JOIN hr_cutoff_novelties cn
+              ON cn.employee_id = e.id AND cn.novelty_type = %s AND cn.status IN ('approved', 'applied')
+            WHERE e.status = %s AND e.deleted_at IS NULL
+            GROUP BY e.id, e.first_name, e.last_name
+            HAVING MAX(COALESCE(cn.end_date, cn.start_date)) < %s
+            """,
+            (nov_type, emp_status, today_iso),
+        )
+        for row in expired:
+            execute("UPDATE employees SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = %s", (row["id"],))
+            audit_event(
+                action_code,
+                "hr",
+                "employees",
+                row["id"],
+                before={"status": emp_status},
+                after={"status": "active", "period_ended": row["last_end"]},
+            )
+
+
 @bp.get("/novedades-corte")
 @login_required
-@roles_required(*CUTOFF_VIEW_ROLES)
+@access_required(
+    roles=CUTOFF_VIEW_ROLES,
+    permissions=("hr.validate_resignations", "hr.validate_vacations", "hr.validate_suspensions", "sst.validate_incapacities"),
+    functions=("hr.consolidado_corte",),
+)
 def cutoff_novelties():
+    _sync_expired_vacations()
     start_date, end_date, selected_period = _resolve_cutoff_window(request.args)
     novelty_type_filter = (request.args.get("novelty_type") or "").strip()
     project_id_filter = (request.args.get("project_id") or "").strip()
@@ -1495,6 +1608,57 @@ def cutoff_novelties():
         ORDER BY cn.start_date DESC LIMIT 30
         """
     )
+    active_vacation_employees = fetch_all(
+        """
+        SELECT e.id, e.identification_number, e.first_name || ' ' || e.last_name AS name, e.position,
+               (SELECT cn.start_date FROM hr_cutoff_novelties cn
+                WHERE cn.employee_id = e.id AND cn.novelty_type = 'vacaciones' AND cn.status IN ('approved', 'applied')
+                ORDER BY cn.start_date DESC LIMIT 1) AS vac_start,
+               (SELECT cn.end_date FROM hr_cutoff_novelties cn
+                WHERE cn.employee_id = e.id AND cn.novelty_type = 'vacaciones' AND cn.status IN ('approved', 'applied')
+                ORDER BY cn.start_date DESC LIMIT 1) AS vac_end
+        FROM employees e
+        WHERE e.status = 'vacation' AND e.deleted_at IS NULL
+        ORDER BY name
+        """
+    )
+
+    pending_suspensions = fetch_all(
+        """
+        SELECT cn.id, cn.novelty_type, cn.start_date, cn.end_date, cn.quantity, cn.notes,
+               cn.support_document_name, cn.support_stored_name,
+               e.identification_number, e.first_name || ' ' || e.last_name AS employee_name,
+               e.position, e.status AS current_emp_status
+        FROM hr_cutoff_novelties cn
+        JOIN employees e ON e.id = cn.employee_id AND e.deleted_at IS NULL
+        WHERE cn.novelty_type IN ('suspension', 'reintegro') AND cn.status = 'pending'
+        ORDER BY cn.start_date DESC LIMIT 30
+        """
+    )
+    pending_incapacities = (
+        [dict(r) for r in fetch_all(
+            """
+            SELECT ar.id, 'attendance' AS origin, ar.attendance_date AS start_date, ar.attendance_date AS end_date,
+                   1.0 AS quantity, ar.notes, ar.support_document_name, ar.support_stored_name,
+                   e.identification_number, e.first_name || ' ' || e.last_name AS employee_name, e.position
+            FROM attendance_records ar
+            JOIN employees e ON e.id = ar.employee_id AND e.deleted_at IS NULL
+            WHERE ar.status = 'incapacity' AND ar.validation_status = 'pending'
+            ORDER BY ar.attendance_date DESC LIMIT 30
+            """
+        )]
+        + [dict(r) for r in fetch_all(
+            """
+            SELECT cn.id, 'cutoff' AS origin, cn.start_date, cn.end_date, cn.quantity, cn.notes,
+                   cn.support_document_name, cn.support_stored_name,
+                   e.identification_number, e.first_name || ' ' || e.last_name AS employee_name, e.position
+            FROM hr_cutoff_novelties cn
+            JOIN employees e ON e.id = cn.employee_id AND e.deleted_at IS NULL
+            WHERE cn.novelty_type = 'incapacidad' AND cn.status = 'pending'
+            ORDER BY cn.start_date DESC LIMIT 30
+            """
+        )]
+    )
 
     from .utils import has_permission
     roles = {row["name"] for row in g.get("user_roles", [])}
@@ -1510,14 +1674,18 @@ def cutoff_novelties():
         employee_summary=employee_summary,
         pending_resignations=pending_resignations,
         pending_vacations=pending_vacations,
+        pending_suspensions=pending_suspensions,
+        pending_incapacities=pending_incapacities,
+        active_vacation_employees=active_vacation_employees,
         kpi_counts=kpi_counts,
         kpi_totals=kpi_totals,
         novelty_types=CUTOFF_NOVELTY_TYPES,
         novelty_statuses=CUTOFF_NOVELTY_STATUSES,
         can_create=bool(roles & set(CUTOFF_CREATE_ROLES)),
-        can_approve=bool(roles & set(CUTOFF_APPROVE_ROLES)),
+        can_approve=bool(roles & set(CUTOFF_APPROVE_ROLES)) or has_permission("hr.validate_resignations") or has_permission("hr.validate_vacations") or has_permission("hr.validate_suspensions") or has_permission("sst.validate_incapacities"),
         can_validate_resignation=has_permission("hr.validate_resignations"),
         can_validate_vacation=has_permission("hr.validate_vacations"),
+        can_validate_suspension=has_permission("hr.validate_suspensions"),
         can_validate_incapacity=has_permission("sst.validate_incapacities"),
         filters={"novelty_type": novelty_type_filter, "project_id": project_id_filter},
     )
@@ -1536,13 +1704,44 @@ def cutoff_novelty_create():
     start_date = (data.get("start_date") or "").strip() or date.today().isoformat()
     end_date = (data.get("end_date") or "").strip() or start_date
     if end_date < start_date:
-        end_date = start_date
+        flash("La fecha fin no puede ser anterior a la fecha de inicio.", "danger")
+        return redirect(url_for("hr.cutoff_novelties"))
     if not employee_id.isdigit() or novelty_type not in CUTOFF_NOVELTY_TYPES:
         flash("Selecciona un colaborador y un tipo de novedad válidos.", "danger")
         return redirect(url_for("hr.cutoff_novelties"))
+    emp_row = fetch_one("SELECT id, status, base_salary FROM employees WHERE id = %s AND deleted_at IS NULL", (int(employee_id),))
+    if emp_row is None:
+        flash("El colaborador seleccionado no existe.", "danger")
+        return redirect(url_for("hr.cutoff_novelties"))
+    if emp_row["status"] == "inactive" and novelty_type not in {"reintegro", "ingreso", "reembolso_dias"}:
+        flash("Este colaborador está inactivo. Registra primero un reintegro o ingreso antes de cargar otra novedad.", "warning")
+        return redirect(url_for("hr.cutoff_novelties"))
+
+    # Evitar duplicados traslapados para ausencias / cambios de estatus
+    if novelty_type in {"vacaciones", "incapacidad", "suspension"}:
+        overlap = fetch_one(
+            """
+            SELECT id, start_date, COALESCE(end_date, start_date) AS end_date, status
+            FROM hr_cutoff_novelties
+            WHERE employee_id = %s
+              AND novelty_type = %s
+              AND status IN ('pending', 'approved', 'applied')
+              AND start_date <= %s
+              AND COALESCE(end_date, start_date) >= %s
+            LIMIT 1
+            """,
+            (int(employee_id), novelty_type, end_date, start_date),
+        )
+        if overlap:
+            flash(
+                f"Ya existe una novedad de '{CUTOFF_NOVELTY_TYPES[novelty_type]}' ({overlap['start_date']} → {overlap['end_date']}) que se traslapa con esas fechas.",
+                "warning",
+            )
+            return redirect(url_for("hr.cutoff_novelties", start_date=data.get("filter_start") or start_date, end_date=data.get("filter_end") or end_date))
+
     try:
         raw_qty = (data.get("quantity") or "").strip()
-        if novelty_type == "vacaciones" and end_date > start_date and (not raw_qty or float(raw_qty) <= 1):
+        if novelty_type in {"vacaciones", "suspension", "incapacidad"} and end_date > start_date and (not raw_qty or float(raw_qty) <= 1):
             d1 = date.fromisoformat(start_date)
             d2 = date.fromisoformat(end_date)
             quantity = float((d2 - d1).days + 1)
@@ -1555,12 +1754,23 @@ def cutoff_novelty_create():
         flash("La cantidad y el valor deben ser números mayores o iguales a cero.", "danger")
         return redirect(url_for("hr.cutoff_novelties"))
 
-    unit = (data.get("unit") or "").strip() or ("horas" if novelty_type == "horas_extra" else ("registro" if novelty_type in {"renuncia", "ingreso"} else "días"))
+    overtime_kind = (data.get("overtime_kind") or "diurna").strip()
+    if novelty_type == "horas_extra" and amount == 0 and float(emp_row["base_salary"] or 0) > 0 and quantity > 0:
+        amount = _suggest_overtime_amount(float(emp_row["base_salary"]), quantity, start_date, overtime_kind)
+    elif novelty_type == "reembolso_dias" and amount == 0 and float(emp_row["base_salary"] or 0) > 0 and quantity > 0:
+        amount = float(round((float(emp_row["base_salary"]) / 30.0) * quantity))
+
+    unit = (data.get("unit") or "").strip() or ("horas" if novelty_type == "horas_extra" else ("registro" if novelty_type in {"renuncia", "ingreso", "reintegro"} else "días"))
     period_id = int(data["payroll_period_id"]) if (data.get("payroll_period_id") or "").strip().isdigit() else None
     project_id = int(data["project_id"]) if (data.get("project_id") or "").strip().isdigit() else None
     requires_replacement = 1 if str(data.get("requires_replacement") or "0").strip() in {"1", "true", "yes", "on"} else 0
     replacement_emp_id = int(data["replacement_employee_id"]) if (requires_replacement and (data.get("replacement_employee_id") or "").strip().isdigit()) else None
     notes = (data.get("notes") or "").strip() or None
+    if novelty_type == "horas_extra" and overtime_kind in OVERTIME_MULTIPLIERS:
+        ot_label = OVERTIME_MULTIPLIERS[overtime_kind][0]
+        divisor = _monthly_hours_divisor(start_date)
+        tag = f"[{ot_label} · base /{divisor}h]"
+        notes = f"{tag} {notes}" if notes else tag
 
     support_doc_name = None
     support_stored_name = None
@@ -1574,6 +1784,8 @@ def cutoff_novelty_create():
             support_stored_name = f"nov_new_{uuid.uuid4().hex[:10]}{ext}"
             file_obj.save(folder / support_stored_name)
             support_doc_name = original_name
+        else:
+            flash("Formato de soporte no permitido. Usa PDF, PNG, JPG o WEBP.", "warning")
 
     novelty_id = execute(
         """
@@ -1611,6 +1823,92 @@ def cutoff_novelty_create():
     return redirect(url_for("hr.cutoff_novelties", start_date=data.get("filter_start") or start_date, end_date=data.get("filter_end") or end_date, period_id=period_id or ""))
 
 
+@bp.post("/novedades-corte/vacaciones/<int:employee_id>/fechas")
+@login_required
+@roles_required("admin", "gerencia", "rrhh", "coordinador_operativo", "asistente_administrativa")
+def cutoff_vacation_set_dates(employee_id):
+    emp = fetch_one("SELECT id, first_name || ' ' || last_name AS name, status FROM employees WHERE id = %s AND deleted_at IS NULL", (employee_id,))
+    if emp is None:
+        return render_template("error.html", code=404, message="Colaborador no encontrado."), 404
+    data = request.form
+    start_date = (data.get("start_date") or "").strip()
+    end_date = (data.get("end_date") or "").strip()
+    if not start_date or not end_date:
+        flash("Debes indicar fecha de inicio y fecha de finalización.", "danger")
+        return redirect(data.get("next") or url_for("hr.cutoff_novelties"))
+    if end_date < start_date:
+        flash("La fecha fin no puede ser anterior a la fecha de inicio.", "danger")
+        return redirect(data.get("next") or url_for("hr.cutoff_novelties"))
+    try:
+        d1 = date.fromisoformat(start_date)
+        d2 = date.fromisoformat(end_date)
+        qty = float((d2 - d1).days + 1)
+    except ValueError:
+        flash("Formato de fecha no válido.", "danger")
+        return redirect(data.get("next") or url_for("hr.cutoff_novelties"))
+
+    requires_replacement = 1 if str(data.get("requires_replacement") or "0").strip() in {"1", "true", "yes", "on"} else 0
+    replacement_emp_id = int(data["replacement_employee_id"]) if (requires_replacement and (data.get("replacement_employee_id") or "").strip().isdigit()) else None
+
+    existing = fetch_one(
+        """
+        SELECT id FROM hr_cutoff_novelties
+        WHERE employee_id = %s AND novelty_type = 'vacaciones' AND status IN ('approved', 'applied')
+        ORDER BY start_date DESC, id DESC LIMIT 1
+        """,
+        (employee_id,),
+    )
+    if existing:
+        execute(
+            """
+            UPDATE hr_cutoff_novelties
+            SET start_date = %s, end_date = %s, quantity = %s,
+                requires_replacement = %s, replacement_employee_id = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s
+            """,
+            (start_date, end_date, qty, requires_replacement, replacement_emp_id, existing["id"]),
+        )
+        nov_id = existing["id"]
+    else:
+        nov_id = execute(
+            """
+            INSERT INTO hr_cutoff_novelties
+                (employee_id, novelty_type, start_date, end_date, quantity, unit, amount,
+                 status, notes, requires_replacement, replacement_employee_id,
+                 created_by_user_id, approved_by_user_id, approved_at)
+            VALUES (%s, 'vacaciones', %s, %s, %s, 'días', 0, 'approved', 'Fechas establecidas en panel de vacaciones', %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (employee_id, start_date, end_date, qty, requires_replacement, replacement_emp_id, g.user["id"], g.user["id"], datetime.now(timezone.utc).isoformat(timespec="minutes")),
+        ).lastrowid
+
+    audit_event(
+        "set_vacation_dates",
+        "hr",
+        "hr_cutoff_novelties",
+        nov_id,
+        after={"employee_id": employee_id, "start_date": start_date, "end_date": end_date, "days": qty},
+    )
+    # Si la fecha fin ya pasó, reintegra de una vez al día siguiente
+    _sync_expired_vacations()
+    flash(f"Fechas de vacaciones de {emp['name']} guardadas ({start_date} → {end_date} · {int(qty)} días). Se reintegrará automáticamente el día siguiente al fin.", "success")
+    return redirect(data.get("next") or url_for("hr.cutoff_novelties"))
+
+
+@bp.post("/novedades-corte/reintegrar/<int:employee_id>")
+@login_required
+@roles_required("admin", "gerencia", "rrhh", "coordinador_operativo")
+def cutoff_reintegrate_employee(employee_id):
+    emp = fetch_one("SELECT id, first_name || ' ' || last_name AS name, status FROM employees WHERE id = %s AND deleted_at IS NULL", (employee_id,))
+    if emp is None:
+        return render_template("error.html", code=404, message="Colaborador no encontrado."), 404
+    execute("UPDATE employees SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = %s", (employee_id,))
+    audit_event("reintegrate_from_vacation", "hr", "employees", employee_id, before={"status": emp["status"]}, after={"status": "active"})
+    flash(f"{emp['name']} reintegrado a estado Activo.", "success")
+    return redirect(request.form.get("next") or url_for("hr.cutoff_novelties"))
+
+
 @bp.post("/novedades-corte/<int:novelty_id>/editar")
 @login_required
 @roles_required(*CUTOFF_CREATE_ROLES)
@@ -1627,7 +1925,7 @@ def cutoff_novelty_edit(novelty_id):
     try:
         d1 = date.fromisoformat(start_date)
         d2 = date.fromisoformat(end_date)
-        if row["novelty_type"] in {"vacaciones", "incapacidad"}:
+        if row["novelty_type"] in {"vacaciones", "incapacidad", "suspension"}:
             quantity = float((d2 - d1).days + 1)
         else:
             quantity = float(data.get("quantity") or row["quantity"] or 1)
@@ -1663,7 +1961,10 @@ def cutoff_novelty_edit(novelty_id):
 
 @bp.post("/novedades-corte/<int:novelty_id>/soporte")
 @login_required
-@roles_required(*CUTOFF_SUPPORT_UPLOAD_ROLES)
+@access_required(
+    roles=CUTOFF_SUPPORT_UPLOAD_ROLES,
+    functions=("hr.soportes",),
+)
 def cutoff_novelty_upload_support(novelty_id):
     import uuid
     from werkzeug.utils import secure_filename
@@ -1695,7 +1996,11 @@ def cutoff_novelty_upload_support(novelty_id):
 
 @bp.get("/soportes/<path:stored_name>")
 @login_required
-@roles_required(*CUTOFF_VIEW_ROLES)
+@access_required(
+    roles=CUTOFF_VIEW_ROLES,
+    permissions=("hr.validate_resignations", "hr.validate_vacations", "hr.validate_suspensions", "sst.validate_incapacities"),
+    functions=("hr.consolidado_corte",),
+)
 def download_support(stored_name):
     from flask import send_from_directory
     folder = Path(current_app.instance_path) / "support_documents"
@@ -1704,7 +2009,7 @@ def download_support(stored_name):
 
 @bp.post("/novedades-corte/<int:novelty_id>/estado")
 @login_required
-@roles_required(*CUTOFF_APPROVE_ROLES)
+@access_required(roles=CUTOFF_APPROVE_ROLES, permissions=("hr.validate_resignations", "hr.validate_vacations", "hr.validate_suspensions", "sst.validate_incapacities"))
 def cutoff_novelty_status(novelty_id):
     from .utils import has_permission
 
@@ -1726,12 +2031,22 @@ def cutoff_novelty_status(novelty_id):
     if ntype == "vacaciones" and not has_permission("hr.validate_vacations"):
         audit_event("validate_rejected", "security", "hr_cutoff_novelties", novelty_id, result="rejected", reason="Permiso hr.validate_vacations requerido")
         return render_template("error.html", code=403, message="No tienes permiso para aprobar vacaciones (requiere Gerencia o Coordinación)."), 403
+    if ntype in {"suspension", "reintegro"} and not has_permission("hr.validate_suspensions"):
+        audit_event("validate_rejected", "security", "hr_cutoff_novelties", novelty_id, result="rejected", reason="Permiso hr.validate_suspensions requerido")
+        return render_template("error.html", code=403, message="No tienes permiso para validar suspensiones o reintegros."), 403
 
-    # Regla estricta: vacaciones requiere carta o soporte cargado antes de aprobar
-    if ntype == "vacaciones" and new_status == "approved" and not row["support_stored_name"]:
-        flash("Para aprobar vacaciones primero debes subir la carta o soporte firmado.", "warning")
+    if new_status == row["status"]:
+        flash(f"La novedad ya está en estado '{CUTOFF_NOVELTY_STATUSES[new_status]}'.", "info")
         return redirect(request.form.get("next") or url_for("hr.cutoff_novelties"))
 
+    # Regla universal: TODO cambio de estatus (excepto reintegro) requiere documento soporte cargado antes de aprobar
+    if ntype in REQUIRED_STATUS_SUPPORT_LABELS and new_status == "approved" and not row["support_stored_name"]:
+        flash(f"Para validar y aplicar este cambio de estatus primero debes subir {REQUIRED_STATUS_SUPPORT_LABELS[ntype]}.", "warning")
+        return redirect(request.form.get("next") or url_for("hr.cutoff_novelties"))
+
+    today_iso = date.today().isoformat()
+    eff_start = (row["start_date"] or today_iso)[:10]
+    is_future = eff_start > today_iso
     approved_at = datetime.now(timezone.utc).isoformat(timespec="minutes") if new_status in {"approved", "applied"} else None
     approved_by = g.user["id"] if new_status in {"approved", "applied"} else None
     status_change_msg = None
@@ -1748,38 +2063,45 @@ def cutoff_novelty_status(novelty_id):
             (new_status, approved_by, approved_at, novelty_id),
         )
         emp_id = row["employee_id"]
-        if new_status == "approved":
+        if new_status in {"approved", "applied"}:
             if ntype == "renuncia":
-                exit_date = row["start_date"] or date.today().isoformat()
-                execute(
-                    "UPDATE employees SET status = 'inactive', contract_end_date = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
-                    (exit_date, emp_id),
-                )
-                execute("DELETE FROM crew_members WHERE employee_id = %s", (emp_id,))
-                execute("UPDATE users SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE employee_id = %s", (emp_id,))
-                audit_event("approve_resignation_offboarding", "hr", "employees", emp_id, after={"novelty_id": novelty_id, "status": "inactive", "contract_end_date": exit_date})
-                status_change_msg = "Renuncia/Retiro validado: colaborador inactivado, retirado de cuadrillas y acceso al ERP desactivado."
+                if not is_future:
+                    execute(
+                        "UPDATE employees SET status = 'inactive', contract_end_date = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+                        (eff_start, emp_id),
+                    )
+                    execute("DELETE FROM crew_members WHERE employee_id = %s", (emp_id,))
+                    execute("UPDATE users SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE employee_id = %s", (emp_id,))
+                    status_change_msg = "Renuncia/Retiro validado: colaborador inactivado, retirado de cuadrillas y acceso al ERP desactivado."
+                else:
+                    status_change_msg = f"Renuncia/Retiro aprobado con fecha efectiva {eff_start}."
+                audit_event("approve_resignation_offboarding", "hr", "employees", emp_id, after={"novelty_id": novelty_id, "status": "inactive", "contract_end_date": eff_start, "scheduled": is_future})
             elif ntype == "vacaciones":
-                execute(
-                    "UPDATE employees SET status = 'vacation', updated_at = CURRENT_TIMESTAMP WHERE id = %s",
-                    (emp_id,),
-                )
-                audit_event("approve_vacation_status", "hr", "employees", emp_id, after={"novelty_id": novelty_id, "status": "vacation", "requires_replacement": bool(row["requires_replacement"]), "replacement_employee_id": row["replacement_employee_id"]})
-                status_change_msg = "Vacaciones aprobadas con soporte: estatus del colaborador actualizado a 'En vacaciones'."
+                if not is_future:
+                    execute("UPDATE employees SET status = 'vacation', updated_at = CURRENT_TIMESTAMP WHERE id = %s", (emp_id,))
+                    status_change_msg = "Vacaciones aprobadas con soporte: estatus del colaborador actualizado a 'En vacaciones'."
+                else:
+                    status_change_msg = f"Vacaciones aprobadas: el colaborador pasará automáticamente a 'En vacaciones' el {eff_start}."
+                audit_event("approve_vacation_status", "hr", "employees", emp_id, after={"novelty_id": novelty_id, "status": "vacation", "scheduled": is_future, "requires_replacement": bool(row["requires_replacement"]), "replacement_employee_id": row["replacement_employee_id"]})
             elif ntype == "incapacidad":
-                execute(
-                    "UPDATE employees SET status = 'incapacitated', updated_at = CURRENT_TIMESTAMP WHERE id = %s",
-                    (emp_id,),
-                )
-                audit_event("approve_incapacity_status", "sst", "employees", emp_id, after={"novelty_id": novelty_id, "status": "incapacitated"})
-                status_change_msg = "Incapacidad validada: estatus del colaborador actualizado a 'Incapacitado'."
-            elif ntype == "ingreso":
-                execute(
-                    "UPDATE employees SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = %s",
-                    (emp_id,),
-                )
-                audit_event("approve_hire_status", "hr", "employees", emp_id, after={"novelty_id": novelty_id, "status": "active"})
-                status_change_msg = "Ingreso validado: estatus del colaborador confirmado como 'Activo'."
+                if not is_future:
+                    execute("UPDATE employees SET status = 'incapacitated', updated_at = CURRENT_TIMESTAMP WHERE id = %s", (emp_id,))
+                    status_change_msg = "Incapacidad validada con soporte: estatus del colaborador actualizado a 'Incapacitado'."
+                else:
+                    status_change_msg = f"Incapacidad aprobada con vigencia desde {eff_start}."
+                audit_event("approve_incapacity_status", "sst", "employees", emp_id, after={"novelty_id": novelty_id, "status": "incapacitated", "scheduled": is_future})
+            elif ntype == "suspension":
+                if not is_future:
+                    execute("UPDATE employees SET status = 'suspended', updated_at = CURRENT_TIMESTAMP WHERE id = %s", (emp_id,))
+                    status_change_msg = "Suspensión validada con soporte: estatus del colaborador actualizado a 'Suspendido'."
+                else:
+                    status_change_msg = f"Suspensión aprobada: se activará automáticamente el {eff_start}."
+                audit_event("approve_suspension_status", "hr", "employees", emp_id, after={"novelty_id": novelty_id, "status": "suspended", "start_date": row["start_date"], "end_date": row["end_date"], "scheduled": is_future})
+            elif ntype in {"ingreso", "reintegro"}:
+                execute("UPDATE employees SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = %s", (emp_id,))
+                execute("UPDATE users SET is_active = 1, updated_at = CURRENT_TIMESTAMP WHERE employee_id = %s", (emp_id,))
+                audit_event("approve_active_status", "hr", "employees", emp_id, after={"novelty_id": novelty_id, "novelty_type": ntype, "status": "active"})
+                status_change_msg = "Reintegro / ingreso aplicado: estatus del colaborador actualizado a 'Activo'."
 
     audit_event("change_status", "hr", "hr_cutoff_novelties", novelty_id, before={"status": row["status"]}, after={"status": new_status})
     flash(status_change_msg or f"Novedad marcada como '{CUTOFF_NOVELTY_STATUSES[new_status]}'.", "success")
@@ -1791,7 +2113,11 @@ def cutoff_novelty_status(novelty_id):
 
 @bp.get("/novedades-corte/exportar.csv")
 @login_required
-@roles_required(*CUTOFF_VIEW_ROLES)
+@access_required(
+    roles=CUTOFF_VIEW_ROLES,
+    permissions=("hr.validate_resignations", "hr.validate_vacations", "hr.validate_suspensions", "sst.validate_incapacities"),
+    functions=("hr.consolidado_corte",),
+)
 def cutoff_novelties_export_csv():
     start_date, end_date, selected_period = _resolve_cutoff_window(request.args)
     _, employee_summary, _, _ = _collect_cutoff_consolidation(
@@ -1824,16 +2150,21 @@ def cutoff_novelties_export_csv():
             "Sí" if row["renuncia"] else "No",
             round(row["total_amount"], 2),
         ])
+    cor_code = f"JDC-NOM-COR-{start_date.replace('-', '')}"
     return Response(
         out.getvalue(),
         mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f"attachment; filename=consolidado_novedades_{start_date}_{end_date}.csv"},
+        headers={"Content-Disposition": f"attachment; filename={cor_code}_{end_date.replace('-', '')}.csv"},
     )
 
 
 @bp.get("/novedades-corte/reporte.pdf")
 @login_required
-@roles_required(*CUTOFF_VIEW_ROLES)
+@access_required(
+    roles=CUTOFF_VIEW_ROLES,
+    permissions=("hr.validate_resignations", "hr.validate_vacations", "hr.validate_suspensions", "sst.validate_incapacities"),
+    functions=("hr.consolidado_corte",),
+)
 def cutoff_novelties_pdf():
     from reportlab.platypus import Paragraph, Spacer
     from .pdf_theme import (
@@ -1983,17 +2314,18 @@ def cutoff_novelties_pdf():
         )
     )
 
+    cor_code = f"JDC-NOM-COR-{start_date.replace('-', '')}"
     pdf_buf = render_corporate_pdf(
         story,
-        doc_code=f"NOV-CORTE-{start_date.replace('-', '')}",
+        doc_code=cor_code,
         doc_category="CONSOLIDADO DE NOVEDADES",
-        title=f"Consolidado de Novedades {start_date} a {end_date}",
+        title=f"{cor_code} · Consolidado de Novedades {start_date} a {end_date}",
         issued_by=g.user["full_name"] if g.get("user") else None,
     )
     return Response(
         pdf_buf.getvalue(),
         mimetype="application/pdf",
-        headers={"Content-Disposition": f"inline; filename=consolidado_novedades_{start_date}_{end_date}.pdf"},
+        headers={"Content-Disposition": f"inline; filename={cor_code}_{end_date.replace('-', '')}.pdf"},
     )
 
 

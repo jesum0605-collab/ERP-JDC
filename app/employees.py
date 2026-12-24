@@ -4,7 +4,7 @@ from flask import Blueprint, current_app, flash, g, jsonify, redirect, render_te
 from werkzeug.utils import secure_filename
 
 from .db import IntegrityError, execute, fetch_all, fetch_one, transaction
-from .utils import audit_event, delete_confirmation, login_required, roles_required, soft_delete_entity
+from .utils import access_required, audit_event, delete_confirmation, has_permission, login_required, roles_required, soft_delete_entity
 
 bp = Blueprint("employees", __name__, url_prefix="/rrhh")
 
@@ -26,7 +26,7 @@ def can_manage_people():
 
 
 def can_delete_people():
-    return bool(_user_role_set() & DELETE_ROLES)
+    return bool(_user_role_set() & DELETE_ROLES) or has_permission("entities.delete")
 
 
 def can_view_salary():
@@ -60,6 +60,9 @@ def reference_id(catalog, value):
 @bp.get("/empleados")
 @login_required
 def employee_list():
+    from .hr import _sync_expired_vacations
+    from .utils import has_permission
+    _sync_expired_vacations()
     if not can_view_all_people():
         return redirect(url_for("employees.my_profile"))
     search = request.args.get("q", "").strip()
@@ -79,12 +82,45 @@ def employee_list():
         query += " AND (e.identification_number ILIKE %s OR e.first_name ILIKE %s OR e.last_name ILIKE %s)"
         args = [like, like, like]
     query += " ORDER BY e.first_name, e.last_name"
-    employees = fetch_all(
-        query, args,
-    )
+    employees = fetch_all(query, args)
+
+    pending_status_changes = [
+        dict(r)
+        for r in fetch_all(
+            """
+            SELECT cn.id, 'cutoff' AS origin, cn.novelty_type, cn.start_date, cn.end_date, cn.quantity,
+                   cn.notes, cn.support_document_name, cn.support_stored_name,
+                   e.id AS employee_id, e.identification_number,
+                   e.first_name || ' ' || e.last_name AS employee_name, e.status AS current_status
+            FROM hr_cutoff_novelties cn
+            JOIN employees e ON e.id = cn.employee_id AND e.deleted_at IS NULL
+            WHERE cn.novelty_type IN ('vacaciones', 'incapacidad', 'suspension', 'renuncia', 'reintegro')
+              AND cn.status = 'pending'
+            ORDER BY cn.created_at DESC, cn.id DESC LIMIT 40
+            """
+        )
+    ] + [
+        dict(r)
+        for r in fetch_all(
+            """
+            SELECT ar.id, 'attendance' AS origin, 'incapacidad' AS novelty_type,
+                   ar.attendance_date AS start_date, ar.attendance_date AS end_date, 1.0 AS quantity,
+                   ar.notes, ar.support_document_name, ar.support_stored_name,
+                   e.id AS employee_id, e.identification_number,
+                   e.first_name || ' ' || e.last_name AS employee_name, e.status AS current_status
+            FROM attendance_records ar
+            JOIN employees e ON e.id = ar.employee_id AND e.deleted_at IS NULL
+            WHERE ar.status = 'incapacity' AND ar.validation_status = 'pending'
+            ORDER BY ar.attendance_date DESC LIMIT 20
+            """
+        )
+    ]
+
     return render_template(
         "employees/list.html",
         employees=employees,
+        pending_status_changes=pending_status_changes,
+        today_iso=date.today().isoformat() if "date" in globals() else __import__("datetime").date.today().isoformat(),
         search=search,
         mode="employees",
         can_manage=can_manage_people(),
@@ -92,28 +128,99 @@ def employee_list():
         can_manage_crews=can_manage_crews(),
         can_view_all=can_view_all_people(),
         can_view_crews=can_view_crews(),
+        can_request_status=bool(_user_role_set() & {"admin", "gerencia", "rrhh", "asistente_administrativa", "coordinador_operativo", "sst", "supervisor_sst"}),
+        can_validate_vacation=has_permission("hr.validate_vacations"),
+        can_validate_suspension=has_permission("hr.validate_suspensions"),
+        can_validate_resignation=has_permission("hr.validate_resignations"),
+        can_validate_incapacity=has_permission("sst.validate_incapacities"),
     )
 
 
 @bp.post("/empleados/<int:employee_id>/estado")
 @login_required
-@roles_required("admin", "gerencia", "rrhh", "asistente_administrativa")
+@roles_required("admin", "gerencia", "rrhh", "asistente_administrativa", "coordinador_operativo", "sst", "supervisor_sst")
 def employee_status_update(employee_id):
-    allowed = {"active", "inactive", "suspended", "incapacitated", "vacation"}
-    new_status = request.form.get("status", "").strip().lower()
-    employee = fetch_one("SELECT id, status FROM employees WHERE id=%s AND deleted_at IS NULL", (employee_id,))
+    from datetime import date
+    import uuid
+
+    status_to_novelty = {
+        "vacation": ("vacaciones", "En vacaciones", "días"),
+        "incapacitated": ("incapacidad", "Incapacitado", "días"),
+        "suspended": ("suspension", "Suspendido", "días"),
+        "inactive": ("renuncia", "Inactivo / Retiro", "registro"),
+        "active": ("reintegro", "Activo / Reintegro", "registro"),
+    }
+    new_status = (request.form.get("status") or "").strip().lower()
+    employee = fetch_one("SELECT id, first_name, last_name, status FROM employees WHERE id=%s AND deleted_at IS NULL", (employee_id,))
     if employee is None:
         flash("Colaborador no encontrado.", "danger")
-    elif new_status not in allowed:
+        return redirect(url_for("employees.employee_list"))
+    if new_status not in status_to_novelty:
         flash("Estado laboral no válido.", "danger")
-    else:
-        execute("UPDATE users SET is_active=0, updated_at=CURRENT_TIMESTAMP WHERE employee_id=%s", (employee_id,)) if new_status == "inactive" else None
-        execute("UPDATE employees SET status=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s", (new_status, employee_id))
-        audit_event("change_status", "rrhh", "employees", employee_id, before={"status": employee["status"]}, after={"status": new_status})
-        if new_status == "vacation":
-            flash("Estatus actualizado a 'En vacaciones'. Registra las fechas de inicio/fin, reemplazo y carta soporte en Novedades por corte.", "info")
-        else:
-            flash("Estado del colaborador actualizado.", "success")
+        return redirect(url_for("employees.employee_list"))
+    if new_status == employee["status"]:
+        flash("El colaborador ya se encuentra en ese estatus.", "info")
+        return redirect(url_for("employees.employee_list"))
+
+    file_obj = request.files.get("support_file")
+    has_file = bool(file_obj and file_obj.filename)
+    if new_status != "active" and not has_file:
+        flash("Todo cambio de estatus debe ir acompañado de su documento soporte (PDF o imagen) y pasar por validación.", "warning")
+        return redirect(url_for("employees.employee_list"))
+
+    original_name = None
+    stored_name = None
+    if has_file:
+        original_name = secure_filename(file_obj.filename)
+        ext = Path(original_name).suffix.lower()
+        if ext not in {".pdf", ".png", ".jpg", ".jpeg", ".webp"}:
+            flash("El documento soporte debe estar en formato PDF, PNG o JPG.", "danger")
+            return redirect(url_for("employees.employee_list"))
+
+    novelty_type, status_label, unit = status_to_novelty[new_status]
+    start_date = (request.form.get("start_date") or "").strip() or date.today().isoformat()
+    end_date = (request.form.get("end_date") or "").strip() or start_date
+    if end_date < start_date:
+        end_date = start_date
+    try:
+        d1 = date.fromisoformat(start_date)
+        d2 = date.fromisoformat(end_date)
+        qty = float((d2 - d1).days + 1) if unit == "días" else 1.0
+    except ValueError:
+        flash("Verifica las fechas indicadas para el cambio de estatus.", "danger")
+        return redirect(url_for("employees.employee_list"))
+
+    if has_file:
+        folder = Path(current_app.instance_path) / "support_documents"
+        folder.mkdir(parents=True, exist_ok=True)
+        stored_name = f"status_{employee_id}_{uuid.uuid4().hex[:10]}{ext}"
+        file_obj.save(folder / stored_name)
+    notes = (request.form.get("notes") or "").strip() or f"Solicitud de cambio a '{status_label}' desde directorio de personal"
+
+    nov_id = execute(
+        """
+        INSERT INTO hr_cutoff_novelties
+            (employee_id, novelty_type, start_date, end_date, quantity, unit, amount,
+             status, notes, support_document_name, support_stored_name, created_by_user_id)
+        VALUES (%s, %s, %s, %s, %s, %s, 0, 'pending', %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (employee_id, novelty_type, start_date, end_date, qty, unit, notes, original_name, stored_name, g.user["id"]),
+    ).lastrowid
+    audit_event(
+        "request_status_change",
+        "rrhh",
+        "hr_cutoff_novelties",
+        nov_id,
+        before={"employee_status": employee["status"]},
+        after={"requested_status": new_status, "novelty_type": novelty_type, "support_file": original_name},
+    )
+    flash(
+        f"Solicitud de cambio a '{status_label}' registrada"
+        + (f" con soporte '{original_name}'." if original_name else ".")
+        + " Pendiente de validación.",
+        "success",
+    )
     return redirect(url_for("employees.employee_list"))
 
 
@@ -177,6 +284,8 @@ def employee_edit(employee_id):
         return render_template("error.html", code=404, message="Empleado no encontrado."), 404
     if request.method == "POST":
         data = request.form
+        requested_status = (data.get("status") or employee["status"]).strip()
+        preserved_status = employee["status"]
         try:
             with transaction():
                 execute(
@@ -203,13 +312,16 @@ def employee_edit(employee_id):
                     data.get("emergency_contact_relationship", "").strip() or None, data.get("education_level", "").strip() or None,
                     data.get("marital_status", "").strip() or None,
                     data.get("sex") if data.get("sex") in {"M", "F"} else None,
-                    data.get("status", "active"),
+                    preserved_status,
                     data.get("notes", "").strip() or None, employee_id,
                     ),
                 )
-                audit_event("update", "rrhh", "employees", employee_id, after={"position": data.get("position"), "status": data.get("status"), "base_salary": data.get("base_salary"), "eps": data.get("eps"), "arl": data.get("arl"), "pension_fund": data.get("pension_fund"), "bank": data.get("bank_name")})
+                audit_event("update", "rrhh", "employees", employee_id, after={"position": data.get("position"), "status": preserved_status, "base_salary": data.get("base_salary"), "eps": data.get("eps"), "arl": data.get("arl"), "pension_fund": data.get("pension_fund"), "bank": data.get("bank_name")})
                 execute("UPDATE users SET employee_id=%s, username=%s WHERE employee_id=%s OR username=%s", (employee_id, data["identification_number"].strip(), employee_id, employee["identification_number"]))
-            flash("Empleado actualizado.", "success")
+            if requested_status != preserved_status:
+                flash("Ficha actualizada. Recuerda que todo cambio de estatus laboral debe solicitarse con documento soporte para validación.", "info")
+            else:
+                flash("Empleado actualizado.", "success")
             return redirect(url_for("employees.employee_list"))
         except IntegrityError:
             flash("La identificación ya existe o los datos no son válidos.", "danger")
@@ -250,10 +362,13 @@ def employee_profile(employee_id):
         if show_salary
         else []
     )
+    from .utils import get_employee_functions
+    assigned_functions = get_employee_functions(employee["id"])
     return render_template(
         "employees/profile.html",
         employee=employee,
         documents=documents,
+        assigned_functions=assigned_functions,
         can_manage=can_manage_people(),
         can_view_all=can_view_all_people(),
         can_view_salary=show_salary,
@@ -342,7 +457,7 @@ def employee_photo(employee_id):
 
 @bp.post("/empleados/<int:employee_id>/eliminar")
 @login_required
-@roles_required("admin", "gerencia")
+@access_required(roles=("admin", "gerencia"), permissions=("entities.delete",))
 def employee_delete(employee_id):
     if not delete_confirmation(request):
         flash("Debes confirmar la eliminación.", "warning")
@@ -436,7 +551,7 @@ def contractor_edit(contractor_id):
 
 @bp.post("/contratistas/<int:contractor_id>/eliminar")
 @login_required
-@roles_required("admin", "gerencia")
+@access_required(roles=("admin", "gerencia"), permissions=("entities.delete",))
 def contractor_delete(contractor_id):
     if delete_confirmation(request) and soft_delete_entity("contractors", contractor_id):
         flash("Contratista eliminado de forma lógica.", "success")

@@ -9,7 +9,7 @@ from flask.json.provider import DefaultJSONProvider
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .db import init_app, init_db, is_postgres_uri, normalize_db_uri
-from .utils import audit_event, csrf_token, has_permission, validate_csrf
+from .utils import audit_event, csrf_token, has_function, has_permission, validate_csrf
 
 
 class ErpJSONProvider(DefaultJSONProvider):
@@ -157,6 +157,7 @@ def create_app(test_config=None):
             "primary_role_label": primary_label,
             "has_role": has_role,
             "has_permission": has_permission,
+            "has_function": has_function,
             "unread_notifications_count": get_unread_notifications_count() if g.get("user") else 0,
         }
 

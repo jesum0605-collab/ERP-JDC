@@ -8,13 +8,25 @@
     <p class="font-body text-body-md text-on-surface-muted">Consulta tu información laboral, cuadrilla activa y frente de obra asignado.</p>
   </div>
   <div class="flex flex-wrap items-center gap-2.5">
+    <a href="{{ url_for('sst.incident_create') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
+      <span class="material-symbols-outlined text-[18px] text-warning" aria-hidden="true">report_problem</span>
+      <span class="font-label text-label-md">Reportar novedad</span>
+    </a>
     <a href="{{ url_for('attendance.my_attendance') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
       <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">event_available</span>
       <span class="font-label text-label-md">Mi asistencia</span>
     </a>
+    <form method="post" action="{{ url_for('documents.my_labor_certificate') }}" target="_blank" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="include_salary" value="1">
+      <button type="submit" class="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
+        <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">description</span>
+        <span class="font-label text-label-md">Certificado laboral</span>
+      </button>
+    </form>
     <a href="{{ url_for('employees.my_profile') }}" class="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">account_circle</span>
-      <span class="font-label text-label-lg">Ver mi perfil y volantes</span>
+      <span class="font-label text-label-lg">Mi perfil y volantes</span>
     </a>
   </div>
 </section>

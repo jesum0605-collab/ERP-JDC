@@ -1,63 +1,93 @@
 {% extends 'base.html' %}
 {% block title %}Plan de cuentas{% endblock %}
 {% block content %}
-<div class="page-heading">
-  <div>
-    <span class="eyebrow">Contabilidad</span>
-    <h1 class="h2 mb-1">Plan de cuentas (PUC)</h1>
-    <p class="text-muted mb-0">Cuentas contables habilitadas para causación automática y asientos manuales.</p>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTABILIDAD · PUC</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">Plan de cuentas</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Cuentas habilitadas para causación automática, lectura de facturas y comprobantes manuales.</p>
   </div>
-  <a class="btn btn-outline-secondary" href="{{ url_for('accounting.index') }}">Volver a comprobantes</a>
-</div>
+  <a href="{{ url_for('accounting.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver a comprobantes</span>
+  </a>
+</section>
 
-{% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
-<div class="card border-0 shadow-sm mb-4">
-  <div class="card-header bg-white"><h2 class="h5 mb-0">Agregar cuenta contable</h2></div>
-  <div class="card-body">
-    <form method="post" action="{{ url_for('accounting.account_create') }}" class="row g-2 align-items-end">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="col-12 col-md-3">
-        <label class="form-label">Código PUC</label>
-        <input class="form-control" name="code" placeholder="Ej. 510595" required>
-      </div>
-      <div class="col-12 col-md-5">
-        <label class="form-label">Nombre de la cuenta</label>
-        <input class="form-control" name="name" placeholder="Ej. Otros gastos de personal" required>
-      </div>
-      <div class="col-12 col-md-2">
-        <label class="form-label">Naturaleza / Tipo</label>
-        <select class="form-select" name="account_type">
-          <option value="asset">Activo</option>
-          <option value="liability">Pasivo</option>
-          <option value="equity">Patrimonio</option>
-          <option value="income">Ingresos</option>
-          <option value="expense" selected>Gastos</option>
-          <option value="cost">Costos</option>
-        </select>
-      </div>
-      <div class="col-12 col-md-2">
-        <button class="btn btn-primary w-100">Guardar</button>
-      </div>
-    </form>
-  </div>
-</div>
+{% if has_role('admin', 'gerencia', 'contabilidad') or has_permission('accounting.create') %}
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5">
+  <h2 class="font-headline text-title-md text-on-surface mb-3">Agregar cuenta contable</h2>
+  <form method="post" action="{{ url_for('accounting.account_create') }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="md:col-span-3 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Código PUC *</label>
+      <input name="code" placeholder="Ej. 510595" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+    </div>
+    <div class="md:col-span-5 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Nombre de la cuenta *</label>
+      <input name="name" placeholder="Ej. Otros gastos de personal" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+    </div>
+    <div class="md:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Naturaleza</label>
+      <select name="account_type" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+        <option value="asset">Activo</option>
+        <option value="liability">Pasivo</option>
+        <option value="equity">Patrimonio</option>
+        <option value="income">Ingreso</option>
+        <option value="expense" selected>Gasto</option>
+        <option value="cost">Costo</option>
+      </select>
+    </div>
+    <div class="md:col-span-2">
+      <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">
+        <span class="material-symbols-outlined text-[17px]" aria-hidden="true">add</span>
+        <span>Guardar</span>
+      </button>
+    </div>
+  </form>
+</section>
 {% endif %}
 
-<div class="card border-0 shadow-sm">
-  <div class="table-responsive">
-    <table class="table align-middle mb-0">
-      <thead><tr><th>Código</th><th>Nombre</th><th>Tipo</th><th>Estado</th></tr></thead>
-      <tbody>
-        {% for acc in accounts %}
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-2">
+    <span class="font-label text-label-md text-on-surface-muted">{{ accounts|length }} cuentas registradas</span>
+    <input id="acc-search" type="search" placeholder="Filtrar código o nombre..." class="w-56 rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
         <tr>
-          <td><code>{{ acc.code }}</code></td>
-          <td>{{ acc.name }}</td>
-          <td>{{ acc.account_type }}</td>
-          <td><span class="badge text-bg-{{ 'success' if acc.is_active else 'secondary' }}">{{ 'Activa' if acc.is_active else 'Inactiva' }}</span></td>
+          <th class="px-5 py-3 font-label text-label-sm text-on-surface-muted">CÓDIGO</th>
+          <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">NOMBRE</th>
+          <th class="px-4 py-3 font-label text-label-sm text-on-surface-muted">NATURALEZA</th>
+          <th class="px-5 py-3 font-label text-label-sm text-on-surface-muted">ESTADO</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% set type_labels = {'asset':'Activo','liability':'Pasivo','equity':'Patrimonio','income':'Ingreso','expense':'Gasto','cost':'Costo'} %}
+        {% for acc in accounts %}
+        <tr class="acc-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}" data-search="{{ (acc.code ~ ' ' ~ acc.name)|lower }}">
+          <td class="px-5 py-3 font-mono text-mono-sm font-semibold text-primary">{{ acc.code }}</td>
+          <td class="px-4 py-3 font-body text-body-sm text-on-surface">{{ acc.name }}</td>
+          <td class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle font-label text-label-sm text-on-surface-muted">{{ type_labels.get(acc.account_type, acc.account_type) }}</span></td>
+          <td class="px-5 py-3">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full font-label text-label-sm {{ 'bg-success-container text-on-success-container' if acc.is_active else 'bg-surface-subtle text-on-surface-muted' }}">
+              {{ 'Activa' if acc.is_active else 'Inactiva' }}
+            </span>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('acc-search')?.addEventListener('input', function () {
+  const q = (this.value || '').trim().toLowerCase();
+  document.querySelectorAll('.acc-row').forEach(tr => {
+    tr.classList.toggle('hidden', Boolean(q && !(tr.dataset.search || '').includes(q)));
+  });
+});
+</script>
 {% endblock %}

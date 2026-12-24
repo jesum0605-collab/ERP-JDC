@@ -18,8 +18,8 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
       <div class="md:col-span-4 flex flex-col gap-1.5">
-        <label for="eq_code" class="font-label text-label-md text-on-surface">Código interno / Placa *</label>
-        <input id="eq_code" name="asset_code" value="{{ equipment.asset_code if equipment else '' }}" required placeholder="GUA-01 / KLM-456"
+        <label for="eq_code" class="font-label text-label-md text-on-surface">Código interno / Placa</label>
+        <input id="eq_code" name="asset_code" value="{{ equipment.asset_code if equipment else (suggested_code|default('')) }}" placeholder="JDC-EQP-GUA-001 / KLM-456"
                class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
       </div>
       <div class="md:col-span-8 flex flex-col gap-1.5">

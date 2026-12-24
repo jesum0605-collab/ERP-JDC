@@ -1,165 +1,102 @@
 {% extends 'base.html' %}
 {% block title %}Control de asistencia{% endblock %}
 {% block content %}
-<section class="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-  <div class="flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-primary">OPERACIÓN Y TALENTO HUMANO</span>
+<!-- Encabezado compacto -->
+<section class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+  <div class="flex flex-col gap-0.5">
+    <span class="font-label text-label-sm uppercase text-primary">ASISTENCIA DIARIA</span>
     <h1 class="font-headline text-headline-lg text-on-surface text-balance">Control de asistencia</h1>
-    <p class="font-body text-body-md text-on-surface-muted">
-      {% if supervisor_scoped %}
-      Registro diario de asistencia, inasistencias, justificaciones e incapacidades de tus cuadrillas asignadas.
-      {% elif can_mark %}
-      Toma de asistencia diaria, seguimiento de novedades y alertas operativas.
-      {% else %}
-      Consulta consolidada de asistencia, ausentismo e incapacidades para control y nómina.
-      {% endif %}
-    </p>
   </div>
 
-  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+  <div class="flex flex-wrap items-center gap-2 shrink-0">
     {% if can_mark %}
-    <a href="{{ url_for('attendance.schedules_list') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
-      <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">schedule</span>
-      <span class="font-label text-label-md">Horarios y tolerancia</span>
+    <a href="{{ url_for('attendance.schedules_list') }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[17px] text-primary" aria-hidden="true">schedule</span>
+      <span class="font-label text-label-md">Horarios</span>
     </a>
     {% endif %}
     {% if can_manage_crews %}
-    <a href="{{ url_for('employees.crew_list') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
-      <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">groups</span>
-      <span class="font-label text-label-md">Asignar cuadrillas</span>
+    <a href="{{ url_for('employees.crew_list') }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[17px] text-primary" aria-hidden="true">groups</span>
+      <span class="font-label text-label-md">Cuadrillas</span>
     </a>
     {% endif %}
     {% if can_export %}
-    <a href="{{ url_for('attendance.export_csv', hasta=target_date) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors duration-state-change">
-      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
-      <span class="font-label text-label-md">Exportar CSV (30 días)</span>
+    <a href="{{ url_for('hr.cutoff_novelties') }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+      <span class="material-symbols-outlined text-[17px] text-primary" aria-hidden="true">summarize</span>
+      <span class="font-label text-label-md">Novedades</span>
+    </a>
+    <a href="{{ url_for('attendance.export_csv', hasta=target_date) }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors">
+      <span class="material-symbols-outlined text-[17px]" aria-hidden="true">download</span>
+      <span class="font-label text-label-md">CSV (30 días)</span>
     </a>
     {% endif %}
-    {% if can_mark %}
-    <button id="mark-all-present-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors duration-state-change">
-      <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">done_all</span>
-      <span class="font-label text-label-md">Marcar todos como Asistió</span>
-    </button>
-    {% endif %}
   </div>
 </section>
 
-<!-- Tarjetas KPI del día -->
-<section aria-label="Resumen de asistencia del día" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 items-stretch">
-  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">ASISTIERON</span>
-    <span class="font-kpi text-kpi-value text-success tabular-nums">{{ summary.present }}</span>
-  </article>
-  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">LLEGADA TARDE</span>
-    <span class="font-kpi text-kpi-value text-warning tabular-nums">{{ summary.late }}</span>
-  </article>
-  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">INASISTENCIA</span>
-    <span class="font-kpi text-kpi-value text-error tabular-nums">{{ summary.absent }}</span>
-  </article>
-  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">JUSTIFICADA / PERM.</span>
-    <span class="font-kpi text-kpi-value text-info tabular-nums">{{ summary.justified + summary.permission }}</span>
-  </article>
-  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">INCAPACIDAD</span>
-    <span class="font-kpi text-kpi-value text-warning tabular-nums">{{ summary.incapacity }}</span>
-  </article>
-  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">SIN MARCAR</span>
-    <span class="font-kpi text-kpi-value text-on-surface-muted tabular-nums">{{ summary.unmarked }}</span>
-  </article>
-</section>
-
-<!-- Panel de Alertas (Coordinador Operativo, RRHH, Gerencia, SST) -->
-{% if can_see_alerts and alerts %}
-<section aria-label="Alertas de asistencia" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-  <div class="px-5 py-3.5 border-b border-outline-subtle flex items-center justify-between gap-3">
-    <div class="flex items-center gap-2">
-      <span class="material-symbols-outlined text-[20px] text-warning" aria-hidden="true">notifications_active</span>
-      <h2 class="font-headline text-headline-md text-on-surface">Alertas de asistencia y novedades</h2>
-    </div>
-    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">{{ alerts|length }} alerta{{ '' if alerts|length == 1 else 's' }}</span>
+<!-- Resumen rápido en una sola franja compacta -->
+<section aria-label="Resumen de asistencia del día" class="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+  <div class="bg-surface border border-outline-subtle rounded-lg px-3.5 py-2.5 flex items-baseline justify-between gap-2">
+    <span class="font-label text-[11px] uppercase text-on-surface-subtle-text">Asistieron</span>
+    <span class="font-headline text-title-md text-success tabular-nums">{{ summary.present }}</span>
   </div>
-  <div class="p-4 flex flex-col gap-2.5">
-    {% for alert in alerts %}
-    <div class="px-4 py-3 rounded-lg border flex items-start gap-3 {{ 'border-error/25 bg-error-container text-on-error-container' if alert.severity == 'critical' else 'border-warning/25 bg-warning-container text-on-warning-container' if alert.severity == 'warning' else 'border-info/25 bg-info-container text-on-info-container' }}">
-      <span class="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">{{ 'error' if alert.severity == 'critical' else 'warning' if alert.severity == 'warning' else 'info' }}</span>
-      <div class="flex flex-col gap-0.5">
-        <span class="font-label text-label-lg">{{ alert.title }}</span>
-        <span class="font-body text-body-sm opacity-90">{{ alert.detail }}</span>
-      </div>
-    </div>
-    {% endfor %}
+  <div class="bg-surface border border-outline-subtle rounded-lg px-3.5 py-2.5 flex items-baseline justify-between gap-2">
+    <span class="font-label text-[11px] uppercase text-on-surface-subtle-text">Tarde</span>
+    <span class="font-headline text-title-md text-warning tabular-nums">{{ summary.late }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg px-3.5 py-2.5 flex items-baseline justify-between gap-2">
+    <span class="font-label text-[11px] uppercase text-on-surface-subtle-text">Falta</span>
+    <span class="font-headline text-title-md text-error tabular-nums">{{ summary.absent }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg px-3.5 py-2.5 flex items-baseline justify-between gap-2">
+    <span class="font-label text-[11px] uppercase text-on-surface-subtle-text">Justif./Perm.</span>
+    <span class="font-headline text-title-md text-info tabular-nums">{{ summary.justified + summary.permission }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg px-3.5 py-2.5 flex items-baseline justify-between gap-2">
+    <span class="font-label text-[11px] uppercase text-on-surface-subtle-text">Incap.</span>
+    <span class="font-headline text-title-md text-warning tabular-nums">{{ summary.incapacity }}</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg px-3.5 py-2.5 flex items-baseline justify-between gap-2">
+    <span class="font-label text-[11px] uppercase text-on-surface-subtle-text">Sin marcar</span>
+    <span class="font-headline text-title-md text-on-surface-muted tabular-nums">{{ summary.unmarked }}</span>
   </div>
 </section>
-{% endif %}
 
-<!-- Cobertura por proyecto, supervisor y cuadrilla (Coordinador / Gerencia / RR.HH.) -->
-{% if not supervisor_scoped and (crew_coverage or unassigned_active_count) %}
-<section aria-label="Cobertura por cuadrilla y supervisor" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-  <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-2">
-      <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">assignment_ind</span>
-      <h2 class="font-headline text-headline-md text-on-surface">Cobertura por proyecto, supervisor y cuadrilla</h2>
-    </div>
-    {% if unassigned_active_count %}
-    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
-      <span class="material-symbols-outlined text-[15px]" aria-hidden="true">person_alert</span>
-      <span>{{ unassigned_active_count }} colaborador{{ '' if unassigned_active_count == 1 else 'es' }} activo{{ '' if unassigned_active_count == 1 else 's' }} sin cuadrilla asignada</span>
-    </span>
-    {% endif %}
-  </div>
-  {% if crew_coverage %}
-  <div class="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-    {% for cov in crew_coverage %}
-    {% set done = cov.member_count > 0 and cov.marked_count >= cov.member_count %}
-    <a href="{{ url_for('attendance.index', fecha=target_date, cuadrilla=cov.id) }}" class="p-3.5 rounded-lg border {{ 'border-primary bg-primary-container/30' if selected_crew_id == cov.id|string else 'border-outline-subtle bg-surface-canvas hover:bg-surface-subtle' }} transition-colors flex flex-col gap-1.5">
+<!-- Barra de filtros compacta -->
+<section aria-label="Filtros de asistencia" class="bg-surface border border-outline-subtle rounded-lg p-3.5 shadow-xs">
+  <form id="attendance-filter-form" method="get" class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+    <div class="md:col-span-4 flex flex-col gap-1">
       <div class="flex items-center justify-between gap-2">
-        <span class="font-label text-label-lg text-on-surface truncate">{{ cov.crew_name }}</span>
-        <span class="inline-flex items-center px-2 py-0.5 rounded-full font-mono text-mono-sm tabular-nums {{ 'bg-success-container text-on-success-container' if done else 'bg-warning-container text-on-warning-container' }}">
-          {{ cov.marked_count }}/{{ cov.member_count }}
-        </span>
+        <label for="fecha" class="font-label text-label-sm text-on-surface-muted">Fecha</label>
+        <div class="inline-flex items-center gap-1">
+          <a href="{{ url_for('attendance.index', fecha=prev_date, proyecto=selected_project_id, cuadrilla=selected_crew_id, estado=selected_status) }}" data-att-nav class="px-1.5 py-0.5 rounded border border-outline-subtle bg-surface-canvas hover:bg-surface-subtle font-label text-[11px] text-on-surface-muted">← Ayer</a>
+          <a href="{{ url_for('attendance.index', fecha=today_iso, proyecto=selected_project_id, cuadrilla=selected_crew_id, estado=selected_status) }}" data-att-nav class="px-1.5 py-0.5 rounded border {{ 'border-primary bg-primary-container text-on-primary-container' if target_date == today_iso else 'border-outline-subtle bg-surface-canvas text-on-surface-muted hover:bg-surface-subtle' }} font-label text-[11px]">Hoy</a>
+          <a href="{{ url_for('attendance.index', fecha=next_date, proyecto=selected_project_id, cuadrilla=selected_crew_id, estado=selected_status) }}" data-att-nav class="px-1.5 py-0.5 rounded border border-outline-subtle bg-surface-canvas hover:bg-surface-subtle font-label text-[11px] text-on-surface-muted">Mañana →</a>
+        </div>
       </div>
-      <div class="font-body text-body-sm text-on-surface-muted truncate">
-        Proyecto: <strong class="text-on-surface">{{ cov.project_code }}</strong> · Supervisor: {{ cov.supervisor_name }}
-      </div>
-    </a>
-    {% endfor %}
-  </div>
-  {% endif %}
-</section>
-{% endif %}
-
-<!-- Barra de filtros -->
-<section aria-label="Filtros de asistencia" class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
-  <form method="get" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-    <div class="md:col-span-2 flex flex-col gap-1">
-      <label for="fecha" class="font-label text-label-md text-on-surface">Fecha</label>
-      <input id="fecha" name="fecha" type="date" value="{{ target_date }}" onchange="this.form.submit()" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      <input id="fecha" name="fecha" type="date" value="{{ target_date }}" data-att-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono text-on-surface focus:border-primary focus:outline-none">
     </div>
     <div class="md:col-span-3 flex flex-col gap-1">
-      <label for="proyecto" class="font-label text-label-md text-on-surface">Proyecto</label>
-      <select id="proyecto" name="proyecto" data-no-filter onchange="this.form.submit()" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
-        <option value="">Todos los proyectos</option>
+      <label for="proyecto" class="font-label text-label-sm text-on-surface-muted">Proyecto</label>
+      <select id="proyecto" name="proyecto" data-no-filter data-att-filter class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        <option value="">Todos</option>
         {% for p in projects %}
         <option value="{{ p.id }}" {% if selected_project_id == p.id|string %}selected{% endif %}>{{ p.code }} — {{ p.name }}</option>
         {% endfor %}
       </select>
     </div>
     <div class="md:col-span-3 flex flex-col gap-1">
-      <label for="cuadrilla" class="font-label text-label-md text-on-surface">Cuadrilla</label>
-      <select id="cuadrilla" name="cuadrilla" data-no-filter onchange="this.form.submit()" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
-        <option value="">Todas las cuadrillas</option>
+      <label for="cuadrilla" class="font-label text-label-sm text-on-surface-muted">Cuadrilla</label>
+      <select id="cuadrilla" name="cuadrilla" data-no-filter data-att-filter class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        <option value="">Todas</option>
         {% for c in crews %}
         <option value="{{ c.id }}" {% if selected_crew_id == c.id|string %}selected{% endif %}>{{ c.name }}{% if c.project_code %} ({{ c.project_code }}){% endif %}</option>
         {% endfor %}
       </select>
     </div>
     <div class="md:col-span-2 flex flex-col gap-1">
-      <label for="estado" class="font-label text-label-md text-on-surface">Estado</label>
-      <select id="estado" name="estado" data-no-filter onchange="this.form.submit()" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+      <label for="estado" class="font-label text-label-sm text-on-surface-muted">Estado</label>
+      <select id="estado" name="estado" data-no-filter data-att-filter class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
         <option value="">Todos</option>
         {% for code, label in statuses %}
         <option value="{{ code }}" {% if selected_status == code %}selected{% endif %}>{{ label }}</option>
@@ -167,55 +104,67 @@
         <option value="unmarked" {% if selected_status == 'unmarked' %}selected{% endif %}>Sin marcar</option>
       </select>
     </div>
-    <div class="md:col-span-2">
-      <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
-        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">filter_alt</span>
-        <span class="font-label text-label-md">Filtrar</span>
-      </button>
-    </div>
   </form>
 </section>
 
-<!-- Tabla / Planilla de marcación -->
+<!-- Lista principal de marcación (primero en pantalla, 1 clic por fila) -->
 <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
   {% if can_mark %}
-  <form method="post" action="{{ url_for('attendance.save_batch') }}">
+  <form id="attendance-batch-form" method="post" action="{{ url_for('attendance.save_batch') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="attendance_date" value="{{ target_date }}">
     <input type="hidden" name="cuadrilla" value="{{ selected_crew_id }}">
   {% endif %}
 
-  <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-2.5">
-      <h2 class="font-headline text-headline-md text-on-surface">Lista del {{ target_date }}</h2>
-      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm tabular-nums">{{ employees|length }} colaborador{{ '' if employees|length == 1 else 'es' }}</span>
+  <div class="px-4 py-3 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-2.5">
+    <div class="flex flex-wrap items-center gap-2">
+      <h2 class="font-headline text-title-md text-on-surface">Lista · {{ target_date }}</h2>
+      <span id="att-visible-count" class="inline-flex items-center px-2 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm tabular-nums">{{ employees|length }}</span>
+      <span id="att-dirty-badge" class="hidden inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">edit_note</span>
+        <span id="att-dirty-text">Sin guardar</span>
+      </span>
     </div>
-    {% if can_mark and employees %}
-    <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
-      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
-      <span class="font-label text-label-lg">Guardar asistencia</span>
-    </button>
-    {% endif %}
+    <div class="flex flex-wrap items-center gap-2">
+      {% if employees %}
+      <label class="relative">
+        <span class="material-symbols-outlined text-[16px] text-on-surface-subtle-text absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+        <input id="att-quick-search" type="search" placeholder="Buscar nombre o cédula..." aria-label="Buscar colaborador en la lista" class="w-48 sm:w-56 rounded border border-outline-subtle bg-surface pl-8 pr-2.5 py-1.5 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:outline-none">
+      </label>
+      {% endif %}
+      {% if can_mark and employees %}
+      <button id="mark-all-present-btn" type="button" class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
+        <span class="material-symbols-outlined text-[17px] text-success" aria-hidden="true">done_all</span>
+        <span class="font-label text-label-sm">Todos Asistió</span>
+      </button>
+      <button type="submit" class="att-save-btn inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
+        <span class="material-symbols-outlined text-[17px]" aria-hidden="true">save</span>
+        <span class="font-label text-label-md">Guardar</span>
+      </button>
+      {% endif %}
+    </div>
   </div>
 
   <div class="overflow-x-auto">
     <table class="w-full text-left border-collapse">
       <thead class="bg-surface-subtle border-b border-outline-subtle">
         <tr>
-          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">COLABORADOR</th>
-          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">PROYECTO / CUADRILLA</th>
-          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">ESTADO</th>
-          <th scope="col" class="px-3 py-3 font-label text-label-md text-on-surface-muted whitespace-nowrap">HORA</th>
-          <th scope="col" class="px-4 py-3 font-label text-label-md text-on-surface-muted">OBSERVACIÓN</th>
+          <th scope="col" class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">COLABORADOR</th>
+          <th scope="col" class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted whitespace-nowrap">CUADRILLA</th>
+          <th scope="col" class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted whitespace-nowrap">MARCACIÓN (1 CLIC)</th>
+          <th scope="col" class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted whitespace-nowrap">HORA</th>
+          <th scope="col" class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">NOTA</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-outline-subtle">
         {% for emp in employees %}
-        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors">
-          <td class="px-4 py-3">
+        <tr class="att-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60 transition-colors"
+            data-scheduled-time="{{ emp.scheduled_entry_time or '' }}"
+            data-search="{{ (emp.first_name ~ ' ' ~ emp.last_name ~ ' ' ~ emp.identification_number ~ ' ' ~ (emp.position or '') ~ ' ' ~ (emp.crew_name or '') ~ ' ' ~ (emp.project_code or ''))|lower }}">
+          <td class="px-4 py-2.5">
             <div class="flex flex-col">
-              <span class="font-label text-label-lg text-on-surface">{{ emp.first_name }} {{ emp.last_name }}</span>
-              <span class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums">{{ emp.identification_number }} · {{ emp.position or 'Colaborador' }}</span>
+              <span class="font-label text-label-md text-on-surface">{{ emp.first_name }} {{ emp.last_name }}</span>
+              <span class="font-mono text-[11px] text-on-surface-subtle-text tabular-nums">{{ emp.identification_number }} · {{ emp.position or 'Colaborador' }}</span>
             </div>
             {% if can_mark %}
             <input type="hidden" name="employee_ids" value="{{ emp.id }}">
@@ -223,20 +172,25 @@
             <input type="hidden" name="project_{{ emp.id }}" value="{{ emp.project_id or '' }}">
             {% endif %}
           </td>
-          <td class="px-3 py-3 whitespace-nowrap">
-            <div class="flex flex-col">
-              <span class="font-body text-body-sm text-on-surface">{{ emp.crew_name or 'Sin cuadrilla' }}</span>
-              {% if emp.project_code %}<span class="font-mono text-mono-sm text-on-surface-subtle-text">{{ emp.project_code }}</span>{% endif %}
-            </div>
+          <td class="px-3 py-2.5 whitespace-nowrap">
+            <span class="font-body text-body-sm text-on-surface">{{ emp.crew_name or 'Sin cuadrilla' }}</span>
+            {% if emp.project_code %}<div class="font-mono text-[11px] text-on-surface-subtle-text">{{ emp.project_code }}</div>{% endif %}
           </td>
-          <td class="px-3 py-3 whitespace-nowrap">
+          <td class="px-3 py-2.5 whitespace-nowrap">
             {% if can_mark %}
-            <select name="status_{{ emp.id }}" data-no-filter class="attendance-status-select rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
-              <option value="">— Sin marcar —</option>
-              {% for code, label in statuses %}
-              <option value="{{ code }}" {% if emp.attendance_status == code %}selected{% endif %}>{{ label }}</option>
-              {% endfor %}
-            </select>
+            <div class="flex items-center gap-1.5" data-row-controls>
+              <div class="inline-flex rounded border border-outline-subtle overflow-hidden shrink-0" role="group" aria-label="Marcación rápida">
+                <button type="button" data-quick-status="present" class="att-chip px-2 py-1 text-[11px] font-label border-r border-outline-subtle transition-colors" title="Asistió">Asistió</button>
+                <button type="button" data-quick-status="late" class="att-chip px-2 py-1 text-[11px] font-label border-r border-outline-subtle transition-colors" title="Llegada tarde">Tarde</button>
+                <button type="button" data-quick-status="absent" class="att-chip px-2 py-1 text-[11px] font-label transition-colors" title="Inasistencia">Falta</button>
+              </div>
+              <select name="status_{{ emp.id }}" data-no-filter class="attendance-status-select rounded border border-outline-subtle bg-surface px-2 py-1 text-[12px] font-body text-on-surface focus:border-primary focus:outline-none">
+                <option value="">Otro…</option>
+                {% for code, label in statuses %}
+                <option value="{{ code }}" {% if emp.attendance_status == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
             {% else %}
             {% set st = emp.attendance_status %}
             {% if st == 'present' %}
@@ -252,16 +206,21 @@
             {% endif %}
             {% endif %}
           </td>
-          <td class="px-3 py-3 whitespace-nowrap">
+          <td class="px-3 py-2.5 whitespace-nowrap">
             {% if can_mark %}
-            <input type="time" name="time_{{ emp.id }}" value="{{ emp.check_in_time or '' }}" class="rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-mono text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+            <div class="flex flex-col gap-0.5">
+              <input type="time" name="time_{{ emp.id }}" value="{{ emp.check_in_time or '' }}" title="{% if emp.scheduled_entry_time %}Hora de la cuadrilla: {{ emp.scheduled_entry_time }} (tolerancia +{{ emp.scheduled_grace_minutes }} min){% else %}Hora de entrada{% endif %}" class="att-time-input w-[104px] rounded border border-outline-subtle bg-surface px-2 py-1 text-[12px] font-mono text-on-surface focus:border-primary focus:outline-none">
+              {% if emp.scheduled_entry_time %}
+              <span class="font-mono text-[10px] text-on-surface-subtle-text">Cuad. {{ emp.scheduled_entry_time }}</span>
+              {% endif %}
+            </div>
             {% else %}
             <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ emp.check_in_time or '—' }}</span>
             {% endif %}
           </td>
-          <td class="px-4 py-3">
+          <td class="px-4 py-2.5">
             {% if can_mark %}
-            <input type="text" name="notes_{{ emp.id }}" value="{{ emp.attendance_notes or '' }}" placeholder="Motivo, soporte o nota..." class="w-full min-w-[180px] rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+            <input type="text" name="notes_{{ emp.id }}" value="{{ emp.attendance_notes or '' }}" placeholder="Nota opcional..." class="w-full min-w-[140px] rounded border border-outline-subtle bg-surface px-2 py-1 text-[12px] font-body text-on-surface placeholder:text-on-surface-subtle-text focus:border-primary focus:outline-none">
             {% else %}
             <span class="font-body text-body-sm text-on-surface-muted">{{ emp.attendance_notes or '—' }}</span>
             {% endif %}
@@ -283,29 +242,237 @@
   </div>
 
   {% if can_mark and employees %}
-  <div class="px-5 py-4 border-t border-outline-subtle bg-surface-canvas flex flex-wrap items-center justify-between gap-3">
-    <span class="font-body text-body-sm text-on-surface-subtle-text">Las inasistencias, llegadas tarde e incapacidades generan alertas automáticas a las áreas responsables y al colaborador.</span>
-    <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors duration-state-change shadow-xs">
+  <div class="px-4 py-3 border-t border-outline-subtle bg-surface-canvas flex flex-wrap items-center justify-between gap-3">
+    <span class="font-body text-body-sm text-on-surface-subtle-text">Inasistencias, tardanzas e incapacidades generan alertas automáticas.</span>
+    <button type="submit" class="att-save-btn inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs">
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
-      <span class="font-label text-label-lg">Guardar asistencia</span>
+      <span class="font-label text-label-md">Guardar asistencia</span>
     </button>
   </div>
   </form>
   {% endif %}
 </section>
 
-{% if can_mark %}
+<!-- Paneles secundarios plegables para mantener la vista diaria despejada -->
+{% if can_see_alerts and alerts %}
+<details class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-4 py-3 cursor-pointer flex items-center justify-between gap-3 select-none hover:bg-surface-subtle/50">
+    <div class="flex items-center gap-2">
+      <span class="material-symbols-outlined text-[19px] text-warning" aria-hidden="true">notifications_active</span>
+      <span class="font-headline text-title-sm text-on-surface">Alertas de asistencia y novedades</span>
+    </div>
+    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">{{ alerts|length }}</span>
+  </summary>
+  <div class="p-4 pt-2 border-t border-outline-subtle flex flex-col gap-2">
+    {% for alert in alerts %}
+    <div class="px-3.5 py-2.5 rounded border flex items-start gap-2.5 {{ 'border-error/25 bg-error-container text-on-error-container' if alert.severity == 'critical' else 'border-warning/25 bg-warning-container text-on-warning-container' if alert.severity == 'warning' else 'border-info/25 bg-info-container text-on-info-container' }}">
+      <span class="material-symbols-outlined text-[18px] shrink-0 mt-0.5" aria-hidden="true">{{ 'error' if alert.severity == 'critical' else 'warning' if alert.severity == 'warning' else 'info' }}</span>
+      <div class="flex flex-col">
+        <span class="font-label text-label-md">{{ alert.title }}</span>
+        <span class="font-body text-body-sm opacity-90">{{ alert.detail }}</span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
+
+{% if not supervisor_scoped and (crew_coverage or unassigned_active_count) %}
+<details class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-4 py-3 cursor-pointer flex flex-wrap items-center justify-between gap-2 select-none hover:bg-surface-subtle/50">
+    <div class="flex items-center gap-2">
+      <span class="material-symbols-outlined text-[19px] text-primary" aria-hidden="true">assignment_ind</span>
+      <span class="font-headline text-title-sm text-on-surface">Cobertura por proyecto, supervisor y cuadrilla</span>
+    </div>
+    {% if unassigned_active_count %}
+    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+      {{ unassigned_active_count }} sin cuadrilla
+    </span>
+    {% endif %}
+  </summary>
+  {% if crew_coverage %}
+  <div class="p-4 border-t border-outline-subtle grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+    {% for cov in crew_coverage %}
+    {% set done = cov.member_count > 0 and cov.marked_count >= cov.member_count %}
+    <a href="{{ url_for('attendance.index', fecha=target_date, cuadrilla=cov.id) }}" class="p-3 rounded-lg border {{ 'border-primary bg-primary-container/30' if selected_crew_id == cov.id|string else 'border-outline-subtle bg-surface-canvas hover:bg-surface-subtle' }} transition-colors flex flex-col gap-1">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-label text-label-md text-on-surface truncate">{{ cov.crew_name }}</span>
+        <span class="inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[11px] tabular-nums {{ 'bg-success-container text-on-success-container' if done else 'bg-warning-container text-on-warning-container' }}">
+          {{ cov.marked_count }}/{{ cov.member_count }}
+        </span>
+      </div>
+      <div class="font-body text-[12px] text-on-surface-muted truncate">{{ cov.project_code }} · {{ cov.supervisor_name }}</div>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</details>
+{% endif %}
+
 <script>
   (function () {
-    const btn = document.getElementById('mark-all-present-btn');
-    if (btn) {
-      btn.addEventListener('click', function () {
-        document.querySelectorAll('.attendance-status-select').forEach(function (sel) {
-          if (!sel.value) sel.value = 'present';
-        });
+    const searchInp = document.getElementById('att-quick-search');
+    const rows = Array.from(document.querySelectorAll('.att-row'));
+    const countBadge = document.getElementById('att-visible-count');
+    const totalCount = rows.length;
+
+    function updateSearch() {
+      const q = (searchInp?.value || '').trim().toLowerCase();
+      let visible = 0;
+      rows.forEach(function (tr) {
+        const hit = !q || (tr.dataset.search || '').includes(q);
+        tr.classList.toggle('hidden', !hit);
+        if (hit) visible += 1;
+      });
+      if (countBadge) {
+        countBadge.textContent = q ? (visible + '/' + totalCount) : String(totalCount);
+      }
+    }
+    searchInp?.addEventListener('input', updateSearch);
+
+    const chipActive = {
+      present: ['bg-success', 'text-on-primary'],
+      late: ['bg-warning', 'text-on-primary'],
+      absent: ['bg-error', 'text-on-primary'],
+    };
+    const allChipActive = Array.from(new Set(Object.values(chipActive).flat()));
+
+    const selStyles = {
+      present: ['border-success/50', 'bg-success-container/40', 'text-on-success-container'],
+      late: ['border-warning/60', 'bg-warning-container/45', 'text-on-warning-container'],
+      incapacity: ['border-warning/60', 'bg-warning-container/45', 'text-on-warning-container'],
+      absent: ['border-error/50', 'bg-error-container/40', 'text-on-error-container'],
+      justified: ['border-info/50', 'bg-info-container/40', 'text-on-info-container'],
+      permission: ['border-info/50', 'bg-info-container/40', 'text-on-info-container'],
+    };
+    const allSelTint = Array.from(new Set(Object.values(selStyles).flat()));
+
+    function syncRowUI(row) {
+      const sel = row.querySelector('.attendance-status-select');
+      if (!sel) return;
+      const val = sel.value;
+
+      // Sync quick chips
+      row.querySelectorAll('.att-chip').forEach(function (btn) {
+        const st = btn.dataset.quickStatus;
+        btn.classList.remove(...allChipActive);
+        if (val === st) {
+          btn.classList.remove('bg-surface', 'text-on-surface-muted');
+          btn.classList.add(...chipActive[st]);
+        } else {
+          btn.classList.add('bg-surface', 'text-on-surface-muted');
+        }
+      });
+
+      // Tint select
+      sel.classList.remove(...allSelTint);
+      const cls = selStyles[val];
+      if (cls) {
+        sel.classList.remove('border-outline-subtle', 'bg-surface', 'text-on-surface');
+        sel.classList.add(...cls);
+      } else {
+        sel.classList.add('border-outline-subtle', 'bg-surface', 'text-on-surface');
+      }
+    }
+
+    const batchForm = document.getElementById('attendance-batch-form');
+    const dirtyBadge = document.getElementById('att-dirty-badge');
+    const dirtyText = document.getElementById('att-dirty-text');
+    let isDirty = false;
+    let isSubmitting = false;
+
+    function markDirty(msg) {
+      isDirty = true;
+      dirtyBadge?.classList.remove('hidden');
+      if (dirtyText && msg) dirtyText.textContent = msg;
+      document.querySelectorAll('.att-save-btn').forEach(function (b) {
+        b.classList.add('ring-2', 'ring-warning/60');
       });
     }
+
+    rows.forEach(function (row) {
+      const sel = row.querySelector('.attendance-status-select');
+      if (!sel) return;
+      syncRowUI(row);
+      sel.addEventListener('change', function () {
+        syncRowUI(row);
+        markDirty('Cambios sin guardar');
+      });
+      row.querySelectorAll('.att-chip').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const st = btn.dataset.quickStatus;
+          sel.value = st;
+          if (st === 'present') {
+            const tInp = row.querySelector('.att-time-input');
+            if (tInp && !tInp.value && row.dataset.scheduledTime) {
+              tInp.value = row.dataset.scheduledTime;
+            }
+          }
+          syncRowUI(row);
+          markDirty('Cambios sin guardar');
+        });
+      });
+    });
+
+    if (batchForm) {
+      batchForm.querySelectorAll('input[type="time"], input[type="text"]').forEach(function (inp) {
+        inp.addEventListener('input', function () { markDirty('Cambios sin guardar'); });
+      });
+      batchForm.addEventListener('submit', function () {
+        isSubmitting = true;
+        isDirty = false;
+      });
+    }
+
+    const markAllBtn = document.getElementById('mark-all-present-btn');
+    if (markAllBtn) {
+      markAllBtn.addEventListener('click', function () {
+        let changed = 0;
+        rows.forEach(function (tr) {
+          if (tr.classList.contains('hidden')) return;
+          const sel = tr.querySelector('.attendance-status-select');
+          if (sel && !sel.value) {
+            sel.value = 'present';
+            const tInp = tr.querySelector('.att-time-input');
+            if (tInp && !tInp.value && tr.dataset.scheduledTime) {
+              tInp.value = tr.dataset.scheduledTime;
+            }
+            syncRowUI(tr);
+            changed += 1;
+          }
+        });
+        if (changed > 0) {
+          markDirty(changed + ' marcado' + (changed === 1 ? '' : 's') + ' · guarda');
+        }
+      });
+    }
+
+    const filterForm = document.getElementById('attendance-filter-form');
+    document.querySelectorAll('[data-att-filter]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        if (isDirty && !isSubmitting) {
+          if (!window.confirm('Tienes cambios sin guardar. ¿Descartarlos y cambiar el filtro?')) return;
+          isSubmitting = true;
+        }
+        filterForm?.submit();
+      });
+    });
+
+    document.querySelectorAll('[data-att-nav]').forEach(function (link) {
+      link.addEventListener('click', function (e) {
+        if (isDirty && !isSubmitting) {
+          if (!window.confirm('Tienes cambios sin guardar. ¿Salir sin guardar?')) e.preventDefault();
+          else isSubmitting = true;
+        }
+      });
+    });
+
+    window.addEventListener('beforeunload', function (e) {
+      if (isDirty && !isSubmitting) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
   })();
 </script>
-{% endif %}
 {% endblock %}

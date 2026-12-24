@@ -267,6 +267,8 @@ def index():
     if roles and roles <= {"jardinero", "conductor"}:
         return redirect(url_for("attendance.my_attendance"))
 
+    from .hr import _sync_expired_vacations
+    _sync_expired_vacations()
     target_date = _parse_date(request.args.get("fecha"))
     selected_project_id = request.args.get("proyecto", "").strip()
     selected_crew_id = request.args.get("cuadrilla", "").strip()
@@ -365,6 +367,21 @@ def index():
         tuple(args),
     )
 
+    # Sincroniza la hora de entrada esperada desde el horario de la cuadrilla / proyecto
+    _sched_cache = {}
+    enriched_employees = []
+    for emp in employees:
+        row = dict(emp)
+        pid = row.get("project_id")
+        if pid not in _sched_cache:
+            _sched_cache[pid] = _effective_schedule_for_project(pid)
+        sched = _sched_cache[pid]
+        row["scheduled_entry_time"] = sched["entry_time"] if sched else ""
+        row["scheduled_grace_minutes"] = int(sched["grace_minutes"] or 0) if sched else 0
+        row["scheduled_name"] = sched["name"] if sched else ""
+        enriched_employees.append(row)
+    employees = enriched_employees
+
     crew_coverage = []
     unassigned_active_count = 0
     if not supervisor_scoped:
@@ -423,10 +440,17 @@ def index():
             employees = [e for e in employees if e["attendance_status"] == selected_status]
 
     alerts = _build_alerts(target_date) if can_see_alerts else []
+    target_dt = date.fromisoformat(target_date)
+    prev_date = (target_dt - timedelta(days=1)).isoformat()
+    next_date = (target_dt + timedelta(days=1)).isoformat()
+    today_iso = date.today().isoformat()
 
     return render_template(
         "attendance/index.html",
         target_date=target_date,
+        prev_date=prev_date,
+        next_date=next_date,
+        today_iso=today_iso,
         selected_project_id=selected_project_id,
         selected_crew_id=selected_crew_id,
         selected_status=selected_status,
@@ -485,18 +509,21 @@ def save_batch():
             crew_id = int(crew_raw) if crew_raw.isdigit() else None
             project_id = int(proj_raw) if proj_raw.isdigit() else None
 
+            # Sincroniza hora de entrada con el horario de la cuadrilla / proyecto si se dejó vacía
+            schedule = _effective_schedule_for_project(project_id)
+            if status == "present" and not check_in_time and schedule:
+                check_in_time = schedule["entry_time"]
+
             # Validación automática de margen de tolerancia según horario del proyecto
-            if status == "present" and check_in_time:
-                schedule = _effective_schedule_for_project(project_id)
-                if schedule:
-                    entry_mins = _time_to_minutes(schedule["entry_time"])
-                    in_mins = _time_to_minutes(check_in_time)
-                    grace = int(schedule["grace_minutes"] or 0)
-                    if entry_mins is not None and in_mins is not None and in_mins > entry_mins + grace:
-                        status = "late"
-                        limit_str = _minutes_to_time(entry_mins + grace)
-                        auto_note = f"Llegada tarde automática (entrada {check_in_time}, límite {limit_str})"
-                        notes = f"{notes} · {auto_note}" if notes else auto_note
+            if status == "present" and check_in_time and schedule:
+                entry_mins = _time_to_minutes(schedule["entry_time"])
+                in_mins = _time_to_minutes(check_in_time)
+                grace = int(schedule["grace_minutes"] or 0)
+                if entry_mins is not None and in_mins is not None and in_mins > entry_mins + grace:
+                    status = "late"
+                    limit_str = _minutes_to_time(entry_mins + grace)
+                    auto_note = f"Llegada tarde automática (entrada {check_in_time}, límite {limit_str})"
+                    notes = f"{notes} · {auto_note}" if notes else auto_note
 
             val_status = "pending" if status in {"incapacity", "justified", "permission"} else "validated"
             execute(
@@ -862,6 +889,10 @@ def validate_record(record_id):
     decision = (request.form.get("decision") or "").strip()
     if decision not in {"validated", "rejected"}:
         flash("Decisión de validación no válida.", "danger")
+        return redirect(request.form.get("next") or url_for("sst.dashboard"))
+
+    if decision == "validated" and record["status"] in {"incapacity", "justified", "permission"} and not record["support_stored_name"]:
+        flash("No se puede validar sin soporte: primero debes subir el documento soporte (incapacidad médica o excusa firmada).", "warning")
         return redirect(request.form.get("next") or url_for("sst.dashboard"))
 
     notes = (request.form.get("validation_notes") or "").strip() or None

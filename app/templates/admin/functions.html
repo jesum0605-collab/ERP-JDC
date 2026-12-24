@@ -9,7 +9,7 @@
       <span class="font-label text-label-sm uppercase text-primary">ORGANIZACIÓN</span>
     </div>
     <h1 class="font-headline text-headline-lg text-on-surface text-balance">Matriz de funciones</h1>
-    <p class="font-body text-body-md text-on-surface-muted">Define las responsabilidades y funciones operativas o administrativas por cargo y por colaborador específico (independiente de los permisos técnicos del sistema).</p>
+    <p class="font-body text-body-md text-on-surface-muted">Define las responsabilidades y funciones operativas o administrativas por cargo y por colaborador específico. Las funciones marcadas con <strong>Habilita módulo</strong> también abren su apartado en el menú y en el sistema.</p>
   </div>
 
   <div class="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -88,7 +88,12 @@
           <tr class="bg-surface hover:bg-surface-subtle/60">
             <td class="px-4 py-3"><span class="px-2 py-0.5 rounded bg-surface-subtle font-label text-label-sm text-on-surface-muted">{{ fn.area }}</span></td>
             <td class="px-4 py-3 sticky left-0 z-10 bg-surface border-r border-outline-subtle">
-              <div class="font-label text-label-md text-on-surface">{{ fn.name }}</div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="font-label text-label-md text-on-surface">{{ fn.name }}</span>
+                {% if fn.code in ('hr.certificados', 'hr.consolidado_corte', 'sst.incapacidades', 'sst.novedades') %}
+                <span class="px-1.5 py-0.5 rounded bg-primary-container text-on-primary-container font-label text-[10px]">Habilita módulo</span>
+                {% endif %}
+              </div>
               {% if fn.description %}<div class="font-body text-body-sm text-on-surface-subtle-text">{{ fn.description }}</div>{% endif %}
             </td>
             {% for role in roles %}
@@ -145,6 +150,9 @@
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-label text-label-md text-on-surface">{{ fn.name }}</span>
             <span class="px-2 py-0.5 rounded bg-surface-subtle font-label text-[11px] text-on-surface-muted">{{ fn.area }}</span>
+            {% if fn.code in ('hr.certificados', 'hr.consolidado_corte', 'sst.incapacidades', 'sst.novedades') %}
+            <span class="px-1.5 py-0.5 rounded bg-primary-container text-on-primary-container font-label text-[10px]">Habilita módulo</span>
+            {% endif %}
           </div>
           {% if fn.description %}<span class="font-body text-body-sm text-on-surface-subtle-text">{{ fn.description }}</span>{% endif %}
         </div>

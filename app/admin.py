@@ -2,7 +2,7 @@ from flask import Blueprint, flash, g, redirect, render_template, request, url_f
 from werkzeug.security import generate_password_hash
 
 from .db import IntegrityError, execute, fetch_all, fetch_one, transaction
-from .utils import MIN_PASSWORD_LENGTH, audit_event, login_required, roles_required
+from .utils import MIN_PASSWORD_LENGTH, access_required, audit_event, login_required, roles_required
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -29,7 +29,7 @@ def console():
 
 @bp.get("/auditoria")
 @login_required
-@roles_required("admin", "gerencia")
+@access_required(roles=("admin", "gerencia"), permissions=("audit.view",))
 def audit_list():
     result_filter = request.args.get("resultado", "").strip()
     where_sql = "WHERE a.result = %s" if result_filter in {"success", "failure", "rejected"} else ""
@@ -37,7 +37,8 @@ def audit_list():
     events = fetch_all(
         f"""
         SELECT a.id, a.created_at, a.action, a.module, a.entity_type, a.entity_id,
-               a.result, a.reason, a.correlation_id, u.full_name AS actor_name
+               a.result, a.reason, a.correlation_id, a.metadata_json,
+               u.full_name AS actor_name, u.username AS actor_username
         FROM audit_log a LEFT JOIN users u ON u.id=a.user_id
         {where_sql}
         ORDER BY a.created_at DESC, a.id DESC LIMIT 250

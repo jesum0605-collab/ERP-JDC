@@ -1,91 +1,250 @@
 {% extends 'base.html' %}
 {% block title %}Nuevo comprobante contable{% endblock %}
 {% block content %}
-<div class="page-heading">
-  <div>
-    <span class="eyebrow">Contabilidad</span>
-    <h1 class="h2 mb-1">Nuevo comprobante contable</h1>
-    <p class="text-muted mb-0">Registra un asiento manual con partida doble y centro de costo opcional.</p>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTABILIDAD · PARTIDA DOBLE</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">Nuevo comprobante contable</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Registra un asiento manual o sube una factura para que Gemini prellene los datos y sugiera el asiento.</p>
   </div>
-  <a class="btn btn-outline-secondary" href="{{ url_for('accounting.index') }}">Cancelar</a>
-</div>
+  <a href="{{ url_for('accounting.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver</span>
+  </a>
+</section>
 
-<form method="post" class="card border-0 shadow-sm">
+<!-- Lector inteligente de facturas / recibos con Gemini -->
+<section class="bg-surface border border-primary/30 rounded-lg shadow-xs p-4 sm:p-5 flex flex-col gap-3">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-2">
+      <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">auto_awesome</span>
+      <h2 class="font-headline text-title-sm text-on-surface">Leer factura con Gemini (IA)</h2>
+      {% if gemini_ready %}
+      <span class="px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-[11px]">Listo</span>
+      {% else %}
+      <span class="px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-[11px]">Requiere GEMINI_API_KEY</span>
+      {% endif %}
+    </div>
+    <span class="font-body text-[12px] text-on-surface-subtle-text">Modelo: <code class="font-mono">gemini-helium</code> · Siempre revisas antes de guardar</span>
+  </div>
+
+  <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+    <input id="ai-invoice-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" class="flex-1 text-body-sm text-on-surface-muted file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface-subtle file:font-label file:text-label-sm">
+    <button type="button" id="ai-read-btn" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-primary-container text-on-primary-container border border-primary/30 hover:bg-primary hover:text-on-primary transition-colors font-label text-label-md shrink-0">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">document_scanner</span>
+      <span>Leer y prellenar</span>
+    </button>
+  </div>
+  <div id="ai-read-status" class="hidden text-body-sm rounded px-3 py-2"></div>
+</section>
+
+<form method="post" id="entry-form" class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-5">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="card-body">
-    <div class="row g-3 mb-4">
-      <div class="col-12 col-md-3">
-        <label class="form-label">Fecha</label>
-        <input class="form-control" type="date" name="entry_date" value="{{ today }}" required>
-      </div>
-      <div class="col-12 col-md-5">
-        <label class="form-label">Descripción general</label>
-        <input class="form-control" name="description" placeholder="Ej. Ajuste contable mensual" required>
-      </div>
-      <div class="col-12 col-md-4">
-        <label class="form-label">Centro de costo (Proyecto)</label>
-        <select class="form-select" name="project_id">
-          <option value="">General / Sin proyecto</option>
-          {% for p in projects %}
-          <option value="{{ p.id }}">{{ p.code }} · {{ p.name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-    </div>
 
-    <div class="d-flex justify-content-between align-items-center mb-2">
-      <h2 class="h5 mb-0">Líneas del comprobante</h2>
-      <button type="button" class="btn btn-sm btn-outline-primary" id="addLineBtn"><i class="bi bi-plus-lg me-1"></i>Agregar línea</button>
+  <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+    <div class="md:col-span-3 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Fecha *</label>
+      <input id="entry_date" type="date" name="entry_date" value="{{ today }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface focus:border-primary focus:outline-none">
     </div>
-    <div class="table-responsive">
-      <table class="table table-sm align-middle" id="linesTable">
-        <thead>
-          <tr>
-            <th style="min-width:220px">Cuenta</th>
-            <th>Descripción</th>
-            <th>Tercero</th>
-            <th>NIT / CC</th>
-            <th style="width:130px">Débito</th>
-            <th style="width:130px">Crédito</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for _ in range(2) %}
-          <tr>
-            <td>
-              <select class="form-select form-select-sm" name="account_code[]" required>
-                <option value="">Seleccionar...</option>
-                {% for acc in accounts %}
-                <option value="{{ acc.code }}">{{ acc.code }} · {{ acc.name }}</option>
-                {% endfor %}
-              </select>
-            </td>
-            <td><input class="form-control form-control-sm" name="line_description[]" placeholder="Detalle"></td>
-            <td><input class="form-control form-control-sm" name="third_party_name[]" placeholder="Nombre"></td>
-            <td><input class="form-control form-control-sm" name="third_party_id[]" placeholder="Documento"></td>
-            <td><input class="form-control form-control-sm" type="number" step="0.01" min="0" name="debit[]" value="0"></td>
-            <td><input class="form-control form-control-sm" type="number" step="0.01" min="0" name="credit[]" value="0"></td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+    <div class="md:col-span-5 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Descripción general *</label>
+      <input id="entry_desc" name="description" placeholder="Ej. Compra de insumos vivero / Factura FE-1042" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
     </div>
-    <div class="text-end mt-3">
-      <button class="btn btn-primary">Guardar borrador</button>
+    <div class="md:col-span-4 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Centro de costo (Proyecto)</label>
+      <select name="project_id" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        <option value="">General / Sin proyecto</option>
+        {% for p in projects %}
+        <option value="{{ p.id }}">{{ p.code }} · {{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline-subtle">
+    <h2 class="font-headline text-title-md text-on-surface">Líneas del comprobante</h2>
+    <button type="button" id="addLineBtn" class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-primary/40 bg-primary-container/40 text-on-primary-container hover:bg-primary-container font-label text-label-sm">
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+      <span>Agregar línea</span>
+    </button>
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse" id="linesTable">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th class="px-2.5 py-2 font-label text-label-sm text-on-surface-muted min-w-[230px]">CUENTA PUC</th>
+          <th class="px-2.5 py-2 font-label text-label-sm text-on-surface-muted min-w-[160px]">DETALLE</th>
+          <th class="px-2.5 py-2 font-label text-label-sm text-on-surface-muted min-w-[140px]">TERCERO</th>
+          <th class="px-2.5 py-2 font-label text-label-sm text-on-surface-muted min-w-[110px]">NIT / CC</th>
+          <th class="px-2.5 py-2 font-label text-label-sm text-on-surface-muted text-right w-32">DÉBITO</th>
+          <th class="px-2.5 py-2 font-label text-label-sm text-on-surface-muted text-right w-32">CRÉDITO</th>
+          <th class="px-2 py-2 w-10"></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for _ in range(2) %}
+        <tr class="line-row bg-surface">
+          <td class="px-2 py-2">
+            <select name="account_code[]" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-body text-on-surface">
+              <option value="">Seleccionar...</option>
+              {% for acc in accounts %}
+              <option value="{{ acc.code }}">{{ acc.code }} · {{ acc.name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td class="px-2 py-2"><input name="line_description[]" placeholder="Detalle" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px]"></td>
+          <td class="px-2 py-2"><input name="third_party_name[]" placeholder="Proveedor / tercero" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px]"></td>
+          <td class="px-2 py-2"><input name="third_party_id[]" placeholder="NIT / CC" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-mono"></td>
+          <td class="px-2 py-2"><input type="number" step="0.01" min="0" name="debit[]" value="0" class="debit-inp w-full text-right rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-mono tabular-nums"></td>
+          <td class="px-2 py-2"><input type="number" step="0.01" min="0" name="credit[]" value="0" class="credit-inp w-full text-right rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-mono tabular-nums"></td>
+          <td class="px-2 py-2 text-center">
+            <button type="button" class="remove-line-btn p-1 rounded text-on-surface-muted hover:text-error hover:bg-error-container/30" title="Quitar línea">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+            </button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Barra de cuadre en tiempo real -->
+  <div class="pt-3 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-3 text-body-sm font-mono tabular-nums">
+      <span>Débito: <strong id="sum-debit">$0</strong></span>
+      <span>Crédito: <strong id="sum-credit">$0</strong></span>
+      <span id="balance-badge" class="px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm">Sin valores</span>
+    </div>
+    <div class="flex items-center gap-2.5">
+      <a href="{{ url_for('accounting.index') }}" class="px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-md">Cancelar</a>
+      <button type="submit" class="inline-flex items-center gap-1.5 px-5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shadow-xs">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span>Guardar borrador</span>
+      </button>
     </div>
   </div>
 </form>
+
+<template id="account-options-tpl">
+  <option value="">Seleccionar...</option>
+  {% for acc in accounts %}
+  <option value="{{ acc.code }}">{{ acc.code }} · {{ acc.name }}</option>
+  {% endfor %}
+</template>
 {% endblock %}
+
 {% block scripts %}
 <script>
-document.getElementById('addLineBtn')?.addEventListener('click', function () {
+(function () {
   const tbody = document.querySelector('#linesTable tbody');
-  const firstRow = tbody.querySelector('tr');
-  if (!firstRow) return;
-  const clone = firstRow.cloneNode(true);
-  clone.querySelectorAll('input').forEach(i => { i.value = i.type === 'number' ? '0' : ''; });
-  clone.querySelectorAll('select').forEach(s => { s.selectedIndex = 0; s.required = false; });
-  tbody.appendChild(clone);
-});
+  const optsHtml = document.getElementById('account-options-tpl')?.innerHTML || '';
+  const sumDebEl = document.getElementById('sum-debit');
+  const sumCredEl = document.getElementById('sum-credit');
+  const badge = document.getElementById('balance-badge');
+
+  function fmt(n) {
+    return '$' + n.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function recalc() {
+    let d = 0, c = 0;
+    tbody?.querySelectorAll('.debit-inp').forEach(i => { d += parseFloat(i.value || '0') || 0; });
+    tbody?.querySelectorAll('.credit-inp').forEach(i => { c += parseFloat(i.value || '0') || 0; });
+    if (sumDebEl) sumDebEl.textContent = fmt(d);
+    if (sumCredEl) sumCredEl.textContent = fmt(c);
+    if (!badge) return;
+    const diff = Math.abs(d - c);
+    badge.className = 'px-2.5 py-0.5 rounded-full font-label text-label-sm ';
+    if (d === 0 && c === 0) {
+      badge.className += 'bg-surface-subtle text-on-surface-muted';
+      badge.textContent = 'Sin valores';
+    } else if (diff < 0.01) {
+      badge.className += 'bg-success-container text-on-success-container';
+      badge.textContent = 'Cuadrado ✓';
+    } else {
+      badge.className += 'bg-error-container text-on-error-container';
+      badge.textContent = 'Diferencia: ' + fmt(diff);
+    }
+  }
+
+  function makeRow(data) {
+    const tr = document.createElement('tr');
+    tr.className = 'line-row bg-surface';
+    tr.innerHTML =
+      '<td class="px-2 py-2"><select name="account_code[]" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-body text-on-surface">' + optsHtml + '</select></td>' +
+      '<td class="px-2 py-2"><input name="line_description[]" placeholder="Detalle" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px]"></td>' +
+      '<td class="px-2 py-2"><input name="third_party_name[]" placeholder="Proveedor / tercero" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px]"></td>' +
+      '<td class="px-2 py-2"><input name="third_party_id[]" placeholder="NIT / CC" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-mono"></td>' +
+      '<td class="px-2 py-2"><input type="number" step="0.01" min="0" name="debit[]" value="0" class="debit-inp w-full text-right rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-mono tabular-nums"></td>' +
+      '<td class="px-2 py-2"><input type="number" step="0.01" min="0" name="credit[]" value="0" class="credit-inp w-full text-right rounded border border-outline-subtle bg-surface px-2 py-1.5 text-[12px] font-mono tabular-nums"></td>' +
+      '<td class="px-2 py-2 text-center"><button type="button" class="remove-line-btn p-1 rounded text-on-surface-muted hover:text-error hover:bg-error-container/30" title="Quitar línea"><span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span></button></td>';
+    if (data) {
+      tr.querySelector('select').value = data.account_code || '';
+      tr.querySelector('[name="line_description[]"]').value = data.description || '';
+      tr.querySelector('[name="third_party_name[]"]').value = data.third_party_name || '';
+      tr.querySelector('[name="third_party_id[]"]').value = data.third_party_id || '';
+      tr.querySelector('[name="debit[]"]').value = data.debit || 0;
+      tr.querySelector('[name="credit[]"]').value = data.credit || 0;
+    }
+    return tr;
+  }
+
+  document.getElementById('addLineBtn')?.addEventListener('click', () => {
+    tbody?.appendChild(makeRow(null));
+  });
+  tbody?.addEventListener('input', recalc);
+  tbody?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.remove-line-btn');
+    if (!btn) return;
+    if (tbody.querySelectorAll('tr').length <= 1) return;
+    btn.closest('tr')?.remove();
+    recalc();
+  });
+  recalc();
+
+  // Lectura de factura con Gemini
+  const aiBtn = document.getElementById('ai-read-btn');
+  const aiFile = document.getElementById('ai-invoice-file');
+  const aiStatus = document.getElementById('ai-read-status');
+  function showStatus(msg, ok) {
+    if (!aiStatus) return;
+    aiStatus.textContent = msg;
+    aiStatus.className = 'text-body-sm rounded px-3 py-2 border ' + (ok
+      ? 'bg-success-container/40 border-success/40 text-on-success-container'
+      : 'bg-warning-container/40 border-warning/40 text-on-warning-container');
+  }
+  aiBtn?.addEventListener('click', async () => {
+    const file = aiFile?.files?.[0];
+    if (!file) { showStatus('Selecciona primero un PDF o imagen de factura.', false); return; }
+    aiBtn.disabled = true;
+    showStatus('Analizando factura con Gemini (gemini-helium)...', true);
+    const fd = new FormData();
+    fd.append('invoice_file', file);
+    fd.append('csrf_token', '{{ csrf_token() }}');
+    try {
+      const resp = await fetch("{{ url_for('accounting.read_invoice_ai') }}", { method: 'POST', body: fd });
+      const payload = await resp.json();
+      if (!resp.ok || !payload.ok) {
+        showStatus(payload.error || 'No se pudo procesar la factura.', false);
+        return;
+      }
+      const d = payload.data || {};
+      if (d.invoice_date) document.getElementById('entry_date').value = d.invoice_date;
+      const descParts = [d.description, d.invoice_number ? ('Fact. ' + d.invoice_number) : '', d.supplier_name || ''].filter(Boolean);
+      if (descParts.length) document.getElementById('entry_desc').value = descParts.join(' · ').slice(0, 200);
+      if (Array.isArray(d.lines) && d.lines.length && tbody) {
+        tbody.innerHTML = '';
+        d.lines.forEach(ln => tbody.appendChild(makeRow(ln)));
+        recalc();
+      }
+      showStatus('Factura leída correctamente. Revisa las cuentas y montos antes de guardar el borrador.', true);
+    } catch (err) {
+      showStatus('Error de red al leer la factura: ' + err, false);
+    } finally {
+      aiBtn.disabled = false;
+    }
+  });
+})();
 </script>
 {% endblock %}

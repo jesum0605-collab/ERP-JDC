@@ -80,9 +80,12 @@
         <tr class="audit-row bg-surface hover:bg-surface-subtle/60 transition-colors duration-state-change"
             data-module="{{ event.module or '' }}"
             data-result="{{ event.result or '' }}"
-            data-text="{{ (event.actor_name or 'Sistema/API') ~ ' ' ~ (event.action or '') ~ ' ' ~ (event.module or '') ~ ' ' ~ (event.entity_type or '') ~ ' ' ~ (event.entity_id or '') ~ ' ' ~ (event.correlation_id or '') }}">
+            data-text="{{ (event.actor_name or 'Sistema/API') ~ ' ' ~ (event.actor_username or '') ~ ' ' ~ (event.action or '') ~ ' ' ~ (event.module or '') ~ ' ' ~ (event.entity_type or '') ~ ' ' ~ (event.entity_id or '') ~ ' ' ~ (event.correlation_id or '') ~ ' ' ~ (event.metadata_json or '') }}">
           <td class="px-5 py-3.5"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums whitespace-nowrap">{{ (event.created_at or '')[:19]|replace('T',' ') }}</span></td>
-          <td class="px-4 py-3.5"><span class="font-body text-body-md text-on-surface">{{ event.actor_name or 'Sistema/API' }}</span></td>
+          <td class="px-4 py-3.5">
+            <div class="font-body text-body-md text-on-surface">{{ event.actor_name or 'Sistema/API' }}</div>
+            {% if event.actor_username %}<div class="font-mono text-[11px] text-on-surface-subtle-text">{{ event.actor_username }}</div>{% endif %}
+          </td>
           <td class="px-4 py-3.5"><span class="font-mono text-mono-sm text-on-surface">{{ event.action }}</span></td>
           <td class="px-4 py-3.5"><span class="font-label text-label-md text-on-surface-muted">{{ event.module }}</span></td>
           <td class="px-4 py-3.5"><span class="font-mono text-mono-sm text-on-surface-muted">{{ event.entity_type }}{% if event.entity_id %} #{{ event.entity_id }}{% endif %}</span></td>
@@ -104,7 +107,15 @@
             </span>
             {% endif %}
           </td>
-          <td class="px-5 py-3.5"><span class="font-mono text-mono-sm text-on-surface-subtle-text">{{ event.correlation_id or '—' }}</span></td>
+          <td class="px-5 py-3.5">
+            <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ event.correlation_id or '—' }}</div>
+            {% if event.metadata_json %}
+            <details class="mt-0.5">
+              <summary class="cursor-pointer font-label text-[11px] text-primary hover:underline select-none">Ver metadatos</summary>
+              <pre class="mt-1 max-w-xs overflow-x-auto rounded bg-surface-subtle p-1.5 font-mono text-[10px] text-on-surface-muted">{{ event.metadata_json }}</pre>
+            </details>
+            {% endif %}
+          </td>
         </tr>
         {% else %}
         <tr>

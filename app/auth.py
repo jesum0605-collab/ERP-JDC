@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+import re
 from threading import Lock
 from urllib.parse import urljoin, urlparse
 
@@ -65,6 +66,13 @@ def load_logged_in_user():
         """,
         (user_id,),
     ) if user_id else []
+    if g.user and g.user["must_change_password"]:
+        allowed = {"auth.change_password", "auth.logout", "static", "main.healthz"}
+        if request.endpoint not in allowed:
+            if request.is_json or request.path.startswith("/api/"):
+                from flask import jsonify
+                return jsonify(error="Debes cambiar tu contraseña provisional antes de continuar."), 403
+            return redirect(url_for("auth.change_password"))
 
 
 def is_safe_redirect(target):
@@ -79,7 +87,7 @@ def default_home_for(user_id):
     roles = {row["name"] for row in fetch_all("SELECT r.name FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=%s", (user_id,))}
     if "conductor" in roles and not (roles & {"admin", "gerencia"}):
         return url_for("main.driver_home")
-    if roles and roles <= {"jardinero"}:
+    if not roles or roles <= {"jardinero"}:
         return url_for("main.worker_dashboard")
     return url_for("main.dashboard")
 
@@ -96,10 +104,11 @@ def login():
             return render_template("auth/login.html"), 429
 
         email = request.form.get("email", "").strip().lower()
+        normalized_doc = re.sub(r"[\s.,\-]+", "", email) if "@" not in email else email
         password = request.form.get("password", "")
         user = fetch_one(
-            "SELECT * FROM users WHERE (LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s)) AND is_active = 1",
-            (email, email),
+            "SELECT * FROM users WHERE (LOWER(email) = LOWER(%s) OR LOWER(username) = LOWER(%s) OR LOWER(username) = LOWER(%s)) AND is_active = 1",
+            (email, email, normalized_doc),
         )
         error = None
         locked = False
@@ -113,7 +122,7 @@ def login():
             error = "La cuenta está bloqueada temporalmente. Intenta de nuevo más tarde."
             audit_event("login_locked", "security", "users", user["id"] if user else None, result="rejected", reason="Cuenta bloqueada temporalmente", metadata={"identifier": email, "ip": _login_key()})
         elif user is None or not password_ok:
-            error = "Correo o contraseña incorrectos."
+            error = "Documento, correo o contraseña incorrectos."
             _record_ip_failure(now)
             if user:
                 attempts = int(user["failed_login_attempts"] or 0) + 1
@@ -167,6 +176,8 @@ def change_password():
             flash(f"La nueva contraseña debe tener al menos {MIN_PASSWORD_LENGTH} caracteres.", "danger")
         elif new_password != confirmation:
             flash("Las contraseñas nuevas no coinciden.", "danger")
+        elif check_password_hash(g.user["password_hash"], new_password):
+            flash("La nueva contraseña debe ser diferente a la contraseña actual.", "danger")
         else:
             execute(
                 "UPDATE users SET password_hash = %s, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = %s",

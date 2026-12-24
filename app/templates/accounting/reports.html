@@ -1,125 +1,162 @@
 {% extends 'base.html' %}
 {% block title %}Reportes contables{% endblock %}
 {% block content %}
-<div class="page-heading">
-  <div>
-    <span class="eyebrow">Contabilidad · Analítica</span>
-    <h1 class="h2 mb-1">Reportes por cuenta, centro de costo y tercero</h1>
-    <p class="text-muted mb-0">Consulta saldos filtrados y descarga en PDF o CSV avanzado.</p>
+<section class="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">CONTABILIDAD · REPORTES</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">Reportes por cuenta, proyecto y tercero</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Consulta saldos filtrados y descarga en PDF o Excel / CSV.</p>
   </div>
-  <div class="d-flex flex-wrap gap-2">
-    <a class="btn btn-outline-secondary" href="{{ url_for('accounting.index') }}">Volver</a>
-    <a class="btn btn-outline-primary" href="{{ url_for('accounting.reports_export_csv', **filters) }}"><i class="bi bi-filetype-csv me-1"></i>CSV detalle</a>
-    <a class="btn btn-outline-primary" href="{{ url_for('accounting.reports_export_csv', tipo='centros_costo', **filters) }}"><i class="bi bi-filetype-csv me-1"></i>CSV centros de costo</a>
-    <a class="btn btn-primary" href="{{ url_for('accounting.reports_pdf', **filters) }}"><i class="bi bi-file-earmark-pdf me-1"></i>Descargar PDF</a>
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="{{ url_for('accounting.index') }}" class="px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-md">Volver</a>
+    <a href="{{ url_for('accounting.reports_export_csv', **filters) }}" class="px-3.5 py-2 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint font-label text-label-md">Excel / CSV detalle</a>
+    <a href="{{ url_for('accounting.reports_export_csv', tipo='centros_costo', **filters) }}" class="px-3.5 py-2 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint font-label text-label-md">CSV proyectos</a>
+    <a href="{{ url_for('accounting.reports_pdf', **filters) }}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shadow-xs">
+      <span class="material-symbols-outlined text-[17px]" aria-hidden="true">picture_as_pdf</span>
+      <span>Descargar PDF</span>
+    </a>
   </div>
-</div>
+</section>
 
-<form method="get" class="card border-0 shadow-sm mb-4">
-  <div class="card-body row g-2 align-items-end">
-    <div class="col-6 col-md-2">
-      <label class="form-label small">Desde</label>
-      <input class="form-control form-control-sm" type="date" name="desde" value="{{ filters.desde }}">
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-4">
+  <form method="get" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+    <div class="lg:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Desde</label>
+      <input type="date" name="desde" value="{{ filters.desde }}" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono">
     </div>
-    <div class="col-6 col-md-2">
-      <label class="form-label small">Hasta</label>
-      <input class="form-control form-control-sm" type="date" name="hasta" value="{{ filters.hasta }}">
+    <div class="lg:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Hasta</label>
+      <input type="date" name="hasta" value="{{ filters.hasta }}" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono">
     </div>
-    <div class="col-12 col-md-3">
-      <label class="form-label small">Centro de costo (Proyecto)</label>
-      <select class="form-select form-select-sm" name="project_id">
+    <div class="lg:col-span-3 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Proyecto / centro de costo</label>
+      <select name="project_id" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm">
         <option value="">Todos</option>
         {% for p in projects %}
         <option value="{{ p.id }}" {% if filters.project_id == (p.id|string) %}selected{% endif %}>{{ p.code }} · {{ p.name }}</option>
         {% endfor %}
       </select>
     </div>
-    <div class="col-6 col-md-2">
-      <label class="form-label small">Tercero</label>
-      <input class="form-control form-control-sm" name="tercero" value="{{ filters.tercero }}" placeholder="Nombre o NIT">
+    <div class="lg:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Tercero</label>
+      <input name="tercero" value="{{ filters.tercero }}" placeholder="Nombre o NIT" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm">
     </div>
-    <div class="col-6 col-md-2">
-      <label class="form-label small">Cuenta PUC</label>
-      <input class="form-control form-control-sm" name="cuenta" value="{{ filters.cuenta }}" placeholder="Ej. 5105">
+    <div class="lg:col-span-2 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Cuenta PUC</label>
+      <input name="cuenta" value="{{ filters.cuenta }}" placeholder="Ej. 5105" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono">
     </div>
-    <div class="col-12 col-md-1">
-      <button class="btn btn-sm btn-primary w-100">Filtrar</button>
+    <div class="lg:col-span-1">
+      <button type="submit" class="w-full px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Filtrar</button>
     </div>
+  </form>
+</section>
+
+<section class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">Total débitos</div>
+    <div class="font-kpi text-title-lg text-on-surface tabular-nums mt-1">${{ '{:,.2f}'.format(totals.debit) }}</div>
   </div>
-</form>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">Total créditos</div>
+    <div class="font-kpi text-title-lg text-on-surface tabular-nums mt-1">${{ '{:,.2f}'.format(totals.credit) }}</div>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs">
+    <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">Diferencia</div>
+    <div class="font-kpi text-title-lg tabular-nums mt-1 {{ 'text-success' if (totals.debit - totals.credit)|abs < 0.01 else 'text-error' }}">${{ '{:,.2f}'.format(totals.debit - totals.credit) }}</div>
+  </div>
+</section>
 
-<div class="row g-3 mb-4">
-  <div class="col-6 col-lg-4"><div class="metric-card"><div class="metric-label">Total débitos</div><div class="metric-value">${{ '{:,.2f}'.format(totals.debit) }}</div></div></div>
-  <div class="col-6 col-lg-4"><div class="metric-card"><div class="metric-label">Total créditos</div><div class="metric-value">${{ '{:,.2f}'.format(totals.credit) }}</div></div></div>
-  <div class="col-12 col-lg-4"><div class="metric-card"><div class="metric-label">Diferencia (Débito - Crédito)</div><div class="metric-value">${{ '{:,.2f}'.format(totals.debit - totals.credit) }}</div></div></div>
-</div>
-
-<div class="card border-0 shadow-sm mb-4">
-  <div class="card-header bg-white"><h2 class="h5 mb-0">Movimiento por cuenta PUC</h2></div>
-  <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0">
-      <thead><tr><th>Cuenta</th><th>Nombre</th><th class="text-end">Débito</th><th class="text-end">Crédito</th><th class="text-end">Saldo neto</th></tr></thead>
-      <tbody>
-        {% for row in by_account %}
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle">
+    <h2 class="font-headline text-title-md text-on-surface">Movimiento por cuenta PUC</h2>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
         <tr>
-          <td><code>{{ row.account_code }}</code></td>
-          <td>{{ row.account_name }}</td>
-          <td class="text-end">${{ '{:,.2f}'.format(row.debit) }}</td>
-          <td class="text-end">${{ '{:,.2f}'.format(row.credit) }}</td>
-          <td class="text-end"><strong>${{ '{:,.2f}'.format(row.debit - row.credit) }}</strong></td>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">CUENTA</th>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">NOMBRE</th>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted text-right">DÉBITO</th>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted text-right">CRÉDITO</th>
+          <th class="px-5 py-2.5 font-label text-label-sm text-on-surface-muted text-right">SALDO NETO</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for row in by_account %}
+        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+          <td class="px-4 py-2.5 font-mono text-mono-sm font-semibold text-primary">{{ row.account_code }}</td>
+          <td class="px-4 py-2.5 font-body text-body-sm text-on-surface">{{ row.account_name }}</td>
+          <td class="px-4 py-2.5 text-right font-mono text-mono-sm tabular-nums">${{ '{:,.2f}'.format(row.debit) }}</td>
+          <td class="px-4 py-2.5 text-right font-mono text-mono-sm tabular-nums">${{ '{:,.2f}'.format(row.credit) }}</td>
+          <td class="px-5 py-2.5 text-right font-mono text-mono-sm tabular-nums font-semibold">${{ '{:,.2f}'.format(row.debit - row.credit) }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="5" class="text-center text-muted py-4">Sin movimientos para los filtros seleccionados.</td></tr>
+        <tr><td colspan="5" class="px-5 py-8 text-center font-body text-body-sm text-on-surface-subtle-text">Sin movimientos para los filtros seleccionados.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</section>
 
-<div class="row g-4">
-  <div class="col-12 col-lg-6">
-    <div class="card border-0 shadow-sm h-100">
-      <div class="card-header bg-white"><h2 class="h5 mb-0">Por centro de costo (Proyecto)</h2></div>
-      <div class="table-responsive">
-        <table class="table table-sm align-middle mb-0">
-          <thead><tr><th>Proyecto</th><th class="text-end">Comprobantes</th><th class="text-end">Débito</th><th class="text-end">Crédito</th></tr></thead>
-          <tbody>
-            {% for row in by_project %}
-            <tr>
-              <td>{{ row.project_label }}</td>
-              <td class="text-end">{{ row.entry_count }}</td>
-              <td class="text-end">${{ '{:,.2f}'.format(row.debit) }}</td>
-              <td class="text-end">${{ '{:,.2f}'.format(row.credit) }}</td>
-            </tr>
-            {% else %}
-            <tr><td colspan="4" class="text-center text-muted py-4">Sin datos por centro de costo.</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-outline-subtle">
+      <h2 class="font-headline text-title-md text-on-surface">Por proyecto / centro de costo</h2>
     </div>
-  </div>
-  <div class="col-12 col-lg-6">
-    <div class="card border-0 shadow-sm h-100">
-      <div class="card-header bg-white"><h2 class="h5 mb-0">Por tercero</h2></div>
-      <div class="table-responsive">
-        <table class="table table-sm align-middle mb-0">
-          <thead><tr><th>Tercero</th><th>NIT / CC</th><th class="text-end">Débito</th><th class="text-end">Crédito</th></tr></thead>
-          <tbody>
-            {% for row in by_third_party %}
-            <tr>
-              <td>{{ row.third_party_name }}</td>
-              <td>{{ row.third_party_id or '—' }}</td>
-              <td class="text-end">${{ '{:,.2f}'.format(row.debit) }}</td>
-              <td class="text-end">${{ '{:,.2f}'.format(row.credit) }}</td>
-            </tr>
-            {% else %}
-            <tr><td colspan="4" class="text-center text-muted py-4">Sin movimientos asociados a terceros.</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">PROYECTO</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted text-right">COMP.</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted text-right">DÉBITO</th>
+            <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted text-right">CRÉDITO</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for row in by_project %}
+          <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+            <td class="px-4 py-2.5 font-body text-body-sm text-on-surface">{{ row.project_label }}</td>
+            <td class="px-3 py-2.5 text-right font-mono text-mono-sm tabular-nums">{{ row.entry_count }}</td>
+            <td class="px-3 py-2.5 text-right font-mono text-mono-sm tabular-nums">${{ '{:,.2f}'.format(row.debit) }}</td>
+            <td class="px-4 py-2.5 text-right font-mono text-mono-sm tabular-nums">${{ '{:,.2f}'.format(row.credit) }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="px-5 py-8 text-center font-body text-body-sm text-on-surface-subtle-text">Sin datos por proyecto.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-  </div>
+  </section>
+
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-outline-subtle">
+      <h2 class="font-headline text-title-md text-on-surface">Por tercero</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr>
+            <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">TERCERO</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted">NIT / CC</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted text-right">DÉBITO</th>
+            <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted text-right">CRÉDITO</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for row in by_third_party %}
+          <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+            <td class="px-4 py-2.5 font-body text-body-sm text-on-surface">{{ row.third_party_name }}</td>
+            <td class="px-3 py-2.5 font-mono text-mono-sm text-on-surface-muted">{{ row.third_party_id or '—' }}</td>
+            <td class="px-3 py-2.5 text-right font-mono text-mono-sm tabular-nums">${{ '{:,.2f}'.format(row.debit) }}</td>
+            <td class="px-4 py-2.5 text-right font-mono text-mono-sm tabular-nums">${{ '{:,.2f}'.format(row.credit) }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="px-5 py-8 text-center font-body text-body-sm text-on-surface-subtle-text">Sin movimientos asociados a terceros.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
 </div>
 {% endblock %}

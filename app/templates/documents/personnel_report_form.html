@@ -1,0 +1,272 @@
+{% extends 'base.html' %}
+{% block title %}Relaciones de personal · JDC-GH-REL-001{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">GESTIÓN DOCUMENTAL · FORMATO JDC-GH-REL-001</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">Relaciones de personal</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Elige el tipo de relación y marca solo las columnas y firmas que necesites; el PDF horizontal se ajusta solo.</p>
+  </div>
+  <a href="{{ url_for('documents.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver al catálogo</span>
+  </a>
+</section>
+
+<form method="post" class="flex flex-col gap-5">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <!-- PASO 1: TIPO DE RELACIÓN, DATOS Y COLUMNAS -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label for="rel-type" class="font-label text-label-md text-on-surface">Tipo de relación *</label>
+        <select id="rel-type" name="relation_type" data-no-filter class="w-full rounded border border-primary/50 bg-surface px-3 py-2 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+          {% for key, spec in relation_types.items() %}
+          <option value="{{ key }}">{{ spec.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Proyecto / obra</label>
+        <select id="rel-project" name="project_id" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-body text-on-surface">
+          <option value="">Obra general</option>
+          {% for p in projects %}
+          <option value="{{ p.id }}" data-contract="{{ p.contract_number or p.code }}">{{ p.code }} · {{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div id="rel-contract-wrap" class="md:col-span-3 flex flex-col gap-1.5">
+        <label id="rel-contract-lbl" class="font-label text-label-md text-on-surface">Número de contrato *</label>
+        <input id="rel-contract" name="contract_number" required placeholder="Ej. NDSC0585-2024" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+      </div>
+      <div class="md:col-span-2 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Fecha *</label>
+        <input type="date" name="report_date" value="{{ today_iso }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm font-mono text-on-surface">
+      </div>
+    </div>
+
+    <!-- Columnas y secciones opcionales -->
+    <div class="pt-3 border-t border-outline-subtle flex flex-wrap items-center gap-x-4 gap-y-2">
+      <span class="font-label text-label-sm text-on-surface-muted uppercase">Incluir en el PDF:</span>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" name="include_cols" value="entry_date" class="rel-col-opt rounded border-outline text-primary" checked>
+        <span>Fecha ingreso</span>
+      </label>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" name="include_cols" value="eps" class="rel-col-opt rounded border-outline text-primary" checked>
+        <span>EPS</span>
+      </label>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" name="include_cols" value="pension" class="rel-col-opt rounded border-outline text-primary" checked>
+        <span>Pensión</span>
+      </label>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" name="include_cols" value="arl" class="rel-col-opt rounded border-outline text-primary" checked>
+        <span>ARL</span>
+      </label>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" name="include_cols" value="community" class="rel-col-opt rounded border-outline text-primary" checked>
+        <span>Comunidad</span>
+      </label>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" name="include_cols" value="row_signature" class="rel-col-opt rounded border-outline text-primary">
+        <span>Columna Firma</span>
+      </label>
+      <span class="hidden sm:inline-block h-4 w-px bg-outline-subtle" aria-hidden="true"></span>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" id="opt-split" name="split_categories" value="1" class="rounded border-outline text-primary" checked>
+        <span>Dividir calificado / no calificado</span>
+      </label>
+      <label class="inline-flex items-center gap-1.5 text-body-sm cursor-pointer">
+        <input type="checkbox" id="opt-kpi" name="show_community_kpi" value="1" class="rounded border-outline text-primary" checked>
+        <span>Cuadros % comunidad</span>
+      </label>
+    </div>
+  </section>
+
+  <!-- PASO 2: SELECCIÓN DE COLABORADORES -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Personal incluido</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Solo se muestran las columnas que activaste arriba. Comunidad y clasificación se guardan en el expediente.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="relative">
+          <span class="material-symbols-outlined text-[16px] text-on-surface-subtle-text absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+          <input type="search" id="rel-search" placeholder="Buscar nombre o cédula..." aria-label="Filtrar colaboradores" class="w-60 rounded border border-outline-subtle bg-surface pl-8 pr-2.5 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:outline-none">
+        </label>
+        <span id="rel-selected-count" class="inline-flex items-center px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm tabular-nums">0 seleccionados</span>
+        <button type="button" id="rel-sel-all" class="px-3 py-1.5 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm">Marcar visibles</button>
+        <button type="button" id="rel-sel-none" class="px-3 py-1.5 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm">Limpiar</button>
+      </div>
+    </div>
+    <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle sticky top-0 z-10">
+          <tr>
+            <th class="px-3 py-2.5 w-10 text-center">Inc.</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted">COLABORADOR / CARGO</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted col-ss">SEGURIDAD SOCIAL</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted col-cat">CLASIFICACIÓN</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted col-entry">INGRESO OBRA</th>
+            <th class="px-3 py-2.5 font-label text-label-sm text-on-surface-muted col-comm">COMUNIDAD</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for emp in employees %}
+          <tr class="rel-row hover:bg-surface-subtle/50" data-search="{{ (emp.last_name ~ ' ' ~ emp.first_name ~ ' ' ~ emp.identification_number ~ ' ' ~ (emp.position or '') ~ ' ' ~ (emp.community or ''))|lower }}">
+            <td class="px-3 py-2 text-center">
+              <input type="checkbox" name="employee_ids" value="{{ emp.id }}" class="rel-chk rounded border-outline text-primary focus:ring-primary">
+            </td>
+            <td class="px-3 py-2">
+              <div class="font-label text-label-md text-on-surface">{{ emp.last_name }} {{ emp.first_name }}</div>
+              <div class="font-mono text-[11px] text-on-surface-subtle-text">{{ emp.identification_number }} · {{ emp.position or 'Sin cargo' }}</div>
+            </td>
+            <td class="px-3 py-2 font-body text-[12px] text-on-surface-muted col-ss">
+              {{ emp.eps_display or '—' }} / {{ emp.pension_display or '—' }} / {{ emp.arl_display or '—' }}
+            </td>
+            <td class="px-3 py-2 col-cat">
+              <select name="cat_{{ emp.id }}" data-no-filter class="min-w-[122px] whitespace-nowrap rounded border border-outline-subtle bg-surface px-2.5 pr-7 py-1 text-[12px] font-body appearance-auto">
+                <option value="qualified" {% if emp.inferred_category == 'qualified' %}selected{% endif %}>Calificado</option>
+                <option value="unqualified" {% if emp.inferred_category == 'unqualified' %}selected{% endif %}>No calificado</option>
+              </select>
+            </td>
+            <td class="px-3 py-2 col-entry">
+              <input type="date" name="entry_{{ emp.id }}" value="{{ emp.hire_date or today_iso }}" class="rounded border border-outline-subtle bg-surface px-2 py-1 text-[12px] font-mono">
+            </td>
+            <td class="px-3 py-2 col-comm">
+              <input type="text" name="comm_{{ emp.id }}" list="comm-list" value="{{ emp.community or 'N/A' }}" placeholder="Manzanillo / T. Baja / N/A" class="w-36 rounded border border-outline-subtle bg-surface px-2 py-1 text-[12px] font-body">
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <datalist id="comm-list">
+      <option value="MANZANILLO">
+      <option value="T. BAJA">
+      <option value="N/A">
+    </datalist>
+  </section>
+
+  <!-- PASO 3: FIRMAS (OPCIONALES: deja vacío para omitir del PDF) -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+    <div>
+      <h2 class="font-headline text-title-md text-on-surface">Firmas al pie y notas (opcionales)</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Solo se imprimen en el PDF las firmas que tengan cargo o nombre diligenciado.</p>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+      {% for i in (1, 2, 3, 4) %}
+      <div class="flex flex-col gap-1.5" id="signer-box-{{ i }}">
+        <input name="signer{{ i }}_name" placeholder="Nombre firma {{ i }} (libre)" class="rounded border border-outline-subtle px-2.5 py-1.5 text-body-sm">
+        <input id="signer{{ i }}_role" name="signer{{ i }}_role" value="{{ relation_types['compromiso_social']['default_roles'][i - 1] }}" placeholder="Cargo / rol (vacío = omitir)" class="rounded border border-outline-subtle px-2.5 py-1.5 text-body-sm bg-surface-subtle">
+      </div>
+      {% endfor %}
+    </div>
+    <details class="pt-1">
+      <summary class="cursor-pointer font-label text-label-sm text-primary hover:underline select-none">Agregar nota u observaciones adicionales (opcional)</summary>
+      <div class="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input name="notes" placeholder="Nota al pie (opcional)" class="rounded border border-outline-subtle px-3 py-2 text-body-sm">
+        <input name="observations" placeholder="Observaciones adicionales (opcional)" class="rounded border border-outline-subtle px-3 py-2 text-body-sm">
+      </div>
+    </details>
+    <div class="pt-3 border-t border-outline-subtle flex items-center justify-end gap-3">
+      <a href="{{ url_for('documents.index') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+      <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg shadow-xs">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">picture_as_pdf</span>
+        <span>Generar relación PDF</span>
+      </button>
+    </div>
+  </section>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const presets = {{ relation_types|tojson }};
+  const typeSel = document.getElementById('rel-type');
+  const proj = document.getElementById('rel-project');
+  const ctr = document.getElementById('rel-contract');
+  const ctrWrap = document.getElementById('rel-contract-wrap');
+  const ctrLbl = document.getElementById('rel-contract-lbl');
+  const splitChk = document.getElementById('opt-split');
+  const kpiChk = document.getElementById('opt-kpi');
+  const colChecks = Array.from(document.querySelectorAll('.rel-col-opt'));
+
+  function syncVisibleColumns() {
+    const active = new Set(colChecks.filter(c => c.checked).map(c => c.value));
+    const showSS = active.has('eps') || active.has('pension') || active.has('arl');
+    const showEntry = active.has('entry_date');
+    const showComm = active.has('community');
+    const showCat = Boolean(splitChk?.checked);
+    document.querySelectorAll('.col-ss').forEach(el => el.classList.toggle('hidden', !showSS));
+    document.querySelectorAll('.col-entry').forEach(el => el.classList.toggle('hidden', !showEntry));
+    document.querySelectorAll('.col-comm').forEach(el => el.classList.toggle('hidden', !showComm));
+    document.querySelectorAll('.col-cat').forEach(el => el.classList.toggle('hidden', !showCat));
+    if (kpiChk && !showComm) kpiChk.checked = false;
+  }
+
+  function applyPreset() {
+    const p = presets[typeSel?.value];
+    if (!p) return;
+    const cols = new Set(p.columns || []);
+    colChecks.forEach(c => { c.checked = cols.has(c.value); });
+    if (splitChk) splitChk.checked = Boolean(p.split_categories);
+    if (kpiChk) kpiChk.checked = Boolean(p.show_community_kpi);
+    if (ctrWrap) ctrWrap.classList.toggle('hidden', !p.show_contract);
+    if (ctr) ctr.required = Boolean(p.contract_required);
+    if (ctrLbl) ctrLbl.textContent = p.contract_required ? 'Número de contrato *' : 'Número de contrato (opcional)';
+    (p.default_roles || []).forEach((roleVal, idx) => {
+      const inp = document.getElementById('signer' + (idx + 1) + '_role');
+      if (inp) inp.value = roleVal || '';
+    });
+    syncVisibleColumns();
+  }
+
+  typeSel?.addEventListener('change', applyPreset);
+  colChecks.forEach(c => c.addEventListener('change', syncVisibleColumns));
+  splitChk?.addEventListener('change', syncVisibleColumns);
+  applyPreset();
+
+  proj?.addEventListener('change', function () {
+    const opt = this.options[this.selectedIndex];
+    if (opt?.dataset?.contract && ctr) ctr.value = opt.dataset.contract;
+  });
+
+  const searchInp = document.getElementById('rel-search');
+  const countBadge = document.getElementById('rel-selected-count');
+  const rows = Array.from(document.querySelectorAll('.rel-row'));
+  function updateCount() {
+    const n = document.querySelectorAll('.rel-chk:checked').length;
+    if (countBadge) countBadge.textContent = n + ' seleccionado' + (n === 1 ? '' : 's');
+  }
+  searchInp?.addEventListener('input', () => {
+    const q = (searchInp.value || '').trim().toLowerCase();
+    rows.forEach(tr => {
+      const hit = !q || (tr.dataset.search || '').includes(q);
+      tr.classList.toggle('hidden', !hit);
+    });
+  });
+  document.querySelectorAll('.rel-chk').forEach(c => c.addEventListener('change', updateCount));
+  document.getElementById('rel-sel-all')?.addEventListener('click', () => {
+    rows.forEach(tr => {
+      if (tr.classList.contains('hidden')) return;
+      const c = tr.querySelector('.rel-chk');
+      if (c) c.checked = true;
+    });
+    updateCount();
+  });
+  document.getElementById('rel-sel-none')?.addEventListener('click', () => {
+    rows.forEach(tr => {
+      if (tr.classList.contains('hidden')) return;
+      const c = tr.querySelector('.rel-chk');
+      if (c) c.checked = false;
+    });
+    updateCount();
+  });
+  updateCount();
+})();
+</script>
+{% endblock %}

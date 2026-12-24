@@ -67,7 +67,7 @@ def dashboard():
         return redirect(url_for("admin.console"))
     if "conductor" in roles and not (roles & {"admin", "gerencia"}):
         return redirect(url_for("main.driver_home"))
-    if roles and roles <= {"jardinero"}:
+    if not roles or roles <= {"jardinero"}:
         return redirect(url_for("main.worker_dashboard"))
     supervisor_only = "supervisor_operaciones" in roles and not roles.intersection({"admin", "gerencia", "coordinador_operativo"})
     supervisor = fetch_one(
@@ -80,9 +80,9 @@ def dashboard():
         FROM employees e
         JOIN crew_members cm ON cm.employee_id=e.id
         JOIN crews c ON c.id=cm.crew_id
-        WHERE e.status='active' AND e.deleted_at IS NULL
+        WHERE e.status IN ('active', 'vacation', 'incapacitated') AND e.deleted_at IS NULL
           AND c.deleted_at IS NULL AND c.supervisor_employee_id=%s
-    """ if supervisor_only else "SELECT COUNT(*) AS total FROM employees WHERE status='active' AND deleted_at IS NULL"
+    """ if supervisor_only else "SELECT COUNT(*) AS total FROM employees WHERE status IN ('active', 'vacation', 'incapacitated') AND deleted_at IS NULL"
     people_args = (supervisor_id,) if supervisor_only else ()
     project_filter = " AND EXISTS (SELECT 1 FROM crews c WHERE c.project_id=p.id AND c.supervisor_employee_id=%s AND c.deleted_at IS NULL)" if supervisor_only else ""
     project_args = (supervisor_id,) if supervisor_only else ()
@@ -165,7 +165,7 @@ def dashboard():
 @login_required
 def worker_dashboard():
     roles = {row["name"] for row in g.get("user_roles", [])}
-    if not roles or not roles <= {"jardinero"}:
+    if roles and not roles <= {"jardinero"}:
         return redirect(url_for("main.dashboard"))
     employee = fetch_one("SELECT * FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
     if employee is None:

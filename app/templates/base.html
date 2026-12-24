@@ -152,6 +152,15 @@
 
         <!-- Navegación principal con matriz real de 11 roles -->
         <nav aria-label="Navegación principal" class="p-3 flex flex-col gap-4 overflow-y-auto flex-1">
+          {% if g.user['must_change_password'] %}
+          <div class="flex flex-col gap-1">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Activación de cuenta</span>
+            <a href="{{ url_for('auth.change_password') }}" aria-current="page" class="{{ nav_active }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">key</span>
+              <span class="sidebar-label font-label text-label-lg">Cambiar contraseña</span>
+            </a>
+          </div>
+          {% else %}
           <div class="flex flex-col gap-0.5">
             {% set is_home = request.path in ['/', '/dashboard', '/inicio-conductor', '/mi-operacion'] %}
             <a href="{{ url_for('main.dashboard') }}" {% if is_home %}aria-current="page"{% endif %} class="{{ nav_active if is_home else nav_idle }}">
@@ -173,131 +182,197 @@
             {% set is_prj = request.path.startswith('/proyectos') and not request.path.startswith('/proyectos/clientes') %}
             <a href="{{ url_for('projects.project_list') }}" class="{{ nav_active if is_prj else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_prj %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">forest</span>
-              <span class="sidebar-label font-label text-label-lg">Proyectos y obras</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Proyectos</span>
             </a>
             {% if has_role('gerencia','coordinador_operativo','asistente_administrativa') %}
             {% set is_cli = request.path.startswith('/proyectos/clientes') %}
             <a href="{{ url_for('projects.clients_list') }}" class="{{ nav_active if is_cli else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cli %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">business</span>
-              <span class="sidebar-label font-label text-label-lg">Clientes</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Clientes</span>
             </a>
             {% endif %}
             {% set is_crw = request.path.startswith('/rrhh/cuadrillas') %}
             <a href="{{ url_for('employees.crew_list') }}" class="{{ nav_active if is_crw else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_crw %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">groups</span>
-              <span class="sidebar-label font-label text-label-lg">Cuadrillas</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Cuadrillas</span>
             </a>
             {% if has_role('gerencia','coordinador_operativo','supervisor_operaciones','asistente_administrativa') %}
             {% set is_mat = request.path.startswith('/recursos/materiales') %}
             <a href="{{ url_for('resources.materials_list') }}" class="{{ nav_active if is_mat else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_mat %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">inventory_2</span>
-              <span class="sidebar-label font-label text-label-lg">Materiales e inventario</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Materiales</span>
             </a>
             {% endif %}
             {% set is_eqp = request.path.startswith('/recursos/maquinaria') %}
             <a href="{{ url_for('resources.equipment_list') }}" class="{{ nav_active if is_eqp else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_eqp %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">construction</span>
-              <span class="sidebar-label font-label text-label-lg">Maquinaria y equipos</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Maquinaria</span>
             </a>
           </div>
           {% endif %}
 
-          {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst','contabilidad') %}
+          {% set show_hr_section = has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst','contabilidad')
+             or has_permission('attendance.manage_tolerance')
+             or has_permission('hr.validate_resignations')
+             or has_permission('hr.validate_vacations')
+             or has_permission('hr.validate_suspensions')
+             or has_function('hr.consolidado_corte') %}
+          {% if show_hr_section %}
           <div class="flex flex-col gap-0.5">
-            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Talento humano y nómina</span>
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Talento humano</span>
             {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','sst','supervisor_sst','contabilidad') %}
             {% set is_emp = request.path.startswith('/rrhh/empleados') or request.path.startswith('/rrhh/contratistas') %}
             <a href="{{ url_for('employees.employee_list') }}" class="{{ nav_active if is_emp else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_emp %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">badge</span>
-              <span class="sidebar-label font-label text-label-lg">Empleados y contratistas</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Personal</span>
             </a>
             {% endif %}
-            {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst','contabilidad') %}
+            {% if has_role('gerencia','rrhh','asistente_administrativa','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst','contabilidad') or has_permission('attendance.manage_tolerance') %}
             {% set is_att = request.path == '/asistencia/' or request.path == '/asistencia' or request.path.startswith('/asistencia/horarios') %}
             <a href="{{ url_for('attendance.index') }}" class="{{ nav_active if is_att else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_att %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">fact_check</span>
-              <span class="sidebar-label font-label text-label-lg">Asistencia y horarios</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Asistencia</span>
             </a>
             {% endif %}
-            {% if has_role('gerencia','rrhh','asistente_administrativa','contabilidad','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst') %}
+            {% if has_role('gerencia','rrhh','asistente_administrativa','contabilidad','coordinador_operativo','supervisor_operaciones','sst','supervisor_sst') or has_permission('hr.validate_resignations') or has_permission('hr.validate_vacations') or has_permission('hr.validate_suspensions') or has_function('hr.consolidado_corte') %}
             {% set is_cut = request.path.startswith('/rrhh/novedades-corte') %}
             <a href="{{ url_for('hr.cutoff_novelties') }}" class="{{ nav_active if is_cut else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cut %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">summarize</span>
-              <span class="sidebar-label font-label text-label-lg">Novedades por corte</span>
-            </a>
-            {% endif %}
-            {% if has_role('gerencia','rrhh','asistente_administrativa','contabilidad') %}
-            {% set is_pay = request.path.startswith('/rrhh/nomina') %}
-            <a href="{{ url_for('hr.payroll_list') }}" class="{{ nav_active if is_pay else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_pay %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">payments</span>
-              <span class="sidebar-label font-label text-label-lg">Nómina</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Novedades de corte</span>
             </a>
             {% endif %}
             {% if has_role('gerencia','rrhh','coordinador_operativo','supervisor_operaciones') %}
             {% set is_evl = request.path.startswith('/rrhh/evaluaciones-9box') %}
             <a href="{{ url_for('hr.evaluation_list') }}" class="{{ nav_active if is_evl else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_evl %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">bar_chart</span>
-              <span class="sidebar-label font-label text-label-lg">Desempeño 9-Box</span>
-            </a>
-            {% endif %}
-            {% if has_role('gerencia','rrhh','asistente_administrativa') %}
-            {% set is_doc = request.path == '/documentos' or request.path.startswith('/documentos/plantillas') %}
-            <a href="{{ url_for('documents.index') }}" class="{{ nav_active if is_doc else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_doc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">folder_open</span>
-              <span class="sidebar-label font-label text-label-lg">Documentos</span>
-            </a>
-            {% set is_cert = request.path == '/documentos/certificado-laboral' %}
-            <a href="{{ url_for('documents.labor_certificate') }}" class="{{ nav_active if is_cert else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cert %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">description</span>
-              <span class="sidebar-label font-label text-label-lg">Certificado laboral</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Evaluaciones</span>
             </a>
             {% endif %}
           </div>
           {% endif %}
 
-          {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones','asistente_administrativa','rrhh','conductor') %}
+          {% if has_role('gerencia','rrhh','asistente_administrativa') or has_function('hr.certificados') %}
           <div class="flex flex-col gap-0.5">
-            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">SST, calidad y novedades</span>
-            {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones','asistente_administrativa') %}
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Documentos</span>
+            {% set is_doc = request.path == '/documentos' or request.path.startswith('/documentos/plantillas') %}
+            <a href="{{ url_for('documents.index') }}" class="{{ nav_active if is_doc else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_doc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">folder_open</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Documentos</span>
+            </a>
+            {% set is_cert = request.path == '/documentos/certificado-laboral' %}
+            <a href="{{ url_for('documents.labor_certificate') }}" class="{{ nav_active if is_cert else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cert %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">description</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Certificado laboral</span>
+            </a>
+          </div>
+          {% endif %}
+
+          {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones','asistente_administrativa','rrhh','conductor') or has_permission('sst.validate_incapacities') or has_function('sst.incapacidades') or has_function('sst.novedades') %}
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">SST y calidad</span>
+            {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones','asistente_administrativa') or has_permission('sst.validate_incapacities') or has_function('sst.incapacidades') or has_function('sst.novedades') %}
             {% set is_sst = request.path.startswith('/sst') %}
             <a href="{{ url_for('sst.dashboard') }}" class="{{ nav_active if is_sst else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_sst %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">health_and_safety</span>
-              <span class="sidebar-label font-label text-label-lg">Panel SST / HSE</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Panel SST</span>
             </a>
             {% endif %}
             {% set is_nov = request.path.startswith('/novedades') %}
             <a href="{{ url_for('sst.novedades_panel') }}" class="{{ nav_active if is_nov else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_nov %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">campaign</span>
-              <span class="sidebar-label font-label text-label-lg">Panel de novedades</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Novedades de campo</span>
             </a>
             {% if has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones') %}
             {% set is_audq = request.path.startswith('/recursos/auditorias') %}
             <a href="{{ url_for('resources.audits_list') }}" class="{{ nav_active if is_audq else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_audq %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">verified</span>
-              <span class="sidebar-label font-label text-label-lg">Calidad y auditorías</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Calidad y auditorías</span>
             </a>
             {% endif %}
           </div>
           {% endif %}
 
-          {% if has_role('gerencia','contabilidad') %}
+          {% set show_pay = has_role('gerencia','rrhh','asistente_administrativa','contabilidad') or has_permission('payroll.calculate') or has_permission('payroll.review') or has_permission('payroll.approve') or has_permission('payroll.close') %}
+          {% set show_acc = has_role('gerencia','contabilidad') or has_permission('accounting.create') or has_permission('accounting.post') or has_permission('accounting.void') or has_permission('accounting.export') %}
+          {% if show_pay or show_acc %}
           <div class="flex flex-col gap-0.5">
-            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Finanzas</span>
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Finanzas y nómina</span>
+            {% if show_pay %}
+            {% set is_pay = request.path.startswith('/rrhh/nomina') %}
+            <a href="{{ url_for('hr.payroll_list') }}" class="{{ nav_active if is_pay else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_pay %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">payments</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Nómina</span>
+            </a>
+            {% endif %}
+            {% if show_acc %}
             {% set is_acc = request.path.startswith('/contabilidad') %}
             <a href="{{ url_for('accounting.index') }}" class="{{ nav_active if is_acc else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_acc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">account_balance</span>
-              <span class="sidebar-label font-label text-label-lg">Contabilidad</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Contabilidad</span>
+            </a>
+            {% endif %}
+          </div>
+          {% endif %}
+
+          {% if has_role('gerencia') or has_permission('users.manage') or has_permission('audit.view') %}
+          <div class="flex flex-col gap-0.5">
+            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Administración</span>
+            {% if is_admin or has_permission('users.manage') %}
+            {% set is_adm = request.path == '/admin' %}
+            <a href="{{ url_for('admin.console') }}" class="{{ nav_active if is_adm else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_adm %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">settings</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Centro admin</span>
+            </a>
+            {% set is_usr = request.path.startswith('/admin/usuarios') %}
+            <a href="{{ url_for('admin.users_list') }}" class="{{ nav_active if is_usr else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_usr %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">manage_accounts</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Usuarios</span>
+            </a>
+            {% set is_prm = request.path.startswith('/admin/permisos') %}
+            <a href="{{ url_for('admin.permissions_matrix') }}" class="{{ nav_active if is_prm else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_prm %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">tune</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Permisos</span>
+            </a>
+            {% set is_fnc = request.path.startswith('/admin/funciones') %}
+            <a href="{{ url_for('admin.functions_matrix') }}" class="{{ nav_active if is_fnc else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_fnc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">checklist</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Funciones</span>
+            </a>
+            {% endif %}
+            {% set is_auds = request.path.startswith('/admin/auditoria') %}
+            <a href="{{ url_for('admin.audit_list') }}" class="{{ nav_active if is_auds else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_auds %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">policy</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Auditoría</span>
             </a>
           </div>
           {% endif %}
 
           <div class="flex flex-col gap-0.5">
             <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Mi cuenta</span>
+            {% set is_prf = request.path == '/rrhh/mi-perfil' %}
+            <a href="{{ url_for('employees.my_profile') }}" class="{{ nav_active if is_prf else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">account_circle</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Mi perfil</span>
+            </a>
+            {% if not is_admin %}
+            {% set is_my_att = request.path.startswith('/asistencia/mi-asistencia') %}
+            <a href="{{ url_for('attendance.my_attendance') }}" class="{{ nav_active if is_my_att else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">event_available</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Mi asistencia</span>
+            </a>
+            {% if has_role('jardinero') and not has_role('gerencia','sst','supervisor_sst','coordinador_operativo','supervisor_operaciones','conductor') %}
+            {% set is_rep = request.path.startswith('/sst/incidentes/nuevo') %}
+            <a href="{{ url_for('sst.incident_create') }}" class="{{ nav_active if is_rep else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">report_problem</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Reportar novedad</span>
+            </a>
+            {% endif %}
+            {% endif %}
             {% set is_ntf = request.path.startswith('/notificaciones') %}
             <a href="{{ url_for('notifications.notification_list') }}" class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded {{ 'bg-primary-container text-on-primary-container' if is_ntf else 'text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface' }} transition-colors duration-state-change">
               <span class="flex items-center gap-3 min-w-0">
                 <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_ntf %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">notifications</span>
-                <span class="sidebar-label font-label text-label-lg">Notificaciones</span>
+                <span class="sidebar-label font-label text-label-lg truncate">Notificaciones</span>
               </span>
               {% if unread_notifications_count %}
               <span class="sidebar-label inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-error text-on-error tabular-nums">
@@ -305,54 +380,10 @@
               </span>
               {% endif %}
             </a>
-            {% set is_prf = request.path == '/rrhh/mi-perfil' %}
-            <a href="{{ url_for('employees.my_profile') }}" class="{{ nav_active if is_prf else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">account_circle</span>
-              <span class="sidebar-label font-label text-label-lg">Mi perfil</span>
-            </a>
-            {% if not is_admin %}
-            {% set is_my_att = request.path.startswith('/asistencia/mi-asistencia') %}
-            <a href="{{ url_for('attendance.my_attendance') }}" class="{{ nav_active if is_my_att else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">event_available</span>
-              <span class="sidebar-label font-label text-label-lg">Mi asistencia</span>
-            </a>
-            {% endif %}
             {% set is_pwd = request.endpoint == 'auth.change_password' %}
             <a href="{{ url_for('auth.change_password') }}" class="{{ nav_active if is_pwd else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">key</span>
-              <span class="sidebar-label font-label text-label-lg">Cambiar contraseña</span>
-            </a>
-          </div>
-
-          {% if has_role('gerencia') %}
-          <div class="flex flex-col gap-0.5">
-            <span class="sidebar-section-title px-2.5 pb-1 font-label text-label-sm uppercase text-on-surface-subtle-text">Administración</span>
-            {% if is_admin %}
-            {% set is_adm = request.path == '/admin' %}
-            <a href="{{ url_for('admin.console') }}" class="{{ nav_active if is_adm else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_adm %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">settings</span>
-              <span class="sidebar-label font-label text-label-lg">Centro administrativo</span>
-            </a>
-            {% set is_usr = request.path.startswith('/admin/usuarios') %}
-            <a href="{{ url_for('admin.users_list') }}" class="{{ nav_active if is_usr else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_usr %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">manage_accounts</span>
-              <span class="sidebar-label font-label text-label-lg">Usuarios y roles</span>
-            </a>
-            {% set is_prm = request.path.startswith('/admin/permisos') %}
-            <a href="{{ url_for('admin.permissions_matrix') }}" class="{{ nav_active if is_prm else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_prm %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">tune</span>
-              <span class="sidebar-label font-label text-label-lg">Matriz de permisos</span>
-            </a>
-            {% set is_fnc = request.path.startswith('/admin/funciones') %}
-            <a href="{{ url_for('admin.functions_matrix') }}" class="{{ nav_active if is_fnc else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_fnc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">checklist</span>
-              <span class="sidebar-label font-label text-label-lg">Matriz de funciones</span>
-            </a>
-            {% endif %}
-            {% set is_auds = request.path.startswith('/admin/auditoria') %}
-            <a href="{{ url_for('admin.audit_list') }}" class="{{ nav_active if is_auds else nav_idle }}">
-              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_auds %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">policy</span>
-              <span class="sidebar-label font-label text-label-lg">Auditoría</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Cambiar contraseña</span>
             </a>
           </div>
           {% endif %}

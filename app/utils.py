@@ -125,6 +125,13 @@ def audit_event(action, module, entity_type, entity_id=None, *, result="success"
     """Write one sanitized audit event using the caller's current transaction."""
     current_user = g.get("user")
     correlation_id = correlation_id or g.get("audit_correlation_id") or str(uuid.uuid4())
+    meta_payload = dict(metadata) if isinstance(metadata, dict) else ({} if metadata is None else {"value": metadata})
+    if current_user:
+        meta_payload.setdefault("actor_name", current_user["full_name"])
+        if "username" in current_user.keys() and current_user["username"]:
+            meta_payload.setdefault("actor_username", current_user["username"])
+    else:
+        meta_payload.setdefault("actor_name", "Sistema/API")
     db = get_db()
     db.execute(
         """INSERT INTO audit_log
@@ -137,7 +144,7 @@ def audit_event(action, module, entity_type, entity_id=None, *, result="success"
             json.dumps(_audit_safe(before), ensure_ascii=False, default=str) if before is not None else None,
             json.dumps(_audit_safe(after), ensure_ascii=False, default=str) if after is not None else None,
             correlation_id,
-            json.dumps(_audit_safe(metadata), ensure_ascii=False, default=str) if metadata is not None else None,
+            json.dumps(_audit_safe(meta_payload), ensure_ascii=False, default=str),
             datetime.now(timezone.utc).isoformat(),
         ),
     )
@@ -207,3 +214,112 @@ def permission_required(permission_code):
         return wrapped_view
 
     return decorator
+
+
+def has_any_permission(*permission_codes):
+    return any(has_permission(code) for code in permission_codes)
+
+
+def has_function(function_code):
+    current_roles = {row["name"] for row in g.get("user_roles", [])}
+    if "admin" in current_roles:
+        return True
+    db = get_db()
+    current_user = g.get("user")
+    if not current_user:
+        return False
+    emp_id = current_user["employee_id"] if "employee_id" in current_user.keys() else None
+    if emp_id:
+        row = db.execute(
+            """
+            SELECT 1
+            FROM employee_functions ef
+            JOIN job_functions jf ON jf.id = ef.function_id
+            WHERE ef.employee_id = %s AND jf.code = %s AND jf.is_active = 1
+            LIMIT 1
+            """,
+            (emp_id, function_code),
+        ).fetchone()
+        if row is not None:
+            return True
+    if not current_roles:
+        return False
+    placeholders = ", ".join("%s" for _ in current_roles)
+    row = db.execute(
+        f"""
+        SELECT 1
+        FROM role_functions rf
+        JOIN roles r ON r.id = rf.role_id
+        JOIN job_functions jf ON jf.id = rf.function_id
+        WHERE jf.code = %s AND jf.is_active = 1 AND r.name IN ({placeholders})
+        LIMIT 1
+        """,
+        [function_code, *sorted(current_roles)],
+    ).fetchone()
+    return row is not None
+
+
+def access_required(roles=(), permissions=(), functions=()):
+    """Permite acceso si el usuario es admin o cumple al menos un rol, permiso granular o función."""
+    allowed_roles = set(roles) | {"admin"}
+
+    def decorator(view):
+        @wraps(view)
+        def wrapped_view(*args, **kwargs):
+            current_roles = {row["name"] for row in g.get("user_roles", [])}
+            if current_roles.intersection(allowed_roles):
+                return view(*args, **kwargs)
+            if permissions and any(has_permission(code) for code in permissions):
+                return view(*args, **kwargs)
+            if functions and any(has_function(code) for code in functions):
+                return view(*args, **kwargs)
+            try:
+                audit_event(
+                    "authorization_rejected",
+                    "security",
+                    "authorization",
+                    result="rejected",
+                    reason="Sin rol, permiso granular ni función habilitante",
+                    metadata={
+                        "required_roles": sorted(allowed_roles),
+                        "required_permissions": list(permissions),
+                        "required_functions": list(functions),
+                        "path": request.path,
+                        "method": request.method,
+                    },
+                )
+            except Exception:
+                pass
+            abort(403)
+
+        return wrapped_view
+
+    return decorator
+
+
+def get_employee_functions(employee_id):
+    """Devuelve las funciones efectivas de un colaborador (asignación individual + heredadas por cargo/rol)."""
+    if not employee_id:
+        return []
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT f.id, f.code, f.area, f.name, f.description,
+               MAX(CASE WHEN uf.employee_id IS NOT NULL THEN 1 ELSE 0 END) AS is_individual
+        FROM job_functions f
+        LEFT JOIN employee_functions uf
+               ON uf.function_id = f.id AND uf.employee_id = %s
+        LEFT JOIN users u
+               ON u.employee_id = %s AND u.is_active = 1
+        LEFT JOIN user_roles ur
+               ON ur.user_id = u.id
+        LEFT JOIN role_functions rf
+               ON rf.function_id = f.id AND rf.role_id = ur.role_id
+        WHERE f.is_active = 1
+          AND (uf.employee_id IS NOT NULL OR rf.role_id IS NOT NULL)
+        GROUP BY f.id, f.code, f.area, f.name, f.description
+        ORDER BY f.area, f.name
+        """,
+        (employee_id, employee_id),
+    ).fetchall()
+    return [dict(r) for r in rows]

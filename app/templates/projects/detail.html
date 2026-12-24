@@ -502,9 +502,167 @@
     {% endif %}
   </div>
 </div>
+
+<!-- DOCUMENTACIÓN DEL PROYECTO: Facturas, Actas, Dossieres, Contratos, Informes, Planos -->
+<section id="documentacion" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-col gap-0.5">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">folder_open</span>
+        <h2 class="font-headline text-title-md text-on-surface">Documentación del proyecto</h2>
+        <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm tabular-nums">{{ project_documents|length }}</span>
+      </div>
+      <p class="font-body text-body-sm text-on-surface-muted">Facturas, actas, dossieres, contratos, informes, planos y soportes SST organizados en un solo expediente.</p>
+    </div>
+    {% if has_role('admin', 'gerencia', 'coordinador_operativo', 'asistente_administrativa', 'rrhh', 'contabilidad', 'sst', 'supervisor_sst') %}
+    <button type="button" id="toggle-pdoc-form" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">upload_file</span>
+      <span>Subir documento</span>
+    </button>
+    {% endif %}
+  </div>
+
+  {% if has_role('admin', 'gerencia', 'coordinador_operativo', 'asistente_administrativa', 'rrhh', 'contabilidad', 'sst', 'supervisor_sst') %}
+  <div id="pdoc-upload-wrap" class="hidden px-5 py-4 border-b border-outline-subtle bg-surface-canvas">
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('projects.project_document_upload', project_id=project.id) }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="md:col-span-3 flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface-muted">Apartado / categoría *</label>
+        <select name="category" data-no-filter required class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface">
+          {% for key, label in doc_categories.items() %}
+          <option value="{{ key }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface-muted">Título o descripción *</label>
+        <input name="title" required placeholder="Ej. Factura FE-1042, Acta de inicio, Dossier mensual..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+      </div>
+      <div class="md:col-span-2 flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface-muted">Radicado / N.°</label>
+        <input name="reference_code" placeholder="Ej. ACT-003" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono text-on-surface">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface-muted">Fecha del documento</label>
+        <input type="date" name="doc_date" value="{{ today_iso }}" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono text-on-surface">
+      </div>
+      <div class="md:col-span-5 flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface-muted">Archivo * (PDF, imagen, Excel, Word, CSV o ZIP)</label>
+        <input type="file" name="document_file" required accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv,.doc,.docx,.zip" class="block w-full text-body-sm text-on-surface-muted file:mr-3 file:py-1 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface file:font-label file:text-label-sm">
+      </div>
+      <div class="md:col-span-5 flex flex-col gap-1">
+        <label class="font-label text-label-sm text-on-surface-muted">Nota (opcional)</label>
+        <input name="notes" placeholder="Observación breve opcional..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-body text-on-surface">
+      </div>
+      <div class="md:col-span-2 flex items-center justify-end gap-2">
+        <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">
+          <span class="material-symbols-outlined text-[17px]" aria-hidden="true">save</span>
+          <span>Guardar</span>
+        </button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  <!-- Filtros por apartado -->
+  <div class="px-5 py-2.5 border-b border-outline-subtle bg-surface flex flex-wrap items-center gap-1.5">
+    <button type="button" data-pdoc-cat="" class="pdoc-pill px-2.5 py-1 rounded-full border border-primary bg-primary-container text-on-primary-container font-label text-label-sm">Todos ({{ project_documents|length }})</button>
+    {% for key, label in doc_categories.items() %}
+    <button type="button" data-pdoc-cat="{{ key }}" class="pdoc-pill px-2.5 py-1 rounded-full border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-sm">{{ label }} (<span data-pdoc-count="{{ key }}">0</span>)</button>
+    {% endfor %}
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">APARTADO</th>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted">DOCUMENTO</th>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted whitespace-nowrap">RADICADO</th>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted whitespace-nowrap">FECHA</th>
+          <th class="px-4 py-2.5 font-label text-label-sm text-on-surface-muted whitespace-nowrap">SUBIDO POR</th>
+          <th class="px-5 py-2.5 font-label text-label-sm text-on-surface-muted text-right">ACCIONES</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for doc in project_documents %}
+        <tr class="pdoc-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60" data-cat="{{ doc.category }}">
+          <td class="px-4 py-3 whitespace-nowrap">
+            <span class="inline-flex items-center px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle font-label text-[11px] text-on-surface">{{ doc_categories.get(doc.category, doc.category) }}</span>
+          </td>
+          <td class="px-4 py-3">
+            <div class="font-label text-label-md text-on-surface">{{ doc.title }}</div>
+            <div class="font-mono text-[11px] text-on-surface-subtle-text">
+              {{ doc.original_name }}{% if doc.file_size %} · {{ (doc.file_size / 1024)|round(1) }} KB{% endif %}{% if doc.notes %} · {{ doc.notes }}{% endif %}
+            </div>
+          </td>
+          <td class="px-4 py-3 font-mono text-mono-sm text-on-surface-muted whitespace-nowrap">{{ doc.reference_code or '—' }}</td>
+          <td class="px-4 py-3 font-mono text-mono-sm text-on-surface-muted whitespace-nowrap">{{ doc.doc_date or (doc.created_at[:10] if doc.created_at else '—') }}</td>
+          <td class="px-4 py-3 font-body text-body-sm text-on-surface-muted whitespace-nowrap">{{ doc.uploader_name or 'Sistema' }}</td>
+          <td class="px-5 py-3 text-right whitespace-nowrap">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              <a href="{{ url_for('projects.project_document_download', project_id=project.id, doc_id=doc.id) }}" target="_blank" class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-primary/30 bg-surface text-primary hover:bg-primary-container font-label text-label-sm">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">download</span>
+                <span>Abrir</span>
+              </a>
+              {% if has_role('admin', 'gerencia', 'coordinador_operativo', 'asistente_administrativa', 'rrhh') %}
+              <form method="post" action="{{ url_for('projects.project_document_delete', project_id=project.id, doc_id=doc.id) }}" onsubmit="return confirm('¿Retirar este documento del expediente?');" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" aria-label="Eliminar documento {{ doc.title }}" class="inline-flex items-center justify-center w-7 h-7 rounded border border-outline-subtle bg-surface text-error hover:bg-error-container">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="px-5 py-8 text-center font-body text-body-sm text-on-surface-subtle-text">Aún no hay documentos cargados en este proyecto. Usa «Subir documento» para archivar facturas, actas, dossieres o planos.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}
 
 {% block scripts %}
+<script>
+(function () {
+  const toggleBtn = document.getElementById('toggle-pdoc-form');
+  const uploadWrap = document.getElementById('pdoc-upload-wrap');
+  toggleBtn?.addEventListener('click', () => { uploadWrap?.classList.toggle('hidden'); });
+
+  const pdocRows = Array.from(document.querySelectorAll('.pdoc-row'));
+  const pills = Array.from(document.querySelectorAll('.pdoc-pill'));
+  const counts = {};
+  pdocRows.forEach(tr => {
+    const c = tr.dataset.cat || 'otro';
+    counts[c] = (counts[c] || 0) + 1;
+  });
+  document.querySelectorAll('[data-pdoc-count]').forEach(sp => {
+    sp.textContent = counts[sp.dataset.pdocCount] || 0;
+  });
+  pills.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cat = btn.dataset.pdocCat || '';
+      pills.forEach(x => {
+        const on = (x.dataset.pdocCat || '') === cat;
+        x.classList.toggle('border-primary', on);
+        x.classList.toggle('bg-primary-container', on);
+        x.classList.toggle('text-on-primary-container', on);
+        x.classList.toggle('border-outline-subtle', !on);
+        x.classList.toggle('bg-surface', !on);
+        x.classList.toggle('text-on-surface-muted', !on);
+      });
+      pdocRows.forEach(tr => {
+        tr.classList.toggle('hidden', Boolean(cat && tr.dataset.cat !== cat));
+      });
+    });
+  });
+})();
+</script>
 {% if has_role('admin', 'gerencia', 'coordinador_operativo') %}
 <script>
 const resourceType = document.getElementById('resource-type');

@@ -18,7 +18,7 @@
     <a href="{{ url_for('hr.cutoff_novelties_export_csv', start_date=start_date, end_date=end_date, period_id=(selected_period.id if selected_period else ''), novelty_type=filters.novelty_type, project_id=filters.project_id) }}"
        class="inline-flex items-center gap-2 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle transition-colors">
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
-      <span class="font-label text-label-md">CSV</span>
+      <span class="font-label text-label-md">Excel / CSV</span>
     </a>
   </div>
 </section>
@@ -52,23 +52,33 @@
         {% endfor %}
       </select>
     </div>
-    <div class="lg:col-span-3 flex items-center gap-2">
-      <select name="novelty_type" data-no-filter aria-label="Tipo" class="flex-1 rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-body text-on-surface">
-        <option value="">Todos los tipos</option>
-        {% for key, label in novelty_types.items() %}
-        <option value="{{ key }}" {% if filters.novelty_type == key %}selected{% endif %}>{{ label }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit" class="px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Aplicar</button>
+    <div class="lg:col-span-3 flex flex-col gap-1">
+      <label class="font-label text-label-sm text-on-surface-muted">Tipo de novedad</label>
+      <div class="flex items-center gap-2">
+        <select name="novelty_type" data-no-filter aria-label="Tipo" class="flex-1 min-w-0 rounded border border-outline-subtle bg-surface px-2.5 pr-7 py-1.5 text-body-sm font-body text-on-surface">
+          <option value="">Todos</option>
+          {% for key, label in novelty_types.items() %}
+          <option value="{{ key }}" {% if filters.novelty_type == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm shrink-0">Aplicar</button>
+      </div>
     </div>
   </form>
-  <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-outline-subtle/70 text-body-sm">
-    <span class="font-label text-label-sm text-on-surface-muted">Integración automática activa:</span>
-    <span class="px-2.5 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[12px] text-on-surface">Asistencia: <strong>{{ src.get('attendance', 0) }}</strong></span>
-    <span class="px-2.5 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[12px] text-on-surface">RRHH: <strong>{{ src.get('hr', 0) }}</strong></span>
-    <span class="px-2.5 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[12px] text-on-surface">SST / Novedades: <strong>{{ src.get('sst', 0) }}</strong></span>
-    <span class="px-2.5 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[12px] text-on-surface">Nómina: <strong>{{ src.get('payroll', 0) }}</strong></span>
-    <span class="px-2.5 py-0.5 rounded-full bg-primary-container/60 text-on-primary-container font-label text-[12px]">Manuales: <strong>{{ src.get('manual', 0) }}</strong></span>
+  <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline-subtle/70 text-body-sm">
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="font-label text-label-sm text-on-surface-muted mr-1">Atajos de corte:</span>
+      <button type="button" id="btn-q-current" class="px-2.5 py-0.5 rounded border border-primary/30 bg-primary-container/50 text-on-primary-container hover:bg-primary-container font-label text-[12px]">Quincena actual</button>
+      <button type="button" id="btn-q-prev" class="px-2.5 py-0.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-[12px]">Quincena anterior</button>
+    </div>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="font-label text-label-sm text-on-surface-muted">Fuentes:</span>
+      <span class="px-2 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[11px] text-on-surface">Asist. <strong>{{ src.get('attendance', 0) }}</strong></span>
+      <span class="px-2 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[11px] text-on-surface">RRHH <strong>{{ src.get('hr', 0) }}</strong></span>
+      <span class="px-2 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[11px] text-on-surface">SST <strong>{{ src.get('sst', 0) }}</strong></span>
+      <span class="px-2 py-0.5 rounded-full bg-surface-subtle border border-outline-subtle font-label text-[11px] text-on-surface">Nómina <strong>{{ src.get('payroll', 0) }}</strong></span>
+      <span class="px-2 py-0.5 rounded-full bg-primary-container/60 text-on-primary-container font-label text-[11px]">Manual <strong>{{ src.get('manual', 0) }}</strong></span>
+    </div>
   </div>
 </section>
 
@@ -85,6 +95,8 @@
         ('horas_extra', 'Horas extra'),
         ('vacaciones', 'Vacaciones'),
         ('incapacidad', 'Incapacidad'),
+        ('suspension', 'Suspensión'),
+        ('reintegro', 'Reintegro'),
         ('reembolso_dias', 'Reembolso días'),
         ('inasistencia', 'Inasistencia'),
         ('licencia_permiso', 'Permiso'),
@@ -127,7 +139,7 @@
       </div>
       <div class="md:col-span-2 flex flex-col gap-1">
         <label for="qc_amount" class="font-label text-label-sm text-on-surface-muted">Valor COP (auto)</label>
-        <input id="qc_amount" type="number" min="0" step="100" name="amount" value="0" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono text-on-surface">
+        <input id="qc_amount" type="number" min="0" step="1" name="amount" value="0" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono text-on-surface">
       </div>
       <div class="md:col-span-3 flex flex-col gap-1">
         <label for="qc_notes" class="font-label text-label-sm text-on-surface-muted">Observación breve</label>
@@ -139,6 +151,18 @@
           <span>Agregar</span>
         </button>
       </div>
+    </div>
+
+    <!-- Selector de tipo de hora extra (Ley 2101: divisor automático 210/220/230 según fecha) -->
+    <div id="qc-overtime-fields" class="flex flex-wrap items-center gap-2.5 pt-2 border-t border-outline-subtle/60 bg-surface-subtle/30 px-3 py-2 rounded">
+      <label for="qc_ot_kind" class="font-label text-label-sm text-on-surface-muted">Tipo de hora extra:</label>
+      <select id="qc_ot_kind" name="overtime_kind" data-no-filter class="rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-body text-on-surface">
+        <option value="diurna" data-mult="1.25">Extra diurna (+25% · 1.25×)</option>
+        <option value="nocturna" data-mult="1.75">Extra nocturna (+75% · 1.75×)</option>
+        <option value="dom_diurna" data-mult="2.00">Extra dom./fest. diurna (+100% · 2.00×)</option>
+        <option value="dom_nocturna" data-mult="2.50">Extra dom./fest. nocturna (+150% · 2.50×)</option>
+      </select>
+      <span id="qc_ot_hint" class="font-body text-[12px] text-on-surface-subtle-text">Base legal Colombia (Ley 2101): divisor automático según la fecha.</span>
     </div>
 
     <!-- Campos adicionales para Vacaciones / Soportes de cambio de estatus -->
@@ -199,7 +223,7 @@
     <div class="font-headline text-title-md text-success tabular-nums mt-0.5">{{ kpi_counts.ingreso }}</div>
   </div>
   <div class="bg-surface border border-outline-subtle rounded-lg p-3 shadow-xs">
-    <div class="font-label text-label-sm text-on-surface-muted">Renuncias/Retiros</div>
+    <div class="font-label text-label-sm text-on-surface-muted truncate" title="Renuncias / Retiros">Retiros</div>
     <div class="font-headline text-title-md text-error tabular-nums mt-0.5">{{ kpi_counts.renuncia }}</div>
   </div>
   <div class="bg-surface border border-outline-subtle rounded-lg p-3 shadow-xs">
@@ -208,18 +232,80 @@
   </div>
 </section>
 
-{% if pending_vacations %}
-<section id="vacaciones-validar" class="bg-surface border border-info/40 rounded-lg shadow-xs overflow-hidden">
-  <div class="px-5 py-3.5 border-b border-outline-subtle bg-info-container/25 flex flex-wrap items-center justify-between gap-2">
-    <div>
-      <h2 class="font-headline text-title-md text-on-surface">Vacaciones por aprobar ({{ pending_vacations|length }})</h2>
-      <p class="font-body text-body-sm text-on-surface-muted">Requiere carta o soporte cargado + aprobación de Gerencia o Coordinación. Al aprobar cambia el estatus del colaborador a <strong>En vacaciones</strong>.</p>
+{% if active_vacation_employees %}
+<details id="en-vacaciones-activos" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-5 py-3 cursor-pointer select-none hover:bg-surface-subtle/50 flex flex-wrap items-center justify-between gap-2">
+    <span class="font-headline text-title-sm text-on-surface">Colaboradores en vacaciones</span>
+    <span class="px-2.5 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted font-label text-label-sm tabular-nums">{{ active_vacation_employees|length }}</span>
+  </summary>
+  <div class="divide-y divide-outline-subtle border-t border-outline-subtle">
+    {% for ve in active_vacation_employees %}
+    <div class="px-5 py-3.5 flex flex-col gap-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="font-label text-label-md text-on-surface">{{ ve.name }} <span class="font-mono text-mono-sm text-on-surface-subtle-text">({{ ve.identification_number }})</span></div>
+          <div class="font-body text-body-sm text-on-surface-muted">
+            {% if ve.vac_start and ve.vac_end %}
+            Vacaciones: <strong>{{ ve.vac_start }} → {{ ve.vac_end }}</strong> · Reintegro automático el día siguiente al fin
+            {% else %}
+            <span class="text-warning font-medium">Sin fechas establecidas</span> — indica inicio y fin abajo para activar el reintegro automático
+            {% endif %}
+          </div>
+        </div>
+        {% if has_role('admin', 'gerencia', 'rrhh', 'coordinador_operativo') %}
+        <form method="post" action="{{ url_for('hr.cutoff_reintegrate_employee', employee_id=ve.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+          <button type="submit" class="px-3 py-1 rounded border border-success text-success hover:bg-success-container font-label text-label-sm">Reintegrar ahora</button>
+        </form>
+        {% endif %}
+      </div>
+      {% if has_role('admin', 'gerencia', 'rrhh', 'coordinador_operativo', 'asistente_administrativa') %}
+      <form method="post" action="{{ url_for('hr.cutoff_vacation_set_dates', employee_id=ve.id) }}" class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end bg-surface-subtle/40 p-2.5 rounded border border-outline-subtle">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+        <div class="sm:col-span-3 flex flex-col gap-0.5">
+          <label class="font-label text-[11px] text-on-surface-muted">Fecha inicio *</label>
+          <input type="date" name="start_date" value="{{ ve.vac_start or start_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-mono text-on-surface">
+        </div>
+        <div class="sm:col-span-3 flex flex-col gap-0.5">
+          <label class="font-label text-[11px] text-on-surface-muted">Fecha fin *</label>
+          <input type="date" name="end_date" value="{{ ve.vac_end or end_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-mono text-on-surface">
+        </div>
+        <div class="sm:col-span-2 flex flex-col gap-0.5">
+          <label class="font-label text-[11px] text-on-surface-muted">Reemplazo</label>
+          <select name="requires_replacement" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-body text-on-surface">
+            <option value="0">No</option>
+            <option value="1">Sí</option>
+          </select>
+        </div>
+        <div class="sm:col-span-2 flex flex-col gap-0.5">
+          <label class="font-label text-[11px] text-on-surface-muted">Quien reemplaza</label>
+          <select name="replacement_employee_id" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-body text-on-surface">
+            <option value="">Ninguno</option>
+            {% for emp in employees %}
+            <option value="{{ emp.id }}">{{ emp.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <button type="submit" class="w-full px-3 py-1 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Guardar fechas</button>
+        </div>
+      </form>
+      {% endif %}
     </div>
-    <span class="px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm">
-      {{ pending_vacations|length }} pendiente{{ '' if (pending_vacations|length) == 1 else 's' }}
-    </span>
+    {% endfor %}
   </div>
-  <div class="divide-y divide-outline-subtle">
+</details>
+{% endif %}
+
+{% if pending_vacations %}
+<details id="vacaciones-validar" open class="bg-surface border border-info/40 rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-5 py-3 cursor-pointer select-none bg-info-container/25 hover:bg-info-container/40 flex flex-wrap items-center justify-between gap-2">
+    <span class="font-headline text-title-sm text-on-surface">Vacaciones por aprobar</span>
+    <span class="px-2.5 py-0.5 rounded-full bg-info-container text-on-info-container font-label text-label-sm tabular-nums">{{ pending_vacations|length }} pendiente{{ '' if (pending_vacations|length) == 1 else 's' }}</span>
+  </summary>
+  <div class="divide-y divide-outline-subtle border-t border-outline-subtle">
     {% for vac in pending_vacations %}
     <div class="px-5 py-3.5 flex flex-col gap-2.5">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -313,22 +399,145 @@
     </div>
     {% endfor %}
   </div>
-</section>
+</details>
+{% endif %}
+
+<!-- Suspensiones y reintegros por validar -->
+{% if pending_suspensions %}
+<details id="suspensiones-validar" open class="bg-surface border border-warning/40 rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-5 py-3 cursor-pointer select-none bg-warning-container/25 hover:bg-warning-container/40 flex flex-wrap items-center justify-between gap-2">
+    <span class="font-headline text-title-sm text-on-surface">Suspensiones y reintegros por validar</span>
+    <span class="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">{{ pending_suspensions|length }} pendiente{{ '' if (pending_suspensions|length) == 1 else 's' }}</span>
+  </summary>
+  <div class="divide-y divide-outline-subtle border-t border-outline-subtle">
+    {% for sus in pending_suspensions %}
+    <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle font-label text-label-sm text-on-surface">{{ novelty_types.get(sus.novelty_type, sus.novelty_type) }}</span>
+          <span class="font-label text-label-md text-on-surface">{{ sus.employee_name }} <span class="font-mono text-mono-sm text-on-surface-subtle-text">({{ sus.identification_number }})</span></span>
+        </div>
+        <div class="font-body text-body-sm text-on-surface-muted mt-0.5">
+          Vigencia: <strong>{{ sus.start_date }}{% if sus.end_date and sus.end_date != sus.start_date %} → {{ sus.end_date }}{% endif %}</strong>
+          {% if sus.novelty_type == 'suspension' %}({{ sus.quantity|round(0)|int }} días){% endif %}
+          {% if sus.notes %} · {{ sus.notes }}{% endif %}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        {% if sus.support_stored_name %}
+        <a href="{{ url_for('hr.download_support', stored_name=sus.support_stored_name) }}" target="_blank"
+           class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary-container text-on-primary-container font-label text-label-sm">
+          <span class="material-symbols-outlined text-[15px]">attach_file</span>
+          <span>Ver soporte</span>
+        </a>
+        {% else %}
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('hr.cutoff_novelty_upload_support', novelty_id=sus.id) }}" class="inline-flex items-center gap-1.5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+          <input type="file" name="support_file" accept=".pdf,.png,.jpg,.jpeg,.webp" required class="text-[11px] text-on-surface-muted max-w-[170px]">
+          <button type="submit" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-[11px]">Subir soporte</button>
+        </form>
+        {% endif %}
+        {% if can_validate_suspension %}
+        <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=sus.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+          <input type="hidden" name="status" value="approved">
+          <button type="submit" class="px-3 py-1 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Validar cambio</button>
+        </form>
+        <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=sus.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+          <input type="hidden" name="status" value="rejected">
+          <button type="submit" class="px-3 py-1 rounded border border-error text-error hover:bg-error-container font-label text-label-sm">Rechazar</button>
+        </form>
+        {% else %}
+        <span class="font-label text-label-sm text-on-surface-subtle-text">Pendiente de RRHH / Coordinación / Gerencia</span>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
+
+<!-- Incapacidades médicas por validar (sincronizado con SST) -->
+{% if pending_incapacities %}
+<details id="incapacidades-validar" open class="bg-surface border border-warning/35 rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-5 py-3 cursor-pointer select-none bg-warning-container/15 hover:bg-warning-container/30 flex flex-wrap items-center justify-between gap-2">
+    <span class="font-headline text-title-sm text-on-surface">Incapacidades médicas por validar</span>
+    <span class="px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums">{{ pending_incapacities|length }} pendiente{{ '' if (pending_incapacities|length) == 1 else 's' }}</span>
+  </summary>
+  <div class="divide-y divide-outline-subtle border-t border-outline-subtle">
+    {% for inc in pending_incapacities %}
+    <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="font-label text-label-md text-on-surface">{{ inc.employee_name }} <span class="font-mono text-mono-sm text-on-surface-subtle-text">({{ inc.identification_number }})</span></div>
+        <div class="font-body text-body-sm text-on-surface-muted">{{ inc.start_date }}{% if inc.end_date and inc.end_date != inc.start_date %} → {{ inc.end_date }}{% endif %} · {{ inc.notes or 'Incapacidad médica' }}</div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        {% if inc.support_stored_name %}
+        <a href="{{ url_for('hr.download_support', stored_name=inc.support_stored_name) }}" target="_blank"
+           class="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-primary-container text-on-primary-container font-label text-label-sm">
+          <span class="material-symbols-outlined text-[15px]">attach_file</span>
+          <span>Ver incapacidad</span>
+        </a>
+        {% else %}
+        <form method="post" enctype="multipart/form-data"
+              action="{{ url_for('attendance.upload_support', record_id=inc.id) if inc.origin == 'attendance' else url_for('hr.cutoff_novelty_upload_support', novelty_id=inc.id) }}"
+              class="inline-flex items-center gap-1.5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+          <input type="file" name="support_file" accept=".pdf,.png,.jpg,.jpeg,.webp" required class="text-[11px] text-on-surface-muted max-w-[170px]">
+          <button type="submit" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-[11px]">Subir soporte</button>
+        </form>
+        {% endif %}
+        {% if can_validate_incapacity %}
+          {% if inc.origin == 'attendance' %}
+          <form method="post" action="{{ url_for('attendance.validate_record', record_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+            <input type="hidden" name="decision" value="validated">
+            <button type="submit" class="px-3 py-1 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Validar SST</button>
+          </form>
+          <form method="post" action="{{ url_for('attendance.validate_record', record_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+            <input type="hidden" name="decision" value="rejected">
+            <button type="submit" class="px-3 py-1 rounded border border-error text-error hover:bg-error-container font-label text-label-sm">Rechazar</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+            <input type="hidden" name="status" value="approved">
+            <button type="submit" class="px-3 py-1 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm">Validar SST</button>
+          </form>
+          <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=inc.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+            <input type="hidden" name="status" value="rejected">
+            <button type="submit" class="px-3 py-1 rounded border border-error text-error hover:bg-error-container font-label text-label-sm">Rechazar</button>
+          </form>
+          {% endif %}
+        {% else %}
+        <span class="font-label text-label-sm text-on-surface-subtle-text">Pendiente de validación SST</span>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</details>
 {% endif %}
 
 <!-- Renuncias y retiros por validar (validación manual por SST o Coordinación) -->
 {% if pending_resignations %}
-<section id="renuncias-retiros" class="bg-surface border border-error/30 rounded-lg shadow-xs overflow-hidden">
-  <div class="px-5 py-3.5 border-b border-outline-subtle bg-error-container/20 flex flex-wrap items-center justify-between gap-2">
-    <div>
-      <h2 class="font-headline text-title-md text-on-surface">Renuncias y retiros por validar ({{ pending_resignations|length }})</h2>
-      <p class="font-body text-body-sm text-on-surface-muted">Validación manual por SST o Coordinación Operativa. Al aprobar se inactiva al colaborador y se retira de cuadrillas.</p>
-    </div>
-    <span class="px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container font-label text-label-sm">
-      {{ pending_resignations|length }} pendiente{{ '' if (pending_resignations|length) == 1 else 's' }}
-    </span>
-  </div>
-  <div class="divide-y divide-outline-subtle">
+<details id="renuncias-retiros" open class="bg-surface border border-error/30 rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-5 py-3 cursor-pointer select-none bg-error-container/20 hover:bg-error-container/35 flex flex-wrap items-center justify-between gap-2">
+    <span class="font-headline text-title-sm text-on-surface">Renuncias y retiros por validar</span>
+    <span class="px-2.5 py-0.5 rounded-full bg-error-container text-on-error-container font-label text-label-sm tabular-nums">{{ pending_resignations|length }} pendiente{{ '' if (pending_resignations|length) == 1 else 's' }}</span>
+  </summary>
+  <div class="divide-y divide-outline-subtle border-t border-outline-subtle">
     {% for res in pending_resignations %}
     <div class="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -342,6 +551,13 @@
           <span class="material-symbols-outlined text-[15px]">attach_file</span>
           <span>Ver soporte</span>
         </a>
+        {% else %}
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('hr.cutoff_novelty_upload_support', novelty_id=res.id) }}" class="inline-flex items-center gap-1.5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ url_for('hr.cutoff_novelties', start_date=start_date, end_date=end_date) }}">
+          <input type="file" name="support_file" accept=".pdf,.png,.jpg,.jpeg,.webp" required class="text-[11px] text-on-surface-muted max-w-[170px]">
+          <button type="submit" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-[11px]">Subir carta</button>
+        </form>
         {% endif %}
         {% if can_validate_resignation %}
         <form method="post" action="{{ url_for('hr.cutoff_novelty_status', novelty_id=res.id) }}" class="inline">
@@ -363,17 +579,23 @@
     </div>
     {% endfor %}
   </div>
-</section>
+</details>
 {% endif %}
 
-<!-- Pestañas Consolidado / Detalle -->
-<div class="inline-flex rounded-lg bg-surface-subtle p-1 border border-outline-subtle w-fit" role="tablist">
-  <button type="button" data-cut-tab="summary" role="tab" aria-selected="true" class="cut-tab-btn px-4 py-1.5 rounded bg-surface text-on-surface shadow-xs font-label text-label-md">
-    Consolidado por colaborador ({{ employee_summary|length }})
-  </button>
-  <button type="button" data-cut-tab="detail" role="tab" aria-selected="false" class="cut-tab-btn px-4 py-1.5 rounded text-on-surface-muted hover:text-on-surface font-label text-label-md">
-    Detalle integrado ({{ items|length }})
-  </button>
+<!-- Pestañas Consolidado / Detalle + búsqueda rápida -->
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div class="inline-flex rounded-lg bg-surface-subtle p-1 border border-outline-subtle w-fit" role="tablist">
+    <button type="button" data-cut-tab="summary" role="tab" aria-selected="true" class="cut-tab-btn px-4 py-1.5 rounded bg-surface text-on-surface shadow-xs font-label text-label-md">
+      Consolidado por colaborador ({{ employee_summary|length }})
+    </button>
+    <button type="button" data-cut-tab="detail" role="tab" aria-selected="false" class="cut-tab-btn px-4 py-1.5 rounded text-on-surface-muted hover:text-on-surface font-label text-label-md">
+      Detalle integrado ({{ items|length }})
+    </button>
+  </div>
+  <label class="relative">
+    <span class="material-symbols-outlined text-[16px] text-on-surface-subtle-text absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+    <input id="cut-quick-search" type="search" placeholder="Buscar colaborador u obra..." aria-label="Filtrar novedades del corte" class="w-64 rounded border border-outline-subtle bg-surface pl-8 pr-3 py-1.5 text-body-sm font-body text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none">
+  </label>
 </div>
 
 <!-- TAB 1: CONSOLIDADO POR COLABORADOR -->
@@ -398,7 +620,7 @@
       </thead>
       <tbody class="divide-y divide-outline-subtle">
         {% for row in employee_summary %}
-        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60">
+        <tr class="cut-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/60" data-search="{{ (row.employee_name ~ ' ' ~ row.identification_number ~ ' ' ~ (row.project_code or '') ~ ' ' ~ (row.crew_name or ''))|lower }}">
           <td class="px-5 py-3">
             <div class="font-label text-label-md text-on-surface">{{ row.employee_name }}</div>
             <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ row.identification_number }}{% if row.project_code %} · {{ row.project_code }}{% endif %}{% if row.crew_name %} ({{ row.crew_name }}){% endif %}</div>
@@ -429,7 +651,10 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="{{ 10 if can_create else 9 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-muted">Sin novedades registradas para el corte {{ start_date }} → {{ end_date }}.</td>
+          <td colspan="{{ 10 if can_create else 9 }}" class="px-5 py-10 text-center font-body text-body-md text-on-surface-muted">
+            Sin novedades aprobadas/pendientes para consolidar en {{ start_date }} → {{ end_date }}.
+            {% if items %}<div class="text-body-sm text-on-surface-subtle-text mt-1">Hay {{ items|length }} registro(s) en la pestaña <strong>Detalle integrado</strong> (las novedades rechazadas no suman en el consolidado).</div>{% endif %}
+          </td>
         </tr>
         {% endfor %}
       </tbody>
@@ -456,7 +681,7 @@
       </thead>
       <tbody class="divide-y divide-outline-subtle">
         {% for it in items %}
-        <tr class="{{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}">
+        <tr class="cut-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }}" data-search="{{ (it.employee_name ~ ' ' ~ it.identification_number ~ ' ' ~ (it.project_code or '') ~ ' ' ~ novelty_types.get(it.novelty_type, it.novelty_type) ~ ' ' ~ (it.source or '') ~ ' ' ~ (it.notes or ''))|lower }}">
           <td class="px-5 py-3 font-mono text-mono-sm text-on-surface-muted whitespace-nowrap">{{ it.start_date }}{% if it.end_date and it.end_date != it.start_date %}<br>→ {{ it.end_date }}{% endif %}</td>
           <td class="px-4 py-3">
             <div class="font-label text-label-md text-on-surface">{{ it.employee_name }}</div>
@@ -473,7 +698,7 @@
               <span class="material-symbols-outlined text-[14px]">attach_file</span>
               <span>{{ it.support_document_name or 'Ver soporte' }}</span>
             </a>
-            {% elif (it.is_manual or it.is_attendance) and it.novelty_type in ['incapacidad', 'licencia_permiso', 'inasistencia', 'renuncia'] %}
+            {% elif (it.is_manual or it.is_attendance) and it.novelty_type in ['incapacidad', 'licencia_permiso', 'inasistencia', 'renuncia', 'suspension', 'reintegro', 'vacaciones'] %}
             <form method="post" enctype="multipart/form-data"
                   action="{{ url_for('attendance.upload_support', record_id=it.id) if it.is_attendance else url_for('hr.cutoff_novelty_upload_support', novelty_id=it.id) }}"
                   class="mt-1 flex flex-wrap items-center gap-1.5">
@@ -502,7 +727,7 @@
               <input type="hidden" name="start_date" value="{{ start_date }}">
               <input type="hidden" name="end_date" value="{{ end_date }}">
               <input type="hidden" name="period_id" value="{{ selected_period.id if selected_period else '' }}">
-              <select name="status" data-no-filter class="rounded border border-outline-subtle bg-surface px-2 py-1 text-body-sm font-body text-on-surface">
+              <select name="status" data-no-filter class="min-w-[116px] rounded border border-outline-subtle bg-surface px-2.5 pr-7 py-1 text-body-sm font-body text-on-surface">
                 {% for skey, slabel in novelty_statuses.items() %}
                 <option value="{{ skey }}" {% if it.status == skey %}selected{% endif %}>{{ slabel }}</option>
                 {% endfor %}
@@ -573,22 +798,43 @@
   const qtyInp = document.getElementById('qc_qty');
   const amtInp = document.getElementById('qc_amount');
 
+  const otBox = document.getElementById('qc-overtime-fields');
+  const otSel = document.getElementById('qc_ot_kind');
+  const otHint = document.getElementById('qc_ot_hint');
+  const startDateForDiv = document.getElementById('qc_date');
+
+  function monthlyDivisor(isoDate) {
+    const d = (isoDate || '').slice(0, 10);
+    if (d >= '2026-07-15') return 210;
+    if (d >= '2025-07-15') return 220;
+    return 230;
+  }
+
   function suggestAmount() {
     if (!empSel || !qtyInp || !amtInp || !typeInp) return;
     const opt = empSel.selectedOptions[0];
     const salary = parseFloat(opt?.dataset?.salary || '0') || 0;
     const qty = parseFloat(qtyInp.value || '0') || 0;
     const kind = typeInp.value;
+    const div = monthlyDivisor(startDateForDiv?.value || '');
+    const otOpt = otSel?.selectedOptions[0];
+    const mult = parseFloat(otOpt?.dataset?.mult || '1.25') || 1.25;
+    if (otHint) {
+      otHint.textContent = salary > 0
+        ? ('Base /' + div + ' h = $' + Math.round(salary / div).toLocaleString('es-CO') + '/h × ' + mult.toFixed(2) + ' = $' + Math.round((salary / div) * mult).toLocaleString('es-CO') + '/h')
+        : ('Base legal Ley 2101: divisor /' + div + ' h/mes según fecha.');
+    }
     if (salary <= 0 || qty <= 0) return;
     if (kind === 'horas_extra') {
-      // Hora ordinaria (salario / 230) * 1.25 recargo diurno sugerido (editable)
-      amtInp.value = Math.round((salary / 230) * 1.25 * qty);
+      amtInp.value = Math.round((salary / div) * mult * qty);
     } else if (kind === 'reembolso_dias') {
       amtInp.value = Math.round((salary / 30) * qty);
     } else {
       amtInp.value = 0;
     }
   }
+  otSel?.addEventListener('change', suggestAmount);
+  startDateForDiv?.addEventListener('change', suggestAmount);
 
   const extraBox = document.getElementById('qc-extra-fields');
   const endWrap = document.getElementById('qc-end-wrap');
@@ -599,7 +845,10 @@
   const endInp = document.getElementById('qc_end_date');
 
   function syncVacationDays() {
-    if (typeInp?.value !== 'vacaciones' || !startInp?.value || !endInp?.value) return;
+    if (!['vacaciones', 'suspension', 'incapacidad'].includes(typeInp?.value) || !startInp?.value || !endInp?.value) return;
+    if (endInp.value < startInp.value) {
+      endInp.value = startInp.value;
+    }
     const d1 = new Date(startInp.value + 'T00:00:00');
     const d2 = new Date(endInp.value + 'T00:00:00');
     if (d2 >= d1 && qtyInp) {
@@ -616,13 +865,15 @@
     chip.addEventListener('click', () => {
       const v = chip.dataset.quickType;
       if (typeInp) typeInp.value = v;
-      const u = v === 'horas_extra' ? 'horas' : (v === 'renuncia' || v === 'ingreso' ? 'registro' : 'días');
+      const u = v === 'horas_extra' ? 'horas' : (['renuncia', 'ingreso', 'reintegro'].includes(v) ? 'registro' : 'días');
       if (unitInp) unitInp.value = u;
       if (unitLbl) unitLbl.textContent = u.charAt(0).toUpperCase() + u.slice(1);
-      const showExtra = ['vacaciones', 'incapacidad', 'renuncia', 'licencia_permiso'].includes(v);
+      otBox?.classList.toggle('hidden', v !== 'horas_extra');
+      const showExtra = ['vacaciones', 'incapacidad', 'suspension', 'reintegro', 'renuncia', 'licencia_permiso'].includes(v);
       extraBox?.classList.toggle('hidden', !showExtra);
       const isVac = v === 'vacaciones';
-      endWrap?.classList.toggle('hidden', !isVac && v !== 'incapacidad');
+      const hasRange = ['vacaciones', 'incapacidad', 'suspension'].includes(v);
+      endWrap?.classList.toggle('hidden', !hasRange);
       replWrap?.classList.toggle('hidden', !isVac);
       if (!isVac) replEmpWrap?.classList.add('hidden');
       chips.forEach(c => {
@@ -640,6 +891,50 @@
 
   empSel?.addEventListener('change', suggestAmount);
   qtyInp?.addEventListener('input', suggestAmount);
+
+  // Búsqueda instantánea en Consolidado y Detalle
+  const cutSearch = document.getElementById('cut-quick-search');
+  const cutRows = Array.from(document.querySelectorAll('.cut-row'));
+  cutSearch?.addEventListener('input', () => {
+    const q = (cutSearch.value || '').trim().toLowerCase();
+    cutRows.forEach(tr => {
+      const hit = !q || (tr.dataset.search || '').includes(q);
+      tr.classList.toggle('hidden', !hit);
+    });
+  });
+
+  // Atajos de quincena actual y anterior
+  function applyQuincena(offsetPrev) {
+    const now = new Date();
+    let y = now.getFullYear();
+    let m = now.getMonth();
+    const day = now.getDate();
+    let s, e;
+    const pad = n => String(n).padStart(2, '0');
+    const lastDay = (yy, mm) => new Date(yy, mm + 1, 0).getDate();
+    if (!offsetPrev) {
+      if (day <= 15) { s = `${y}-${pad(m + 1)}-01`; e = `${y}-${pad(m + 1)}-15`; }
+      else { s = `${y}-${pad(m + 1)}-16`; e = `${y}-${pad(m + 1)}-${pad(lastDay(y, m))}`; }
+    } else {
+      if (day <= 15) {
+        m -= 1; if (m < 0) { m = 11; y -= 1; }
+        s = `${y}-${pad(m + 1)}-16`; e = `${y}-${pad(m + 1)}-${pad(lastDay(y, m))}`;
+      } else {
+        s = `${y}-${pad(m + 1)}-01`; e = `${y}-${pad(m + 1)}-15`;
+      }
+    }
+    const filterForm = document.querySelector('form[method="get"]');
+    if (!filterForm) return;
+    const pSel = filterForm.querySelector('[name="period_id"]');
+    const sInp = filterForm.querySelector('[name="start_date"]');
+    const eInp = filterForm.querySelector('[name="end_date"]');
+    if (pSel) pSel.value = '';
+    if (sInp) sInp.value = s;
+    if (eInp) eInp.value = e;
+    filterForm.submit();
+  }
+  document.getElementById('btn-q-current')?.addEventListener('click', () => applyQuincena(false));
+  document.getElementById('btn-q-prev')?.addEventListener('click', () => applyQuincena(true));
 
   // Botón '+' en cada fila para preseleccionar colaborador al instante
   document.querySelectorAll('[data-pick-emp]').forEach(btn => {

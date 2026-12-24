@@ -1,75 +1,163 @@
 {% extends "base.html" %}
-{% block title %}Certificado laboral · Jardines de la Costa{% endblock %}
+{% block title %}Certificado laboral · JDC-GH-CER-001{% endblock %}
 {% block content %}
-<div class="page-heading">
-  <div><span class="eyebrow">Gestión documental</span><h1 class="h2 mb-1">Certificado laboral oficial</h1><p class="text-muted mb-0">Emite certificaciones en papelería membretada original con radicado y código de verificación.</p></div>
-  <a class="btn btn-outline-secondary" href="{{ url_for('documents.index') }}">Volver</a>
-</div>
-<div class="row g-4">
-  <div class="col-12 col-xl-8">
-    <div class="card border-0 shadow-sm">
-      <div class="card-header bg-white"><h2 class="h5 mb-0">Datos de la certificación</h2></div>
-      <div class="card-body">
-        <form method="post" action="{{ url_for('documents.labor_certificate') }}" class="row g-3">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <div class="col-12"><label class="form-label">Colaborador *</label><select id="employee-select" class="form-select" name="employee_id" required><option value="">Selecciona una persona</option>{% for employee in employees %}<option value="{{ employee.id }}" data-salary="{{ employee.base_salary or 0 }}" data-position="{{ employee.position or '' }}" data-hire-date="{{ employee.hire_date or '' }}">{{ employee.name }} · {{ employee.identification_number }}</option>{% endfor %}</select><div class="form-text">Al elegir el colaborador se precargan automáticamente cargo, fecha de ingreso y salario base.</div></div>
-          <div class="col-12 col-md-4"><label class="form-label">Tratamiento</label><select class="form-select" name="treatment"><option value="el(la) señor(a)" selected>El(la) señor(a)</option><option value="el señor">El señor</option><option value="la señora">La señora</option></select></div>
-          <div class="col-12 col-md-4"><label class="form-label">Tipo de documento</label><input class="form-control" name="document_type" value="cédula de ciudadanía"></div>
-          <div class="col-12 col-md-4"><label class="form-label">Ciudad de expedición</label><input class="form-control" name="city" value="Cartagena de Indias"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Fecha de ingreso</label><input class="form-control" type="date" name="hire_date"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Cargo</label><input class="form-control" name="position" placeholder="Se toma del perfil si se deja vacío"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Salario básico mensual (COP)</label><input id="salary-input" class="form-control" type="number" min="0" step="1" name="salary" placeholder="Se carga desde el perfil"><div class="form-text">Se expresa automáticamente en letras mayúsculas y pesos M/CTE.</div></div>
-          <div class="col-12 col-md-6"><label class="form-label">Modalidad de contrato</label><select class="form-select" name="contract_type"><option value="a término indefinido" selected>A término indefinido</option><option value="a término fijo">A término fijo</option><option value="por duración de la obra o labor contratada">Por obra o labor contratada</option></select></div>
-          <div class="col-12 col-md-6"><label class="form-label">Dirigido a (opcional)</label><input class="form-control" name="addressed_to" placeholder="Ej. A QUIEN PUEDA INTERESAR o entidad destinataria"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Fecha de expedición</label><input class="form-control" type="date" name="issue_date" value="{{ current_date|default('') }}"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Nombre del firmante (opcional)</label><input class="form-control" name="signer_name" placeholder="Nombre de quien firma por RR.HH."></div>
-          <div class="col-12 col-md-6"><label class="form-label">Cargo del firmante</label><input class="form-control" name="signer_role" value="Jefe del Departamento de Recursos Humanos"></div>
-          <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="include-salary" name="include_salary" value="1" checked><label class="form-check-label" for="include-salary">Incluir asignación salarial en el texto del certificado</label></div><input type="hidden" name="include_salary" value="0" id="include-salary-fallback" disabled></div>
-          <div class="col-12 d-flex justify-content-end gap-2 pt-2"><a class="btn btn-outline-secondary" href="{{ url_for('documents.index') }}">Cancelar</a><button class="btn btn-primary" type="submit"><i class="bi bi-file-earmark-pdf me-1"></i>Generar certificado oficial PDF</button></div>
-        </form>
-      </div>
-    </div>
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">GESTIÓN DOCUMENTAL · FORMATO JDC-GH-CER-001</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">Emitir certificado laboral oficial</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Papelería membretada con márgenes de impresión, campo de firma libre y cláusula expresa de validez.</p>
   </div>
-  <div class="col-12 col-xl-4">
-    <div class="card border-0 shadow-sm">
-      <div class="card-body">
-        <span class="eyebrow">Estándar editorial</span>
-        <h2 class="h5 mt-1">Papelería oficial limpia</h2>
-        <ul class="small text-muted ps-3 mb-0">
-          <li class="mb-2">Membrete institucional original con logotipo, NIT <strong>900.657.271-4</strong> y marca de agua intacta (sin parches blancos ni texto oculto).</li>
-          <li class="mb-2">Documento formateado con puntos de miles y salario expresado en letras mayúsculas + pesos <strong>M/CTE</strong>.</li>
-          <li>Consecutivo de referencia y código SHA-256 de verificación electrónica al pie.</li>
-        </ul>
+  <a href="{{ url_for('documents.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver al catálogo</span>
+  </a>
+</section>
+
+<section class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+  <div class="xl:col-span-8 bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 sm:p-6">
+    <form method="post" action="{{ url_for('documents.labor_certificate') }}" class="flex flex-col gap-5">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        <div class="md:col-span-12 flex flex-col gap-1.5">
+          <label for="employee-select" class="font-label text-label-md text-on-surface">Colaborador *</label>
+          <select id="employee-select" name="employee_id" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="">Selecciona un colaborador...</option>
+            {% for employee in employees %}
+            <option value="{{ employee.id }}"
+                    data-salary="{{ employee.base_salary or 0 }}"
+                    data-position="{{ employee.position or '' }}"
+                    data-hire-date="{{ employee.hire_date or '' }}"
+                    data-sex="{{ employee.sex or '' }}">
+              {{ employee.name }} · {{ employee.identification_number }}
+            </option>
+            {% endfor %}
+          </select>
+          <span class="font-body text-body-sm text-on-surface-subtle-text">Al elegir el colaborador se precargan automáticamente tratamiento, cargo, fecha de ingreso y salario base.</span>
+        </div>
+
+        <div class="md:col-span-4 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Tratamiento</label>
+          <select id="treatment-select" name="treatment" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="el(la) señor(a)" selected>El(la) señor(a)</option>
+            <option value="el señor">El señor</option>
+            <option value="la señora">La señora</option>
+          </select>
+        </div>
+
+        <div class="md:col-span-4 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Tipo de documento</label>
+          <input name="document_type" value="cédula de ciudadanía" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-4 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Ciudad</label>
+          <input name="city" value="Cartagena de Indias" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Fecha de ingreso</label>
+          <input type="date" name="hire_date" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Cargo</label>
+          <input name="position" placeholder="Se toma del perfil si se deja vacío" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Salario básico mensual (COP)</label>
+          <input id="salary-input" type="number" min="0" step="1" name="salary" placeholder="Se carga desde el perfil" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+          <span class="font-body text-body-sm text-on-surface-subtle-text">Se convierte automáticamente a letras mayúsculas y pesos M/CTE.</span>
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Modalidad de contrato</label>
+          <select name="contract_type" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+            <option value="a término indefinido" selected>A término indefinido</option>
+            <option value="a término fijo">A término fijo</option>
+            <option value="por duración de la obra o labor contratada">Por obra o labor contratada</option>
+          </select>
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Dirigido a (opcional)</label>
+          <input name="addressed_to" placeholder="Ej. A QUIEN INTERESE o Banco / Entidad" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Fecha de expedición</label>
+          <input type="date" name="issue_date" value="{{ current_date|default('') }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Nombre bajo la línea de firma (opcional)</label>
+          <input name="signer_name" placeholder="Déjalo vacío para imprimir 'FIRMA AUTORIZADA'" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <span class="font-body text-body-sm text-on-surface-subtle-text">El espacio sobre la línea queda siempre 100% libre para firmar y sellar.</span>
+        </div>
+
+        <div class="md:col-span-6 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Cargo bajo la línea de firma</label>
+          <input name="signer_role" value="Jefe del Departamento de Recursos Humanos" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-12 pt-1">
+          <label class="inline-flex items-center gap-2.5 cursor-pointer">
+            <input type="checkbox" id="include-salary" name="include_salary" value="1" checked class="rounded border-outline text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-on-surface">Incluir asignación salarial en el texto del certificado</span>
+          </label>
+          <input type="hidden" name="include_salary" value="0" id="include-salary-fallback" disabled>
+        </div>
       </div>
-    </div>
+
+      <div class="pt-3 border-t border-outline-subtle flex flex-wrap items-center justify-end gap-3">
+        <a href="{{ url_for('documents.index') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+        <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">picture_as_pdf</span>
+          <span>Generar certificado PDF</span>
+        </button>
+      </div>
+    </form>
   </div>
-</div>
+
+  <aside class="xl:col-span-4 bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-3">
+    <span class="font-label text-label-sm uppercase text-primary">ESTÁNDAR SIG · JDC-GH-CER-001</span>
+    <h2 class="font-headline text-headline-md text-on-surface">Control y validez legal</h2>
+    <ul class="list-disc pl-5 font-body text-body-sm text-on-surface-muted space-y-2">
+      <li><strong>Márgenes de impresión seguros:</strong> el membrete oficial respeta márgenes perimetrales amplios para no cortarse en ninguna impresora.</li>
+      <li><strong>Campo de firma libre:</strong> reserva 72 pt en blanco encima de la línea para firma manuscrita o sello autorizado.</li>
+      <li><strong>Condición expresa de validez:</strong> incluye leyenda legal indicando que el documento <em>solo es válido si se encuentra firmado</em>.</li>
+      <li><strong>Nomenclatura normalizada:</strong> consecutivo automático <code class="font-mono text-on-surface">JDC-GH-CER-YYYY-####</code>.</li>
+    </ul>
+  </aside>
+</section>
 {% endblock %}
 {% block scripts %}
 <script>
 (function () {
-  const search = document.getElementById('employee-search');
   const select = document.getElementById('employee-select');
   const salary = document.getElementById('salary-input');
   const hireDate = document.querySelector('[name="hire_date"]');
   const position = document.querySelector('[name="position"]');
+  const treatment = document.getElementById('treatment-select');
   const incSwitch = document.getElementById('include-salary');
   const incFallback = document.getElementById('include-salary-fallback');
   if (incSwitch && incFallback) {
     incSwitch.addEventListener('change', function () { incFallback.disabled = this.checked; });
   }
-  if (!search || !select) return;
-  const options = Array.from(select.options).slice(1);
-  search.addEventListener('input', function () {
-    const query = this.value.trim().toLowerCase();
-    options.forEach(option => { option.hidden = !!query && !option.dataset.search.includes(query); });
-  });
+  if (!select) return;
   select.addEventListener('change', function () {
     const option = this.options[this.selectedIndex];
     if (!option || !option.value) return;
-    if (salary && option.dataset.salary && Number(option.dataset.salary) > 0) salary.value = Math.round(Number(option.dataset.salary));
+    if (salary && option.dataset.salary && Number(option.dataset.salary) > 0) {
+      salary.value = Math.round(Number(option.dataset.salary));
+    }
     if (hireDate && option.dataset.hireDate) hireDate.value = option.dataset.hireDate;
     if (position && option.dataset.position) position.value = option.dataset.position;
+    if (treatment && option.dataset.sex) {
+      const sx = option.dataset.sex.toUpperCase();
+      treatment.value = sx === 'M' ? 'el señor' : (sx === 'F' ? 'la señora' : 'el(la) señor(a)');
+    }
   });
 })();
 </script>

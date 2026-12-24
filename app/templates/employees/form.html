@@ -1,19 +1,229 @@
 {% extends 'base.html' %}
-{% if mode == 'employee' %}{% set page_title = 'Empleado' %}{% set back_url = url_for('employees.employee_list') %}{% elif mode == 'contractor' %}{% set page_title = 'Contratista' %}{% set back_url = url_for('employees.contractor_list') %}{% else %}{% set page_title = 'Cuadrilla' %}{% set back_url = url_for('employees.crew_list') %}{% endif %}
-{% block title %}{{ 'Editar' if (employee or contractor or crew) else 'Nuevo' }} {{ page_title|lower }}{% endblock %}
-{% block content %}
-<div class="page-heading"><div><span class="eyebrow">Recursos humanos</span><h1 class="h2 mb-0">{{ 'Editar' if (employee or contractor or crew) else 'Nuevo' }} {{ page_title|lower }}</h1></div><a class="btn btn-outline-secondary" href="{{ back_url }}">Volver</a></div>
-<div class="card border-0 shadow-sm"><div class="card-body p-3 p-md-4">
 {% if mode == 'employee' %}
-<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3">
-{% for name,label,catalog in [('document_type','Tipo documento','document_type'),('identification_number','Identificación *',''),('first_name','Nombres *',''),('last_name','Apellidos *','')] %}<div class="col-12 col-md-3"><label class="form-label">{{ label }}</label><input class="form-control" name="{{ name }}" {% if catalog %}data-reference-catalog="{{ catalog }}"{% endif %} value="{{ employee[name] if employee else '' }}" {% if '*' in label %}required{% endif %}></div>{% endfor %}
-<div class="col-12 col-md-6"><label class="form-label">Correo</label><input class="form-control" type="email" name="email" value="{{ employee.email if employee else '' }}"></div><div class="col-12 col-md-6"><label class="form-label">Teléfono</label><input class="form-control" name="phone" value="{{ employee.phone if employee else '' }}"></div>
-<div class="col-12 col-md-6"><label class="form-label">Cargo</label><input class="form-control" name="position" data-reference-catalog="job_position" value="{{ employee.position if employee else '' }}"></div><div class="col-12 col-md-3"><label class="form-label">Fecha ingreso</label><input class="form-control" type="date" name="hire_date" value="{{ employee.hire_date if employee else '' }}"></div><div class="col-12 col-md-3"><label class="form-label">Estado</label><select class="form-select" name="status">{% for option,label in [('active','Activo'),('inactive','Inactivo'),('suspended','Suspendido'),('incapacitated','Incapacitado'),('vacation','En vacaciones')] %}<option value="{{ option }}" {% if employee and employee.status == option %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-<div class="col-12 col-md-4"><label class="form-label">Tipo de salario</label><select class="form-select" name="salary_type"><option value="">Seleccionar</option>{% for option in ['monthly','daily','hourly','fee'] %}<option value="{{ option }}">{{ option|title }}</option>{% endfor %}</select></div><div class="col-12 col-md-4"><label class="form-label">Salario base</label><input class="form-control" type="number" min="0" step="0.01" name="base_salary" value="{{ employee.base_salary if employee else '0' }}"></div><div class="col-12 col-md-4"><label class="form-label">Tipo de sangre</label><input class="form-control" name="blood_type" data-reference-catalog="blood_type" value="{{ employee.blood_type if employee else '' }}"></div>
-{% for name,label,catalog in [('arl','ARL','arl'),('eps','EPS','eps'),('pension_fund','Fondo de pensiones','pension_fund'),('bank_name','Banco','bank'),('education_level','Nivel educativo','education_level'),('marital_status','Estado civil','marital_status')] %}<div class="col-12 col-md-4"><label class="form-label">{{ label }}</label><input class="form-control" name="{{ name }}" data-reference-catalog="{{ catalog }}" value="{{ employee[name] if employee else '' }}"></div>{% endfor %}
-<div class="col-12 col-md-4"><label class="form-label">Sexo</label><select class="form-select" name="sex" data-no-filter><option value="">No especificado</option><option value="F" {% if employee and employee.sex == 'F' %}selected{% endif %}>Femenino</option><option value="M" {% if employee and employee.sex == 'M' %}selected{% endif %}>Masculino</option></select></div><div class="col-12 col-md-4"><label class="form-label">Número de cuenta</label><input class="form-control" name="bank_account" value="{{ employee.bank_account if employee else '' }}"></div><div class="col-12 col-md-4"><label class="form-label">Contacto de emergencia</label><input class="form-control" name="emergency_contact_name" value="{{ employee.emergency_contact_name if employee else '' }}"></div><div class="col-12 col-md-4"><label class="form-label">Teléfono emergencia</label><input class="form-control" name="emergency_contact_phone" value="{{ employee.emergency_contact_phone if employee else '' }}"></div><div class="col-12 col-md-4"><label class="form-label">Parentesco</label><input class="form-control" name="emergency_contact_relationship" value="{{ employee.emergency_contact_relationship if employee else '' }}"></div>
-<div class="col-12"><label class="form-label">Notas</label><textarea class="form-control" name="notes" rows="3">{{ employee.notes if employee else '' }}</textarea></div></div><div class="mt-4 d-flex flex-column flex-sm-row gap-2"><button class="btn btn-primary" type="submit">Guardar empleado</button><a class="btn btn-outline-secondary" href="{{ back_url }}">Cancelar</a></div></form>
-{% elif mode == 'contractor' %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><div class="row g-3"><div class="col-12 col-md-7"><label class="form-label">Razón social *</label><input class="form-control" name="legal_name" required></div><div class="col-12 col-md-5"><label class="form-label">NIT *</label><input class="form-control" name="tax_id" required></div><div class="col-12"><label class="form-label">Notas</label><textarea class="form-control" name="notes"></textarea></div></div><button class="btn btn-primary mt-3">Guardar contratista</button></form>
-{% else %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="form-label">Nombre de la cuadrilla *</label><input class="form-control" name="name" required><button class="btn btn-primary mt-3">Guardar cuadrilla</button></form>{% endif %}
-</div></div>
+  {% set page_title = 'Colaborador' %}
+  {% set back_url = url_for('employees.employee_list') %}
+{% elif mode == 'contractor' %}
+  {% set page_title = 'Contratista' %}
+  {% set back_url = url_for('employees.contractor_list') %}
+{% else %}
+  {% set page_title = 'Cuadrilla' %}
+  {% set back_url = url_for('employees.crew_list') %}
+{% endif %}
+{% block title %}{{ 'Editar' if (employee or contractor or crew) else 'Registrar' }} {{ page_title|lower }} · RRHH{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">TALENTO HUMANO Y OPERACIÓN</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">{{ 'Editar' if (employee or contractor or crew) else 'Registrar nuevo' }} {{ page_title|lower }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Información contractual, seguridad social y contacto de emergencia.</p>
+  </div>
+  <a href="{{ back_url }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
+    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+    <span class="font-label text-label-lg">Volver</span>
+  </a>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 sm:p-6 max-w-5xl">
+  {% if mode == 'employee' %}
+  <form method="post" class="flex flex-col gap-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Tipo de documento</label>
+        <input name="document_type" data-reference-catalog="document_type" value="{{ employee.document_type if employee else 'CC' }}" placeholder="CC, CE, PPT" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Número de identificación *</label>
+        <input name="identification_number" value="{{ employee.identification_number if employee else '' }}" required placeholder="Ej. 1048435444" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Nombres *</label>
+        <input name="first_name" value="{{ employee.first_name if employee else '' }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Apellidos *</label>
+        <input name="last_name" value="{{ employee.last_name if employee else '' }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Correo electrónico</label>
+        <input type="email" name="email" value="{{ employee.email if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Teléfono celular</label>
+        <input name="phone" value="{{ employee.phone if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Sexo</label>
+        <select name="sex" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="">No especificado</option>
+          <option value="F" {% if employee and employee.sex == 'F' %}selected{% endif %}>Femenino</option>
+          <option value="M" {% if employee and employee.sex == 'M' %}selected{% endif %}>Masculino</option>
+        </select>
+      </div>
+
+      <div class="md:col-span-5 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Cargo operativo o administrativo</label>
+        <input name="position" data-reference-catalog="job_position" value="{{ employee.position if employee else '' }}" placeholder="Ej. Jardinero, Supervisor de Operaciones" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Fecha de ingreso</label>
+        <input type="date" name="hire_date" value="{{ employee.hire_date if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Estatus laboral</label>
+        {% if employee %}
+        <input type="hidden" name="status" value="{{ employee.status }}">
+        <div class="w-full rounded border border-outline-subtle bg-surface-subtle px-3 py-2 text-body-sm font-body text-on-surface-muted flex items-center justify-between">
+          <span class="font-semibold text-on-surface">{{ {'active':'Activo','inactive':'Inactivo','suspended':'Suspendido','incapacitated':'Incapacitado','vacation':'En vacaciones'}.get(employee.status, employee.status) }}</span>
+          <span class="text-[11px]">Cambiar con soporte en listado</span>
+        </div>
+        {% else %}
+        <input type="hidden" name="status" value="active">
+        <div class="w-full rounded border border-outline-subtle bg-surface-subtle px-3 py-2 text-body-sm font-body text-on-surface">Activo (ingreso inicial)</div>
+        {% endif %}
+      </div>
+
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Modalidad salarial</label>
+        <select name="salary_type" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="monthly" {% if not employee or employee.salary_type == 'monthly' %}selected{% endif %}>Mensual</option>
+          <option value="daily" {% if employee and employee.salary_type == 'daily' %}selected{% endif %}>Diario / Jornal</option>
+          <option value="hourly" {% if employee and employee.salary_type == 'hourly' %}selected{% endif %}>Por hora</option>
+          <option value="fee" {% if employee and employee.salary_type == 'fee' %}selected{% endif %}>Honorarios</option>
+        </select>
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Frecuencia de pago</label>
+        <select name="pay_frequency" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="biweekly" {% if not employee or employee.pay_frequency == 'biweekly' %}selected{% endif %}>Quincenal</option>
+          <option value="monthly" {% if employee and employee.pay_frequency == 'monthly' %}selected{% endif %}>Mensual</option>
+        </select>
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Salario base mensual (COP)</label>
+        <input type="number" min="0" step="1" name="base_salary" value="{{ (employee.base_salary|int) if (employee and employee.base_salary is not none) else '1423500' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Grupo sanguíneo / RH</label>
+        <input name="blood_type" data-reference-catalog="blood_type" value="{{ employee.blood_type if employee else '' }}" placeholder="O+, A+, B+..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">EPS (Salud)</label>
+        <input name="eps" data-reference-catalog="eps" value="{{ employee.eps if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">ARL (Riesgos laborales)</label>
+        <input name="arl" data-reference-catalog="arl" value="{{ employee.arl if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Fondo de pensiones</label>
+        <input name="pension_fund" data-reference-catalog="pension_fund" value="{{ employee.pension_fund if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Banco</label>
+        <input name="bank_name" data-reference-catalog="bank" value="{{ employee.bank_name if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Número de cuenta</label>
+        <input name="bank_account" value="{{ employee.bank_account if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-2 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Nivel educativo</label>
+        <input name="education_level" data-reference-catalog="education_level" value="{{ employee.education_level if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-2 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Estado civil</label>
+        <input name="marital_status" data-reference-catalog="marital_status" value="{{ employee.marital_status if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Contacto de emergencia</label>
+        <input name="emergency_contact_name" value="{{ employee.emergency_contact_name if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Teléfono de emergencia</label>
+        <input name="emergency_contact_phone" value="{{ employee.emergency_contact_phone if employee else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Parentesco</label>
+        <input name="emergency_contact_relationship" value="{{ employee.emergency_contact_relationship if employee else '' }}" placeholder="Esposa(o), Madre, Hermano..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      <div class="md:col-span-12 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Observaciones del expediente</label>
+        <textarea name="notes" rows="2" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">{{ employee.notes if employee else '' }}</textarea>
+      </div>
+    </div>
+
+    <div class="pt-3 border-t border-outline-subtle flex items-center gap-3">
+      <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span>{{ 'Actualizar colaborador' if employee else 'Registrar colaborador' }}</span>
+      </button>
+      <a href="{{ back_url }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+    </div>
+  </form>
+
+  {% elif mode == 'contractor' %}
+  <form method="post" class="flex flex-col gap-5">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+      <div class="md:col-span-7 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Razón social o nombre completo *</label>
+        <input name="legal_name" value="{{ contractor.legal_name if contractor else '' }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-5 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">NIT o documento *</label>
+        <input name="tax_id" value="{{ contractor.tax_id if contractor else '' }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Persona de contacto</label>
+        <input name="contact_name" value="{{ contractor.contact_name if contractor else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Teléfono</label>
+        <input name="phone" value="{{ contractor.phone if contractor else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Correo electrónico</label>
+        <input type="email" name="email" value="{{ contractor.email if contractor else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-4 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Especialidad / Servicio</label>
+        <input name="service_type" value="{{ contractor.service_type if contractor else '' }}" placeholder="Riego, poda en altura, transporte..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Inicio contrato</label>
+        <input type="date" name="contract_start_date" value="{{ contractor.contract_start_date if contractor else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-3 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Fin contrato</label>
+        <input type="date" name="contract_end_date" value="{{ contractor.contract_end_date if contractor else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-mono text-on-surface focus:border-primary focus:outline-none">
+      </div>
+      <div class="md:col-span-2 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Estado</label>
+        <select name="status" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+          <option value="active" {% if not contractor or contractor.status == 'active' %}selected{% endif %}>Activo</option>
+          <option value="inactive" {% if contractor and contractor.status == 'inactive' %}selected{% endif %}>Inactivo</option>
+        </select>
+      </div>
+      <div class="md:col-span-12 flex flex-col gap-1.5">
+        <label class="font-label text-label-md text-on-surface">Notas</label>
+        <textarea name="notes" rows="2" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">{{ contractor.notes if contractor else '' }}</textarea>
+      </div>
+    </div>
+    <div class="pt-3 border-t border-outline-subtle flex items-center gap-3">
+      <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span>{{ 'Actualizar contratista' if contractor else 'Guardar contratista' }}</span>
+      </button>
+      <a href="{{ back_url }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+    </div>
+  </form>
+  {% endif %}
+</section>
 {% endblock %}

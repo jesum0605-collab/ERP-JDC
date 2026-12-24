@@ -204,7 +204,24 @@ class CutoffNoveltiesConsolidationTestCase(unittest.TestCase):
         )
         self.assertEqual(deny.status_code, 403)
 
+        # Coordinación intenta aprobar renuncia SIN carta -> bloqueado, sigue activo
         switch(coord_uid)
+        no_res_doc = self.client.post(
+            f"/rrhh/novedades-corte/{resign_id}/estado",
+            data={"csrf_token": "csrf-cut-test", "status": "approved"},
+            follow_redirects=True,
+        )
+        self.assertIn("carta de renuncia", no_res_doc.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertNotEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (self.emp1,))["status"], "inactive")
+
+        # Subir carta de renuncia y validar -> retiro automático completo
+        self.client.post(
+            f"/rrhh/novedades-corte/{resign_id}/soporte",
+            data={"csrf_token": "csrf-cut-test", "support_file": (BytesIO(b"%PDF-1.4 carta renuncia"), "carta_renuncia.pdf")},
+            content_type="multipart/form-data",
+            follow_redirects=False,
+        )
         ok_res = self.client.post(
             f"/rrhh/novedades-corte/{resign_id}/estado",
             data={"csrf_token": "csrf-cut-test", "status": "approved"},
@@ -313,7 +330,7 @@ class CutoffNoveltiesConsolidationTestCase(unittest.TestCase):
             data={"csrf_token": "csrf-cut-test", "status": "approved"},
             follow_redirects=True,
         )
-        self.assertIn("subir la carta o soporte", no_doc.get_data(as_text=True))
+        self.assertIn("carta de vacaciones", no_doc.get_data(as_text=True))
         with self.app.app_context():
             self.assertEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (vac_emp,))["status"], "active")
 
@@ -335,13 +352,27 @@ class CutoffNoveltiesConsolidationTestCase(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (vac_emp,))["status"], "vacation")
 
-        # 2. SST valida incapacidad -> estatus del colaborador cambia a 'incapacitated'
+        # 2. SST valida incapacidad: sin soporte se bloquea; con soporte actualiza estatus a 'incapacitated'
         switch(sst_uid)
         with self.app.app_context():
             inc_id = execute(
                 "INSERT INTO hr_cutoff_novelties (employee_id, novelty_type, start_date, quantity, unit, status) VALUES (%s, 'incapacidad', '2026-12-11', 3, 'días', 'pending') RETURNING id",
                 (repl_emp,),
             ).lastrowid
+        no_inc_doc = self.client.post(
+            f"/rrhh/novedades-corte/{inc_id}/estado",
+            data={"csrf_token": "csrf-cut-test", "status": "approved"},
+            follow_redirects=True,
+        )
+        self.assertIn("incapacidad médica", no_inc_doc.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (repl_emp,))["status"], "active")
+
+        self.client.post(
+            f"/rrhh/novedades-corte/{inc_id}/soporte",
+            data={"csrf_token": "csrf-cut-test", "support_file": (BytesIO(b"%PDF-1.4 incapacidad"), "incapacidad.pdf")},
+            content_type="multipart/form-data",
+        )
         ok_inc = self.client.post(
             f"/rrhh/novedades-corte/{inc_id}/estado",
             data={"csrf_token": "csrf-cut-test", "status": "approved"},
@@ -350,6 +381,68 @@ class CutoffNoveltiesConsolidationTestCase(unittest.TestCase):
         self.assertEqual(ok_inc.status_code, 302)
         with self.app.app_context():
             self.assertEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (repl_emp,))["status"], "incapacitated")
+
+        # 2b. Solicitud de cambio a Suspendido desde /rrhh/empleados exige soporte + validación
+        switch(self.rrhh_id)
+        no_sup_emp = self.client.post(
+            f"/rrhh/empleados/{vac_emp}/estado",
+            data={"csrf_token": "csrf-cut-test", "status": "suspended"},
+            follow_redirects=True,
+        )
+        self.assertIn("documento soporte", no_sup_emp.get_data(as_text=True))
+        # Ahora con notificación firmada adjunta -> crea solicitud pendiente, y al validar pasa a 'suspended'
+        self.client.post(
+            f"/rrhh/empleados/{vac_emp}/estado",
+            data={
+                "csrf_token": "csrf-cut-test",
+                "status": "suspended",
+                "start_date": "2026-12-21",
+                "end_date": "2026-12-23",
+                "notes": "Suspensión 3 días acta descargos",
+                "support_file": (BytesIO(b"%PDF-1.4 suspension"), "JDC-GH-SUS-001.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        with self.app.app_context():
+            sus_row = fetch_one("SELECT id FROM hr_cutoff_novelties WHERE employee_id=%s AND novelty_type='suspension' ORDER BY id DESC LIMIT 1", (vac_emp,))
+            self.assertIsNotNone(sus_row)
+            # Antes de validar, aún NO está 'suspended'
+            self.assertNotEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (vac_emp,))["status"], "suspended")
+        self.client.post(
+            f"/rrhh/novedades-corte/{sus_row['id']}/estado",
+            data={"csrf_token": "csrf-cut-test", "status": "approved"},
+        )
+        with self.app.app_context():
+            self.assertEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (vac_emp,))["status"], "suspended")
+            # Restaurar a 'vacation' para probar el punto 3 de auto-reintegro de vacaciones
+            execute("UPDATE employees SET status='vacation' WHERE id=%s", (vac_emp,))
+
+        # 3. Establecer fechas inline y reintegro automático al día siguiente del fin de vacaciones
+        from datetime import date, timedelta
+        today = date.today()
+        yesterday = (today - timedelta(days=1)).isoformat()
+        week_ago = (today - timedelta(days=7)).isoformat()
+        switch(self.rrhh_id)
+
+        # Fecha fin = hoy -> sigue 'vacation'
+        r_today = self.client.post(
+            f"/rrhh/novedades-corte/vacaciones/{vac_emp}/fechas",
+            data={"csrf_token": "csrf-cut-test", "start_date": week_ago, "end_date": today.isoformat()},
+            follow_redirects=False,
+        )
+        self.assertEqual(r_today.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (vac_emp,))["status"], "vacation")
+
+        # Fecha fin = ayer (hoy es el día después de terminar) -> reintegra automáticamente a 'active'
+        r_past = self.client.post(
+            f"/rrhh/novedades-corte/vacaciones/{vac_emp}/fechas",
+            data={"csrf_token": "csrf-cut-test", "start_date": week_ago, "end_date": yesterday},
+            follow_redirects=False,
+        )
+        self.assertEqual(r_past.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(fetch_one("SELECT status FROM employees WHERE id = %s", (vac_emp,))["status"], "active")
 
 
 if __name__ == "__main__":

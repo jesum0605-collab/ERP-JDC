@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from flask import Blueprint, Response, current_app, flash, g, jsonify, redirect, render_template, request, url_for
 
 from .db import IntegrityError, execute, fetch_all, fetch_one
-from .utils import audit_event, login_required, roles_required
+from .utils import access_required, audit_event, login_required, roles_required
 
 bp = Blueprint("sst", __name__)
 
@@ -255,11 +255,11 @@ def novedad_manage(incident_id):
         """
         UPDATE sst_incidents
         SET status = %s, assigned_to_user_id = %s, resolution_notes = %s,
-            resolved_at = COALESCE(%s, resolved_at),
-            resolved_by_user_id = COALESCE(%s, resolved_by_user_id)
+            resolved_at = CASE WHEN %s = 'closed' THEN COALESCE(%s, resolved_at) ELSE NULL END,
+            resolved_by_user_id = CASE WHEN %s = 'closed' THEN COALESCE(%s, resolved_by_user_id) ELSE NULL END
         WHERE id = %s
         """,
-        (status, assigned_to, resolution_notes, resolved_at, resolved_by, incident_id),
+        (status, assigned_to, resolution_notes, status, resolved_at, status, resolved_by, incident_id),
     )
     audit_event(
         "manage_novedad",
@@ -314,7 +314,11 @@ def novedades_export_csv():
 
 @bp.get("/sst")
 @login_required
-@roles_required("admin", "gerencia", "sst", "supervisor_sst", "operaciones", "coordinador_operativo", "asistente_administrativa")
+@access_required(
+    roles=("admin", "gerencia", "sst", "supervisor_sst", "operaciones", "coordinador_operativo", "asistente_administrativa"),
+    permissions=("sst.validate_incapacities",),
+    functions=("sst.incapacidades", "sst.novedades"),
+)
 def dashboard():
     from .utils import has_permission
     roles = {row["name"] for row in g.get("user_roles", [])}
@@ -329,7 +333,11 @@ def dashboard():
 
 @bp.get("/api/sst/dashboard")
 @login_required
-@roles_required("admin", "gerencia", "sst", "supervisor_sst", "operaciones", "coordinador_operativo")
+@access_required(
+    roles=("admin", "gerencia", "sst", "supervisor_sst", "operaciones", "coordinador_operativo"),
+    permissions=("sst.validate_incapacities",),
+    functions=("sst.incapacidades", "sst.novedades"),
+)
 def dashboard_api():
     return jsonify(dashboard_data())
 
@@ -367,36 +375,52 @@ def inspection_create():
 
 @bp.route("/sst/incidentes/nuevo", methods=("GET", "POST"))
 @login_required
-@roles_required("admin", "gerencia", "sst", "supervisor_sst", "operaciones", "coordinador_operativo", "conductor")
+@roles_required("admin", "gerencia", "sst", "supervisor_sst", "operaciones", "coordinador_operativo", "conductor", "jardinero")
 def incident_create():
     roles = {row["name"] for row in g.get("user_roles", [])}
-    conductor_employee = fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],)) if "conductor" in roles else None
+    is_field_only = bool(roles.intersection({"conductor", "jardinero"})) and not bool(
+        roles.intersection({"admin", "gerencia", "sst", "supervisor_sst", "coordinador_operativo", "supervisor_operaciones"})
+    )
+    field_employee = (
+        fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
+        if is_field_only
+        else None
+    )
     projects = fetch_all("SELECT id, code, name FROM projects WHERE deleted_at IS NULL ORDER BY code")
-    if conductor_employee:
+    if field_employee:
         projects = fetch_all("""
             SELECT DISTINCT p.id, p.code, p.name FROM projects p
             LEFT JOIN project_assignments pa ON pa.project_id=p.id AND pa.employee_id=%s
             LEFT JOIN crews c ON c.project_id=p.id AND c.deleted_at IS NULL
             LEFT JOIN crew_members cm ON cm.crew_id=c.id AND cm.employee_id=%s
             WHERE p.deleted_at IS NULL AND (pa.id IS NOT NULL OR cm.id IS NOT NULL) ORDER BY p.code
-        """, (conductor_employee["id"], conductor_employee["id"]))
-    employees = fetch_all(
-        "SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE status='active' AND deleted_at IS NULL ORDER BY name"
+        """, (field_employee["id"], field_employee["id"]))
+    employees = (
+        fetch_all("SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE id=%s", (field_employee["id"],))
+        if field_employee
+        else fetch_all("SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE status='active' AND deleted_at IS NULL ORDER BY name")
     )
+    back_url = (
+        url_for("main.driver_home")
+        if (is_field_only and "conductor" in roles)
+        else (url_for("main.worker_dashboard") if is_field_only else url_for("sst.novedades_panel"))
+    )
+    default_occurred_at = datetime.now().strftime("%Y-%m-%dT%H:%M")
     if request.method == "POST":
         try:
             project_id = request.form.get("project_id") or None
             report_type = request.form.get("report_type", "sst_incident")
             if report_type not in REPORT_TYPES:
                 raise ValueError("Tipo de reporte no válido.")
-            if conductor_employee and project_id:
+            if field_employee and project_id:
                 allowed_project = fetch_one("""
                     SELECT 1 WHERE EXISTS (SELECT 1 FROM project_assignments WHERE project_id=%s AND employee_id=%s)
                     OR EXISTS (SELECT 1 FROM crews c JOIN crew_members cm ON cm.crew_id=c.id WHERE c.project_id=%s AND cm.employee_id=%s AND c.deleted_at IS NULL)
-                """, (project_id, conductor_employee["id"], project_id, conductor_employee["id"]))
+                """, (project_id, field_employee["id"], project_id, field_employee["id"]))
                 if allowed_project is None:
-                    raise ValueError("El proyecto no está asignado al conductor.")
+                    raise ValueError("El proyecto no está asignado al colaborador.")
             occurred_at = request.form.get("occurred_at") or datetime.now(timezone.utc).isoformat(timespec="minutes")
+            incident_type = request.form.get("incident_type") or ("near_miss" if report_type == "near_miss" else "unsafe_condition")
             created = execute(
                 """
                 INSERT INTO sst_incidents
@@ -406,20 +430,26 @@ def incident_create():
                 """,
                 (
                     project_id,
-                    conductor_employee["id"] if conductor_employee else request.form.get("employee_id") or None,
+                    field_employee["id"] if field_employee else request.form.get("employee_id") or None,
                     report_type,
-                    request.form.get("incident_type", "unsafe_condition"), request.form.get("severity", "medium"),
+                    incident_type, request.form.get("severity", "medium"),
                     occurred_at, request.form.get("description", "").strip(), g.user["id"],
                 ),
             )
-            audit_event("create", "sst", "sst_incidents", created.lastrowid, after={"report_type": report_type, "incident_type": request.form.get("incident_type"), "severity": request.form.get("severity")})
+            audit_event("create", "sst", "sst_incidents", created.lastrowid, after={"report_type": report_type, "incident_type": incident_type, "severity": request.form.get("severity")})
             flash("Novedad registrada correctamente.", "success")
-            if conductor_employee:
-                return redirect(url_for("main.driver_home"))
-            return redirect(url_for("sst.novedades_panel"))
+            return redirect(back_url)
         except (ValueError, IntegrityError):
             flash("Verifica el tipo, severidad y los datos del incidente.", "danger")
-    return render_template("sst/incident_form.html", projects=projects, employees=employees, report_types=REPORT_TYPES)
+    return render_template(
+        "sst/incident_form.html",
+        projects=projects,
+        employees=employees,
+        report_types=REPORT_TYPES,
+        back_url=back_url,
+        is_field_only=is_field_only,
+        default_occurred_at=default_occurred_at,
+    )
 
 
 @bp.post("/sst/incidentes/<int:incident_id>/estado")

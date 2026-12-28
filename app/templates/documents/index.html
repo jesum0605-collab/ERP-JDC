@@ -8,6 +8,10 @@
     <p class="font-body text-body-md text-on-surface-muted">Emite certificaciones, actas disciplinarias, suspensiones, autorizaciones de vacaciones, paz y salvos y actas SST en papelería oficial.</p>
   </div>
   <div class="flex flex-wrap items-center gap-2 shrink-0">
+    <a href="{{ url_for('documents.quotation') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded border border-primary/30 bg-surface text-primary hover:bg-primary-container transition-colors">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">request_quote</span>
+      <span class="font-label text-label-md">Cotización</span>
+    </a>
     <a href="{{ url_for('documents.template_new') }}" class="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded border border-primary/30 bg-surface text-primary hover:bg-primary-container transition-colors">
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
       <span class="font-label text-label-md">Nueva plantilla</span>

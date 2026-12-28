@@ -1,4 +1,5 @@
 from pathlib import Path
+import uuid
 
 from flask import Blueprint, current_app, flash, g, jsonify, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.utils import secure_filename
@@ -362,12 +363,27 @@ def employee_profile(employee_id):
         if show_salary
         else []
     )
-    from .utils import get_employee_functions
+    from .utils import get_employee_functions, has_function
     assigned_functions = get_employee_functions(employee["id"])
+    can_manage_history = can_manage_people() or has_function("hr.soportes")
+    history_docs = fetch_all(
+        """
+        SELECT d.*, u.full_name AS uploaded_by_name
+        FROM employee_history_documents d
+        LEFT JOIN users u ON u.id=d.uploaded_by
+        WHERE d.employee_id=%s AND d.deleted_at IS NULL
+        ORDER BY COALESCE(d.doc_date, d.created_at) DESC, d.id DESC
+        """,
+        (employee_id,),
+    )
     return render_template(
         "employees/profile.html",
         employee=employee,
         documents=documents,
+        history_docs=history_docs,
+        history_categories=HISTORY_DOC_CATEGORIES,
+        history_cat_labels=HISTORY_DOC_LABELS,
+        can_manage_history=can_manage_history,
         assigned_functions=assigned_functions,
         can_manage=can_manage_people(),
         can_view_all=can_view_all_people(),
@@ -412,6 +428,124 @@ def my_profile():
             return render_template("employees/system_profile.html", user=g.user)
         return render_template("error.html", code=404, message="Tu usuario todavía no está vinculado a un perfil de colaborador."), 404
     return redirect(url_for("employees.employee_profile", employee_id=employee["id"]))
+
+
+HISTORY_DOC_CATEGORIES = [
+    ("historia_laboral", "Historia laboral (Colpensiones / fondo)"),
+    ("hoja_de_vida", "Hoja de vida"),
+    ("contrato", "Contratos y otrosíes"),
+    ("certificado", "Certificados laborales"),
+    ("estudios", "Estudios y cursos"),
+    ("seguridad_social", "Soportes seguridad social"),
+    ("examen_medico", "Exámenes médicos"),
+    ("otro", "Otros"),
+]
+HISTORY_DOC_LABELS = dict(HISTORY_DOC_CATEGORIES)
+HISTORY_ALLOWED_EXT = {"pdf", "png", "jpg", "jpeg", "doc", "docx", "xls", "xlsx"}
+
+
+def _history_folder() -> Path:
+    folder = Path(current_app.instance_path) / "employee_history"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+@bp.post("/empleados/<int:employee_id>/historia-laboral")
+@login_required
+def employee_history_upload(employee_id):
+    from .utils import has_function
+    if not (can_manage_people() or has_function("hr.soportes")):
+        return render_template("error.html", code=403, message="No tienes permiso para cargar documentos en la historia laboral."), 403
+    employee = fetch_one("SELECT id, first_name, last_name FROM employees WHERE id=%s AND deleted_at IS NULL", (employee_id,))
+    if not employee:
+        return render_template("error.html", code=404, message="Colaborador no encontrado."), 404
+    upload = request.files.get("document")
+    if not upload or not upload.filename:
+        flash("Selecciona un archivo para cargar.", "danger")
+        return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+    ext = Path(upload.filename).suffix.lower().lstrip(".")
+    if ext not in HISTORY_ALLOWED_EXT:
+        flash("Formato no permitido. Usa PDF, imagen (JPG/PNG), Word o Excel.", "danger")
+        return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+    category = (request.form.get("category") or "historia_laboral").strip()
+    if category not in HISTORY_DOC_LABELS:
+        category = "otro"
+    title = (request.form.get("title") or "").strip() or Path(upload.filename).stem.replace("_", " ").replace("-", " ")[:120]
+    doc_date = (request.form.get("doc_date") or "").strip() or None
+    notes = (request.form.get("notes") or "").strip() or None
+
+    stored = f"hl_{employee_id}_{uuid.uuid4().hex[:12]}.{ext}"
+    dest = _history_folder() / stored
+    upload.save(dest)
+    file_size = dest.stat().st_size if dest.exists() else 0
+    if file_size > 20 * 1024 * 1024:
+        dest.unlink(missing_ok=True)
+        flash("El archivo supera el límite máximo de 20 MB.", "danger")
+        return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+    try:
+        with transaction():
+            created = execute(
+                """
+                INSERT INTO employee_history_documents
+                    (employee_id, category, title, doc_date, notes, original_name, stored_name, mime_type, file_size, uploaded_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (employee_id, category, title, doc_date, notes, upload.filename, stored, upload.mimetype or "application/octet-stream", file_size, g.user["id"]),
+            )
+            audit_event("upload_history_doc", "employees", "employee_history_documents", created.lastrowid,
+                        after={"employee_id": employee_id, "category": category, "title": title, "original_name": upload.filename})
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    flash(f"Documento «{title}» cargado en la historia laboral.", "success")
+    return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+
+
+@bp.get("/empleados/<int:employee_id>/historia-laboral/<int:doc_id>")
+@login_required
+def employee_history_download(employee_id, doc_id):
+    employee = fetch_one("SELECT id, identification_number FROM employees WHERE id=%s AND deleted_at IS NULL", (employee_id,))
+    if not employee:
+        return render_template("error.html", code=404, message="Colaborador no encontrado."), 404
+    is_own = employee["identification_number"] == g.user["username"]
+    if not (can_view_all_people() or is_own):
+        return render_template("error.html", code=403, message="No autorizado para ver este documento."), 403
+    doc = fetch_one(
+        "SELECT * FROM employee_history_documents WHERE id=%s AND employee_id=%s AND deleted_at IS NULL",
+        (doc_id, employee_id),
+    )
+    if not doc:
+        return render_template("error.html", code=404, message="Documento no encontrado."), 404
+    as_att = request.args.get("download") == "1"
+    return send_from_directory(
+        _history_folder(),
+        doc["stored_name"],
+        as_attachment=as_att,
+        download_name=doc["original_name"],
+        mimetype=doc["mime_type"] or None,
+    )
+
+
+@bp.post("/empleados/<int:employee_id>/historia-laboral/<int:doc_id>/eliminar")
+@login_required
+def employee_history_delete(employee_id, doc_id):
+    from .utils import has_function
+    if not (can_manage_people() or has_function("hr.soportes")):
+        return render_template("error.html", code=403, message="No tienes permiso para eliminar documentos."), 403
+    doc = fetch_one(
+        "SELECT * FROM employee_history_documents WHERE id=%s AND employee_id=%s AND deleted_at IS NULL",
+        (doc_id, employee_id),
+    )
+    if not doc:
+        flash("Documento no encontrado.", "warning")
+        return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+    with transaction():
+        execute("UPDATE employee_history_documents SET deleted_at=CURRENT_TIMESTAMP WHERE id=%s", (doc_id,))
+        audit_event("delete_history_doc", "employees", "employee_history_documents", doc_id,
+                    before={"employee_id": employee_id, "title": doc["title"], "original_name": doc["original_name"]})
+    flash(f"Documento «{doc['title']}» retirado de la historia laboral.", "success")
+    return redirect(url_for("employees.employee_profile", employee_id=employee_id))
 
 
 @bp.post("/empleados/<int:employee_id>/foto")

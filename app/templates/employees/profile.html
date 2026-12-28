@@ -180,6 +180,120 @@
   </div>
   {% endif %}
 
+  <!-- Historia laboral y documentos del expediente -->
+  <div class="lg:col-span-12 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">folder_shared</span>
+        <div>
+          <h2 class="font-headline text-title-md text-on-surface">Historia laboral del colaborador</h2>
+          <p class="font-body text-[12px] text-on-surface-muted">Carga, visualiza y descarga la historia laboral, contratos, certificados, exámenes médicos y soportes.</p>
+        </div>
+      </div>
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm tabular-nums">{{ history_docs|length }} archivo{{ '' if history_docs|length == 1 else 's' }}</span>
+    </div>
+
+    {% if can_manage_history %}
+    <div class="px-5 py-3 border-b border-outline-subtle bg-surface-canvas">
+      <details>
+        <summary class="cursor-pointer inline-flex items-center gap-1.5 font-label text-label-md text-primary hover:underline select-none">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">upload_file</span>
+          <span>Cargar documento a la historia laboral</span>
+        </summary>
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('employees.employee_history_upload', employee_id=employee.id) }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="md:col-span-4 flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-muted">Tipo de documento</span>
+            <select name="category" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+              {% for cat_key, cat_lbl in history_categories %}
+              <option value="{{ cat_key }}">{{ cat_lbl }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="md:col-span-5 flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-muted">Título o nombre visible</span>
+            <input type="text" name="title" placeholder="Ej. Historia laboral Colpensiones 2026" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+          </label>
+          <label class="md:col-span-3 flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-muted">Fecha del documento</span>
+            <input type="date" name="doc_date" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+          </label>
+          <label class="md:col-span-6 flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-muted">Archivo (PDF, JPG, PNG, Word o Excel · máx 20 MB) *</span>
+            <input type="file" name="document" required accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx" class="block w-full text-body-sm text-on-surface-muted file:mr-2.5 file:py-1.5 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface file:text-label-sm file:font-label file:text-on-surface">
+          </label>
+          <label class="md:col-span-4 flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-muted">Observación (opcional)</span>
+            <input type="text" name="notes" placeholder="Ej. Corte a diciembre 2026" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+          </label>
+          <div class="md:col-span-2 flex items-end">
+            <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors font-label text-label-md">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">cloud_upload</span>
+              <span>Subir</span>
+            </button>
+          </div>
+        </form>
+      </details>
+    </div>
+    {% endif %}
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="bg-surface-subtle border-b border-outline-subtle">
+          <tr class="font-label text-label-md text-on-surface-muted">
+            <th scope="col" class="px-5 py-2.5">TIPO</th>
+            <th scope="col" class="px-4 py-2.5">DOCUMENTO</th>
+            <th scope="col" class="px-4 py-2.5">FECHA</th>
+            <th scope="col" class="px-4 py-2.5">SUBIDO POR</th>
+            <th scope="col" class="px-5 py-2.5 text-right">ACCIONES</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-outline-subtle">
+          {% for doc in history_docs %}
+          {% set ext = (doc.original_name.rsplit('.', 1)[-1] if '.' in doc.original_name else '')|lower %}
+          <tr class="bg-surface hover:bg-surface-subtle/60 transition-colors">
+            <td class="px-5 py-3 whitespace-nowrap">
+              <span class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle font-label text-[11px] text-on-surface">{{ history_cat_labels.get(doc.category, doc.category) }}</span>
+            </td>
+            <td class="px-4 py-3">
+              <div class="font-label text-label-md text-on-surface">{{ doc.title }}</div>
+              <div class="font-mono text-[11px] text-on-surface-subtle-text">{{ doc.original_name }}{% if doc.file_size %} · {{ '%.1f'|format(doc.file_size / 1024) }} KB{% endif %}{% if doc.notes %} · {{ doc.notes }}{% endif %}</div>
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ doc.doc_date or (doc.created_at or '')[:10] }}</td>
+            <td class="px-4 py-3 whitespace-nowrap font-body text-body-sm text-on-surface-muted">{{ doc.uploaded_by_name or 'Sistema' }}</td>
+            <td class="px-5 py-3 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1.5">
+                {% if ext in ('pdf', 'png', 'jpg', 'jpeg') %}
+                <a href="{{ url_for('employees.employee_history_download', employee_id=employee.id, doc_id=doc.id) }}" target="_blank" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">visibility</span>
+                  <span>Ver</span>
+                </a>
+                {% endif %}
+                <a href="{{ url_for('employees.employee_history_download', employee_id=employee.id, doc_id=doc.id, download=1) }}" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint font-label text-label-sm">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">download</span>
+                  <span>Descargar</span>
+                </a>
+                {% if can_manage_history %}
+                <form method="post" action="{{ url_for('employees.employee_history_delete', employee_id=employee.id, doc_id=doc.id) }}" onsubmit="return confirm('¿Retirar este documento de la historia laboral?');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" aria-label="Eliminar {{ doc.title }}" class="inline-flex items-center justify-center w-7 h-7 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-error-container hover:text-error transition-colors">
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+                  </button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="5" class="px-5 py-8 text-center font-body text-body-md text-on-surface-subtle-text">Aún no se han cargado documentos en la historia laboral de este colaborador.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
   {% if assigned_functions %}
   <div class="lg:col-span-12 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
     <div class="px-5 py-3.5 border-b border-outline-subtle flex items-center justify-between gap-3">

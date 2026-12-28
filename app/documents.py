@@ -5,10 +5,10 @@ import uuid
 import zipfile
 import html
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from flask import Blueprint, current_app, flash, g, redirect, render_template, request, send_from_directory, url_for
+from flask import Blueprint, current_app, flash, g, redirect, render_template, request, send_file, send_from_directory, url_for
 from werkzeug.utils import secure_filename
 
 from .db import execute, fetch_all, fetch_one, transaction
@@ -722,9 +722,20 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
     meta_tbl.drawOn(c, margin_x, cursor_y)
     cursor_y -= 14
 
+    def ensure_space(needed_h: float, reserve_footer: float = 96.0):
+        nonlocal cursor_y
+        if cursor_y - needed_h < reserve_footer:
+            c.showPage()
+            _draw_official_letterhead(c, width, height)
+            c.setFillColorRGB(0.35, 0.40, 0.45)
+            c.setFont("Helvetica", 7.5)
+            c.drawRightString(width - margin_x, 616, f"{spec['template_code']}  ·  Radicado: {doc_code}  ·  (cont.)")
+            cursor_y = 594
+
     def draw_block(flowable, gap=10):
         nonlocal cursor_y
-        _, h = flowable.wrap(text_width, 320)
+        _, h = flowable.wrap(text_width, 500)
+        ensure_space(h + 4, 96.0)
         cursor_y -= h
         flowable.drawOn(c, margin_x, cursor_y)
         cursor_y -= gap
@@ -817,24 +828,26 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
 
         draw_block(Paragraph("2. DESARROLLO DE LA DILIGENCIA (PREGUNTAS Y RESPUESTAS)", sec_st), gap=3)
         if qa_pairs:
-            qa_rows = []
-            for idx_q, (q_txt, a_txt) in enumerate(qa_pairs[:6], 1):
-                qa_rows.append([
-                    Paragraph(f"<b>P{idx_q}:</b> {q_txt or '_____________________________________________'}", small_st),
-                    Paragraph(f"<b>R{idx_q}:</b> {a_txt or '_____________________________________________'}", small_st),
-                ])
-            qa_tbl = Table(qa_rows, colWidths=[text_width * 0.44, text_width * 0.56])
-            qa_tbl.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FCFDFF")),
-                ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-                ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
-                ("TOPPADDING", (0, 0), (-1, -1), 4),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ]))
-            draw_block(qa_tbl, gap=7)
+            for idx_q, (q_txt, a_txt) in enumerate(qa_pairs, 1):
+                qa_tbl = Table(
+                    [[
+                        Paragraph(f"<b>P{idx_q}:</b> {q_txt or '_______________________________________'}", small_st),
+                        Paragraph(f"<b>R{idx_q}:</b> {a_txt or '_______________________________________'}", small_st),
+                    ]],
+                    colWidths=[text_width * 0.44, text_width * 0.56],
+                )
+                qa_tbl.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FCFDFF")),
+                    ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ]))
+                draw_block(qa_tbl, gap=4)
+            cursor_y -= 4
         else:
             draw_block(Paragraph("<b>Pregunta 1 / Respuesta:</b>", small_st), gap=2)
             draw_blank_lines(2, 13)
@@ -912,12 +925,13 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         draw_block(Paragraph(
             f"Se deja constancia formal de la finalización del vínculo laboral y verificación de entrega de cargo del(la) colaborador(a) "
             f"<b>{full_name}</b> con fecha efectiva de retiro <b>{ev_date}</b>. Motivo / causal registrada: <b>{reason}</b>.", body_st))
+        cb = '<font name="ZapfDingbats" size="8.5">o</font>'
         paz_rows = [
             [Paragraph("<b>ÁREA / ELEMENTO VERIFICADO</b>", lbl_st), Paragraph("<b>ESTADO (PAZ Y SALVO)</b>", lbl_st), Paragraph("<b>OBSERVACIÓN / FIRMA ÁREA</b>", lbl_st)],
-            [Paragraph("Herramientas menores, llaves y equipos asignados", body_st), Paragraph("[   ] Entregado   [   ] N/A", body_st), Paragraph("", body_st)],
-            [Paragraph("Elementos de Protección Personal (EPP) y carné", body_st), Paragraph("[   ] Entregado   [   ] N/A", body_st), Paragraph("", body_st)],
-            [Paragraph("Soportes operativos, informes y pendientes de frente", body_st), Paragraph("[   ] Al día       [   ] N/A", body_st), Paragraph("", body_st)],
-            [Paragraph("Anticipos, préstamos o saldos contables", body_st), Paragraph("[   ] Paz y salvo  [   ] Descontar", body_st), Paragraph("", body_st)],
+            [Paragraph("Herramientas menores, llaves y equipos asignados", body_st), Paragraph(f"{cb} Entregado &nbsp;&nbsp; {cb} N/A", body_st), Paragraph("", body_st)],
+            [Paragraph("Elementos de Protección Personal (EPP) y carné", body_st), Paragraph(f"{cb} Entregado &nbsp;&nbsp; {cb} N/A", body_st), Paragraph("", body_st)],
+            [Paragraph("Soportes operativos, informes y pendientes de frente", body_st), Paragraph(f"{cb} Al día &nbsp;&nbsp; {cb} N/A", body_st), Paragraph("", body_st)],
+            [Paragraph("Anticipos, préstamos o saldos contables", body_st), Paragraph(f"{cb} Paz y salvo &nbsp;&nbsp; {cb} Descontar", body_st), Paragraph("", body_st)],
         ]
         pt = Table(paz_rows, colWidths=[text_width * 0.44, text_width * 0.28, text_width * 0.28])
         pt.setStyle(TableStyle([
@@ -949,10 +963,11 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
                 "Guantes de carnaza / protección · Cant: 1 par · Estado: Nuevo",
                 "Gafas de seguridad y protección auditiva · Cant: 1 kit · Estado: Nuevo",
             ]
+        cb = '<font name="ZapfDingbats" size="8.5">o</font>'
         epp_rows = [[Paragraph("<b>ÍTEM</b>", lbl_st), Paragraph("<b>DESCRIPCIÓN DEL ELEMENTO / TALLA / CANTIDAD</b>", lbl_st), Paragraph("<b>RECIBIDO</b>", lbl_st)]]
-        for i, line_txt in enumerate(raw_items[:8], 1):
-            epp_rows.append([Paragraph(str(i), body_st), Paragraph(html.escape(line_txt), body_st), Paragraph("[   ] Conforme", body_st)])
-        et = Table(epp_rows, colWidths=[34, text_width - 124, 90])
+        for i, line_txt in enumerate(raw_items, 1):
+            epp_rows.append([Paragraph(str(i), body_st), Paragraph(html.escape(line_txt), body_st), Paragraph(f"{cb} Conforme", body_st)])
+        et = Table(epp_rows, colWidths=[34, text_width - 124, 90], repeatRows=1)
         et.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
             ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
@@ -960,6 +975,7 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
             ("TOPPADDING", (0, 0), (-1, -1), 4),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
             ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ]))
         draw_block(et, gap=8)
         draw_block(Paragraph(
@@ -970,26 +986,40 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
             {"title": signer_name.upper() if signer_name else "RESPONSABLE SST / ALMACÉN", "subtitle": signer_role or "Seguridad y Salud en el Trabajo"},
         ]
 
-    # Bloques de firma con CAMPO 100% LIBRE (60 pt limpios encima de cada línea)
+    # Bloques de firma con CAMPO 100% LIBRE (58 pt limpios encima de cada línea, salto de página si no cabe)
+    needs_validity = bool(spec.get("require_validity_notice", False))
+    min_sig_y = 168 if needs_validity else 118
+    if cursor_y - 58 < min_sig_y:
+        c.showPage()
+        _draw_official_letterhead(c, width, height)
+        c.setFillColorRGB(0.35, 0.40, 0.45)
+        c.setFont("Helvetica", 7.5)
+        c.drawRightString(width - margin_x, 616, f"{spec['template_code']}  ·  Radicado: {doc_code}  ·  Firmas")
+        cursor_y = 560
+
     sig_count = len(signers)
     gap_x = 18
     sig_w = (text_width - gap_x * (sig_count - 1)) / sig_count
-    sig_line_y = max(168, min(cursor_y - 58, 225))
+    sig_line_y = max(min_sig_y, min(cursor_y - 58, 235 if cursor_y < 360 else cursor_y - 68))
     for idx, sg in enumerate(signers):
         sx = margin_x + idx * (sig_w + gap_x)
         c.setStrokeColorRGB(0.15, 0.19, 0.25)
         c.setLineWidth(0.8)
         c.line(sx, sig_line_y, sx + sig_w, sig_line_y)
         c.setFillColorRGB(0.06, 0.09, 0.14)
-        c.setFont("Helvetica-Bold", 8.2)
-        c.drawString(sx, sig_line_y - 12, sg["title"][:34])
+        title_txt = sg["title"]
+        t_size = 7.6 if len(title_txt) > 32 else 8.2
+        c.setFont("Helvetica-Bold", t_size)
+        c.drawString(sx, sig_line_y - 12, title_txt[:42])
         c.setFillColorRGB(0.35, 0.40, 0.45)
-        c.setFont("Helvetica", 7.6)
-        c.drawString(sx, sig_line_y - 23, sg["subtitle"][:40])
+        sub_txt = sg["subtitle"]
+        s_size = 7.0 if len(sub_txt) > 38 else 7.6
+        c.setFont("Helvetica", s_size)
+        c.drawString(sx, sig_line_y - 23, sub_txt[:48])
 
-    if spec.get("require_validity_notice", False):
+    if needs_validity:
         verif_hash = hashlib.sha256(f"{doc_code}|{employee['identification_number']}|{today_iso}".encode("utf-8")).hexdigest()[:12].upper()
-        _draw_validity_notice(c, margin_x, text_width, max(94, sig_line_y - 74), doc_code, verif_hash)
+        _draw_validity_notice(c, margin_x, text_width, max(88, sig_line_y - 74), doc_code, verif_hash)
 
     c.showPage()
     c.save()
@@ -1122,15 +1152,16 @@ def _parse_custom_fields(raw_json) -> list[dict]:
 
 def _build_custom_template_pdf(output_path, template, employee, form_data, doc_code: str):
     """Genera un PDF oficial membretado a partir de una plantilla creada con nombre, texto y campos."""
+    from reportlab.lib import colors
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.lib.enums import TA_JUSTIFY, TA_LEFT
+    from reportlab.lib.enums import TA_JUSTIFY
     from reportlab.pdfgen import canvas
     from reportlab.platypus import Paragraph
 
     width, height = letter
-    margin_x = 58
-    text_width = width - (margin_x * 2)
+    margin_x = 68
+    text_width = width - (margin_x * 2)  # 476 pt — idéntico a plantillas SIG oficiales
     today_iso = date.today().isoformat()
     city = (form_data.get("city") or "Cartagena de Indias").strip() or "Cartagena de Indias"
 
@@ -1162,45 +1193,52 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
         replacements[cf["key"]] = val
 
     def render_tokens(raw_text: str) -> str:
-        safe = html.escape(raw_text or "")
-        def _sub(match):
-            k = match.group(1).strip().lower()
-            return html.escape(str(replacements.get(k, "")))
-        safe = re.sub(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", _sub, safe)
-        safe = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe)
-        return safe.replace("\n", "<br/>")
+        lines = []
+        for raw_ln in (raw_text or "").split("\n"):
+            stripped = raw_ln.strip()
+            bullet_prefix = ""
+            if stripped.startswith("- ") or stripped.startswith("• "):
+                bullet_prefix = "&bull; &nbsp;"
+                raw_ln = stripped[2:]
+            safe_ln = html.escape(raw_ln)
+
+            def _sub(match):
+                k = match.group(1).strip().lower()
+                return html.escape(str(replacements.get(k, "")))
+
+            safe_ln = re.sub(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", _sub, safe_ln)
+            safe_ln = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe_ln)
+            lines.append(bullet_prefix + safe_ln)
+        return "<br/>".join(lines)
 
     c = canvas.Canvas(str(output_path), pagesize=letter)
-    _set_pdf_metadata(c, f"{doc_code} - {template['name']}", doc_code)
+    _set_pdf_metadata(c, f"{doc_code} · {template['name']} - {emp_ctx.get('full_name', '')}", doc_code)
     _draw_official_letterhead(c, width, height)
 
-    # Encabezado del formato
-    c.setFillColorRGB(0.02, 0.37, 0.27)
-    c.setFont("Helvetica-Bold", 12.5)
-    c.drawString(margin_x, 646, (template["name"] or "DOCUMENTO OFICIAL").upper()[:75])
-    c.setFillColorRGB(0.35, 0.40, 0.46)
-    c.setFont("Helvetica", 8.0)
+    # Encabezado alineado al área segura del membrete (ink superior hasta y=669)
     code_label = template["template_code"] or (template["prefix_code"] or "JDC-GH-DOC")
-    c.drawString(margin_x, 632, f"Formato: {code_label}  ·  Radicado: {doc_code}  ·  Fecha: {today_iso}")
-    c.setStrokeColorRGB(0.75, 0.82, 0.78)
+    c.setFillColorRGB(0.35, 0.40, 0.45)
+    c.setFont("Helvetica-Bold", 7.6)
+    c.drawString(margin_x, 616, "GESTIÓN DOCUMENTAL · FORMATO PERSONALIZADO")
+    c.setFont("Helvetica", 8.0)
+    c.drawRightString(width - margin_x, 616, f"Formato: {code_label}  ·  Radicado: {doc_code}")
+
+    title_str = (template["name"] or "DOCUMENTO OFICIAL").upper()
+    title_size = 11.2 if len(title_str) > 46 else 12.5
+    c.setFillColorRGB(0.06, 0.09, 0.14)
+    c.setFont("Helvetica-Bold", title_size)
+    c.drawCentredString(width / 2, 592, title_str[:76])
+    c.setStrokeColorRGB(0.80, 0.84, 0.88)
     c.setLineWidth(0.7)
-    c.line(margin_x, 624, width - margin_x, 624)
+    c.line(margin_x, 576, width - margin_x, 576)
 
     body_style = ParagraphStyle(
         "custom_body",
         fontName="Helvetica",
-        fontSize=9.8,
-        leading=14.2,
+        fontSize=10.0,
+        leading=14.8,
         alignment=TA_JUSTIFY,
-        textColor=(0.08, 0.12, 0.18),
-    )
-    meta_style = ParagraphStyle(
-        "custom_meta",
-        fontName="Helvetica",
-        fontSize=8.6,
-        leading=12.0,
-        alignment=TA_LEFT,
-        textColor=(0.25, 0.30, 0.38),
+        textColor=COLOR_INK,
     )
 
     body_raw = (template["body_text"] or "").strip()
@@ -1208,52 +1246,58 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
     if not paragraphs:
         paragraphs = [f"Documento emitido para **{{{{nombre}}}}** (C.C. **{{{{cedula}}}}**), cargo **{{{{cargo}}}}**."]
 
-    cursor_y = 602
-    min_y_for_sig = 195 if template["require_validity_notice"] else 160
-
+    cursor_y = 556
     for para_txt in paragraphs:
         p = Paragraph(render_tokens(para_txt), body_style)
         _, ph = p.wrap(text_width, height)
-        if cursor_y - ph < min_y_for_sig:
+        if cursor_y - ph < 100:
             c.showPage()
             _draw_official_letterhead(c, width, height)
-            cursor_y = 640
-            min_y_for_sig = 195 if template["require_validity_notice"] else 160
+            c.setFillColorRGB(0.35, 0.40, 0.45)
+            c.setFont("Helvetica", 7.5)
+            c.drawRightString(width - margin_x, 616, f"{code_label}  ·  Radicado: {doc_code}  ·  (cont.)")
+            cursor_y = 594
         cursor_y -= ph
         p.drawOn(c, margin_x, cursor_y)
         cursor_y -= 11
 
-    # Firmas (emisor y colaborador)
-    signer_name = (form_data.get("signer_name") or "").strip()
-    signer_role = (form_data.get("signer_role") or "Departamento de Recursos Humanos").strip()
-    sig_line_y = max(142 if template["require_validity_notice"] else 108, cursor_y - 58)
-    if sig_line_y < (136 if template["require_validity_notice"] else 98):
+    # Firmas (emisor y colaborador) con 62 pt libres sobre la línea y salto de página seguro
+    needs_validity = bool(template["require_validity_notice"])
+    min_sig_y = 168 if needs_validity else 118
+    if cursor_y - 62 < min_sig_y:
         c.showPage()
         _draw_official_letterhead(c, width, height)
-        sig_line_y = 560
+        c.setFillColorRGB(0.35, 0.40, 0.45)
+        c.setFont("Helvetica", 7.5)
+        c.drawRightString(width - margin_x, 616, f"{code_label}  ·  Radicado: {doc_code}  ·  Firmas")
+        cursor_y = 560
+
+    signer_name = (form_data.get("signer_name") or "").strip()
+    signer_role = (form_data.get("signer_role") or "Departamento de Recursos Humanos").strip()
+    sig_line_y = max(min_sig_y, cursor_y - 62)
 
     half_w = (text_width - 42) / 2
     left_x = margin_x
     right_x = margin_x + half_w + 42
 
-    c.setStrokeColorRGB(0.20, 0.25, 0.32)
-    c.setLineWidth(0.75)
+    c.setStrokeColorRGB(0.15, 0.19, 0.25)
+    c.setLineWidth(0.8)
     c.line(left_x, sig_line_y, left_x + half_w, sig_line_y)
     c.line(right_x, sig_line_y, right_x + half_w, sig_line_y)
 
-    c.setFillColorRGB(0.08, 0.12, 0.18)
-    c.setFont("Helvetica-Bold", 8.5)
-    c.drawString(left_x, sig_line_y - 12, (signer_name or "Firma autorizada").upper()[:40])
-    c.drawString(right_x, sig_line_y - 12, emp_ctx["full_name"].upper()[:40])
+    c.setFillColorRGB(0.06, 0.09, 0.14)
+    c.setFont("Helvetica-Bold", 8.4)
+    c.drawString(left_x, sig_line_y - 12, (signer_name or "Firma autorizada").upper()[:42])
+    c.drawString(right_x, sig_line_y - 12, (emp_ctx.get("full_name") or "COLABORADOR").upper()[:42])
 
-    c.setFillColorRGB(0.35, 0.40, 0.46)
-    c.setFont("Helvetica", 7.8)
-    c.drawString(left_x, sig_line_y - 23, signer_role[:45])
-    c.drawString(right_x, sig_line_y - 23, f"C.C. {emp_ctx['document']}")
+    c.setFillColorRGB(0.35, 0.40, 0.45)
+    c.setFont("Helvetica", 7.7)
+    c.drawString(left_x, sig_line_y - 23, signer_role[:48])
+    c.drawString(right_x, sig_line_y - 23, f"Colaborador · C.C. {emp_ctx.get('document', '')}")
 
-    if template["require_validity_notice"]:
-        validity_y = max(84, sig_line_y - 74)
-        _draw_validity_notice(c, margin_x, text_width, validity_y, doc_code)
+    if needs_validity:
+        verif_hash = hashlib.sha256(f"{doc_code}|{employee['identification_number']}|{today_iso}".encode("utf-8")).hexdigest()[:12].upper()
+        _draw_validity_notice(c, margin_x, text_width, max(88, sig_line_y - 74), doc_code, verif_hash)
 
     c.save()
 
@@ -1402,6 +1446,8 @@ def generate_form(template_id):
         return redirect(url_for("documents.labor_certificate"))
     if template["stored_name"] == "builtin:JDC-GH-REL-001":
         return redirect(url_for("documents.personnel_report"))
+    if template["stored_name"] == "builtin:JDC-COM-COT-001":
+        return redirect(url_for("documents.quotation"))
     employees = fetch_all("SELECT id, first_name || ' ' || last_name AS name, identification_number, position, status FROM employees WHERE deleted_at IS NULL ORDER BY last_name, first_name")
 
     builtin_spec = BUILTIN_TEMPLATES.get(template["stored_name"])
@@ -1461,6 +1507,8 @@ def generate(template_id):
 
     if template["stored_name"] == "builtin:JDC-GH-REL-001":
         return redirect(url_for("documents.personnel_report"))
+    if template["stored_name"] == "builtin:JDC-COM-COT-001":
+        return redirect(url_for("documents.quotation"))
 
     builtin_spec = BUILTIN_TEMPLATES.get(template["stored_name"])
     is_builder = (template["stored_name"] or "").startswith("custom:") or (template["template_kind"] or "") == "builder"
@@ -2140,3 +2188,386 @@ def personnel_report():
         return redirect(url_for("documents.download_generated", document_id=created.lastrowid))
 
     return render_template("documents/personnel_report_form.html", projects=projects, employees=emp_list, relation_types=RELATION_TYPES, today_iso=date.today().isoformat())
+
+
+def _build_quotation_pdf(output_path, data: dict):
+    """Genera Cotización Comercial oficial (JDC-COM-COT-001) en PDF tamaño Carta con las 5 secciones estándar."""
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.pdfgen import canvas
+    from reportlab.platypus import Paragraph, Table, TableStyle
+
+    width, height = letter
+    margin_x = 52
+    text_width = width - (margin_x * 2)  # 508 pt
+    brand = colors.HexColor("#065F46")
+    ink = colors.HexColor("#0F172A")
+    muted = colors.HexColor("#475569")
+    border_c = colors.HexColor("#CBD5E1")
+    bg_soft = colors.HexColor("#F8FAFC")
+
+    doc_code = data["doc_code"]
+    items = data["items"]
+
+    c = canvas.Canvas(str(output_path), pagesize=letter)
+    _set_pdf_metadata(c, f"{doc_code} · Cotización Comercial - {data['client_name']}", doc_code)
+    _draw_official_letterhead(c, width, height)
+
+    def _cop(v: float) -> str:
+        return f"${round(float(v or 0)):,.0f}".replace(",", ".")
+
+    # --- 1. ENCABEZADO Y TRAZABILIDAD ---
+    lbl_st = ParagraphStyle("CotLbl", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=muted)
+    val_st = ParagraphStyle("CotVal", fontName="Helvetica", fontSize=8.0, leading=10.5, textColor=ink)
+    val_b = ParagraphStyle("CotValB", fontName="Helvetica-Bold", fontSize=8.2, leading=10.5, textColor=ink)
+    th_st = ParagraphStyle("CotTh", fontName="Helvetica-Bold", fontSize=7.2, leading=9.0, textColor=colors.white)
+    th_r = ParagraphStyle("CotThR", parent=th_st, alignment=TA_RIGHT)
+    td_st = ParagraphStyle("CotTd", fontName="Helvetica", fontSize=7.6, leading=10.2, textColor=ink)
+    td_r = ParagraphStyle("CotTdR", parent=td_st, alignment=TA_RIGHT)
+    sec_st = ParagraphStyle("CotSec", fontName="Helvetica-Bold", fontSize=8.6, leading=11.0, textColor=brand)
+
+    # Cintillo título
+    c.setFillColorRGB(0.024, 0.373, 0.275)
+    c.setFont("Helvetica-Bold", 13.0)
+    c.drawString(margin_x, 622, "COTIZACIÓN COMERCIAL")
+    c.setFillColorRGB(0.28, 0.33, 0.41)
+    c.setFont("Helvetica", 7.6)
+    c.drawString(margin_x, 610, f"{COMPANY_NAME}  ·  {COMPANY_NIT}  ·  Cartagena de Indias")
+
+    # Recuadro de control a la derecha
+    ctrl_tbl = Table(
+        [
+            [Paragraph("N.° COTIZACIÓN", lbl_st), Paragraph(html.escape(doc_code), val_b)],
+            [Paragraph("EMISIÓN", lbl_st), Paragraph(html.escape(data["issue_date"]), val_st)],
+            [Paragraph("VÁLIDA HASTA", lbl_st), Paragraph(html.escape(data["valid_until"]), val_b)],
+        ],
+        colWidths=[76, 114],
+    )
+    ctrl_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), bg_soft),
+        ("BOX", (0, 0), (-1, -1), 0.7, brand),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, border_c),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    _, ch = ctrl_tbl.wrap(190, 80)
+    ctrl_tbl.drawOn(c, width - margin_x - 190, 604)
+
+    # Datos del cliente
+    cli_tbl = Table(
+        [
+            [
+                [Paragraph("CLIENTE / RAZÓN SOCIAL", lbl_st), Paragraph(html.escape(data["client_name"]), val_b)],
+                [Paragraph("NIT / CÉDULA", lbl_st), Paragraph(html.escape(data.get("client_tax_id") or "—"), val_st)],
+                [Paragraph("CONTACTO", lbl_st), Paragraph(html.escape(data.get("client_contact") or "—"), val_st)],
+            ],
+            [
+                [Paragraph("DIRECCIÓN DE EJECUCIÓN / ENTREGA", lbl_st), Paragraph(html.escape(data.get("client_address") or "—"), val_st)],
+                [Paragraph("TELÉFONO", lbl_st), Paragraph(html.escape(data.get("client_phone") or "—"), val_st)],
+                [Paragraph("CORREO", lbl_st), Paragraph(html.escape(data.get("client_email") or "—"), val_st)],
+            ],
+        ],
+        colWidths=[text_width * 0.48, text_width * 0.24, text_width * 0.28],
+    )
+    cli_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), bg_soft),
+        ("BOX", (0, 0), (-1, -1), 0.6, border_c),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#E2E8F0")),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    _, clh = cli_tbl.wrap(text_width, 90)
+    cursor_y = 594 - clh
+    cli_tbl.drawOn(c, margin_x, cursor_y)
+    cursor_y -= 14
+
+    def ensure_space(need_h: float, floor_y: float = 92.0):
+        nonlocal cursor_y
+        if cursor_y - need_h < floor_y:
+            c.showPage()
+            _draw_official_letterhead(c, width, height)
+            c.setFillColorRGB(0.35, 0.40, 0.45)
+            c.setFont("Helvetica", 7.4)
+            c.drawRightString(width - margin_x, 622, f"{doc_code}  ·  {data['client_name'][:40]}  ·  (cont.)")
+            cursor_y = 602
+
+    # --- 2. ALCANCE Y TABLA DE ÍTEMS ---
+    header_row = [
+        Paragraph("Ítem", th_st),
+        Paragraph("Cód. / Ref.", th_st),
+        Paragraph("Descripción detallada", th_st),
+        Paragraph("Unid.", th_st),
+        Paragraph("Cant.", th_r),
+        Paragraph("V. Unitario", th_r),
+        Paragraph("IVA", th_r),
+        Paragraph("Subtotal", th_r),
+    ]
+    col_widths = [26, 48, 198, 36, 36, 62, 34, 68]  # sum = 508
+
+    item_rows = [header_row]
+    for i, it in enumerate(items, 1):
+        sub = float(it["qty"]) * float(it["unit_price"])
+        item_rows.append([
+            Paragraph(f"{i:02d}", td_st),
+            Paragraph(html.escape(it.get("code") or "—"), td_st),
+            Paragraph(html.escape(it["description"]), td_st),
+            Paragraph(html.escape(it.get("unit") or "Unid"), td_st),
+            Paragraph(f"{float(it['qty']):g}", td_r),
+            Paragraph(_cop(it["unit_price"]), td_r),
+            Paragraph(f"{float(it['iva_pct']):g}%" if not data["use_aiu"] else "AIU", td_r),
+            Paragraph(_cop(sub), td_r),
+        ])
+
+    tbl = Table(item_rows, colWidths=col_widths, repeatRows=1)
+    tbl_style = [
+        ("BACKGROUND", (0, 0), (-1, 0), brand),
+        ("BOX", (0, 0), (-1, -1), 0.6, border_c),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#E2E8F0")),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]
+    for r_idx in range(2, len(item_rows), 2):
+        tbl_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), bg_soft))
+    tbl.setStyle(TableStyle(tbl_style))
+
+    # Draw table cleanly with automatic multi-page split
+    avail_h = cursor_y - 96
+    parts = tbl.split(text_width, avail_h)
+    for pi, part in enumerate(parts):
+        if pi > 0:
+            c.showPage()
+            _draw_official_letterhead(c, width, height)
+            c.setFillColorRGB(0.35, 0.40, 0.45)
+            c.setFont("Helvetica", 7.4)
+            c.drawRightString(width - margin_x, 622, f"{doc_code}  ·  (cont.)")
+            cursor_y = 602
+        _, ph = part.wrap(text_width, 520)
+        cursor_y -= ph
+        part.drawOn(c, margin_x, cursor_y)
+    cursor_y -= 10
+
+    # --- 3. RESUMEN FINANCIERO (DERECHA) + NOTA DE ALCANCE (IZQUIERDA) ---
+    fin_rows = [
+        [Paragraph("Subtotal", td_st), Paragraph(_cop(data["subtotal"]), td_r)],
+    ]
+    if data["discount"] > 0:
+        d_lbl = f"Descuento ({data['discount_value']:g}%)" if data["discount_type"] == "percent" else "Descuento"
+        fin_rows.append([Paragraph(d_lbl, td_st), Paragraph("-" + _cop(data["discount"]), td_r)])
+    if data["use_aiu"]:
+        fin_rows.append([Paragraph(f"Administración ({data['aiu_a']:g}%)", td_st), Paragraph(_cop(data["v_a"]), td_r)])
+        fin_rows.append([Paragraph(f"Imprevistos ({data['aiu_i']:g}%)", td_st), Paragraph(_cop(data["v_i"]), td_r)])
+        fin_rows.append([Paragraph(f"Utilidad ({data['aiu_u']:g}%)", td_st), Paragraph(_cop(data["v_u"]), td_r)])
+        fin_rows.append([Paragraph("IVA 19% s/Utilidad", td_st), Paragraph(_cop(data["iva_total"]), td_r)])
+    else:
+        fin_rows.append([Paragraph("IVA", td_st), Paragraph(_cop(data["iva_total"]), td_r)])
+    if data["withholding"] > 0:
+        fin_rows.append([Paragraph("Retenciones est.", td_st), Paragraph("-" + _cop(data["withholding"]), td_r)])
+    tot_lbl = ParagraphStyle("TotLbl", fontName="Helvetica-Bold", fontSize=8.8, leading=11, textColor=colors.white)
+    tot_val = ParagraphStyle("TotVal", parent=tot_lbl, alignment=TA_RIGHT, fontSize=9.6)
+    fin_rows.append([Paragraph("TOTAL A PAGAR (COP)", tot_lbl), Paragraph(_cop(data["total"]), tot_val)])
+
+    fin_tbl = Table(fin_rows, colWidths=[118, 86])
+    fin_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -2), bg_soft),
+        ("BACKGROUND", (0, -1), (-1, -1), brand),
+        ("BOX", (0, 0), (-1, -1), 0.6, brand),
+        ("INNERGRID", (0, 0), (-1, -2), 0.3, colors.HexColor("#E2E8F0")),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+
+    scope_parts = []
+    if data.get("scope_includes"):
+        scope_parts.append(f"<b>Incluye:</b> {html.escape(data['scope_includes'])}")
+    if data.get("scope_excludes"):
+        scope_parts.append(f"<b>NO incluye:</b> {html.escape(data['scope_excludes'])}")
+    scope_txt = "<br/>".join(scope_parts) or "Según especificaciones técnicas descritas en la tabla."
+    scope_box = Table(
+        [[Paragraph("NOTA DE ALCANCE", sec_st)], [Paragraph(scope_txt, td_st)]],
+        colWidths=[286],
+    )
+    scope_box.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), bg_soft),
+        ("BOX", (0, 0), (-1, -1), 0.5, border_c),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+
+    _, fh = fin_tbl.wrap(204, 240)
+    _, sh = scope_box.wrap(286, 240)
+    block_h = max(fh, sh)
+    ensure_space(block_h + 12)
+    scope_box.drawOn(c, margin_x, cursor_y - sh)
+    fin_tbl.drawOn(c, width - margin_x - 204, cursor_y - fh)
+    cursor_y -= block_h + 14
+
+    # --- 4. CONDICIONES COMERCIALES Y LEGALES ---
+    cond_lines = []
+    if data.get("payment_terms"):
+        cond_lines.append(f"<b>Forma de pago:</b> {html.escape(data['payment_terms'])}")
+    if data.get("delivery_time"):
+        cond_lines.append(f"<b>Tiempo de ejecución / entrega:</b> {html.escape(data['delivery_time'])}")
+    if data.get("warranty"):
+        cond_lines.append(f"<b>Garantía:</b> {html.escape(data['warranty'])}")
+    if data.get("bank_info"):
+        cond_lines.append(f"<b>Datos bancarios:</b> {html.escape(data['bank_info'])}")
+    if cond_lines:
+        cond_tbl = Table(
+            [[Paragraph("CONDICIONES COMERCIALES Y LEGALES", sec_st)], [Paragraph("<br/>".join(cond_lines), td_st)]],
+            colWidths=[text_width],
+        )
+        cond_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), bg_soft),
+            ("BOX", (0, 0), (-1, -1), 0.5, border_c),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        _, cdh = cond_tbl.wrap(text_width, 180)
+        ensure_space(cdh + 10)
+        cursor_y -= cdh
+        cond_tbl.drawOn(c, margin_x, cursor_y)
+        cursor_y -= 12
+
+    # --- 5. CIERRE Y APROBACIÓN (FIRMAS + VALIDEZ) ---
+    ensure_space(132, 86.0)
+    sig_line_y = max(164, cursor_y - 54)
+    half_w = (text_width - 34) / 2
+    lx, rx = margin_x, margin_x + half_w + 34
+
+    c.setStrokeColorRGB(0.15, 0.19, 0.25)
+    c.setLineWidth(0.75)
+    c.line(lx, sig_line_y, lx + half_w, sig_line_y)
+    c.line(rx, sig_line_y, rx + half_w, sig_line_y)
+
+    c.setFillColorRGB(0.06, 0.09, 0.14)
+    c.setFont("Helvetica-Bold", 8.0)
+    c.drawString(lx, sig_line_y - 11, (data.get("advisor_name") or "FIRMA COMERCIAL").upper()[:40])
+    c.drawString(rx, sig_line_y - 11, "ACEPTACIÓN DEL CLIENTE")
+    c.setFillColorRGB(0.30, 0.35, 0.42)
+    c.setFont("Helvetica", 7.3)
+    c.drawString(lx, sig_line_y - 21, (data.get("advisor_role") or "Dirección Comercial")[:48])
+    c.drawString(rx, sig_line_y - 21, "Nombre / Firma: _____________________________________")
+    c.drawString(lx, sig_line_y - 31, (data.get("advisor_contact") or f"{COMPANY_NAME} · {COMPANY_NIT}")[:52])
+    c.drawString(rx, sig_line_y - 31, "C.C. / NIT: ___________________   Fecha: ____/____/______")
+
+    verif_hash = hashlib.sha256(f"{doc_code}|{data['client_name']}|{data['total']}|{data['issue_date']}".encode("utf-8")).hexdigest()[:12].upper()
+    _draw_validity_notice(c, margin_x, text_width, max(84, sig_line_y - 72), doc_code, verif_hash)
+    c.save()
+
+
+@bp.route("/cotizacion", methods=("GET", "POST"))
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation():
+    clients = fetch_all("SELECT id, name, tax_id, contact_name, contact_phone, contact_email, address FROM clients WHERE status='active' ORDER BY name")
+    today = date.today()
+    default_valid = (today + timedelta(days=15)).isoformat()
+    if request.method == "POST":
+        client_name = (request.form.get("client_name") or "").strip()
+        client_address = (request.form.get("client_address") or "").strip()
+        if not client_name:
+            flash("Indica el nombre o razón social del cliente.", "danger")
+            return render_template("documents/quotation_form.html", clients=clients, current_date=today.isoformat(), default_valid_until=default_valid)
+        try:
+            raw_items = json.loads(request.form.get("items_json") or "[]")
+        except json.JSONDecodeError:
+            raw_items = []
+        items = []
+        for it in (raw_items if isinstance(raw_items, list) else []):
+            desc = str(it.get("description") or "").strip()
+            if not desc:
+                continue
+            qty = max(0.0, float(it.get("qty") or 0))
+            price = max(0.0, float(it.get("unit_price") or 0))
+            iva_pct = max(0.0, min(100.0, float(it.get("iva_pct") or 0)))
+            items.append({
+                "code": str(it.get("code") or "").strip()[:24],
+                "description": desc,
+                "unit": str(it.get("unit") or "Unid").strip()[:16],
+                "qty": qty,
+                "unit_price": price,
+                "iva_pct": iva_pct,
+            })
+        if not items:
+            flash("Agrega al menos un ítem con descripción válida.", "danger")
+            return render_template("documents/quotation_form.html", clients=clients, current_date=today.isoformat(), default_valid_until=default_valid)
+
+        subtotal = sum(it["qty"] * it["unit_price"] for it in items)
+        disc_type = "percent" if request.form.get("discount_type") == "percent" else "amount"
+        disc_val = max(0.0, float(request.form.get("discount_value") or 0))
+        discount = subtotal * min(100.0, disc_val) / 100.0 if disc_type == "percent" else disc_val
+        base = max(0.0, subtotal - discount)
+        use_aiu = request.form.get("use_aiu") == "1"
+        aiu_a = max(0.0, float(request.form.get("aiu_a") or 0))
+        aiu_i = max(0.0, float(request.form.get("aiu_i") or 0))
+        aiu_u = max(0.0, float(request.form.get("aiu_u") or 0))
+        if use_aiu:
+            v_a = base * aiu_a / 100.0
+            v_i = base * aiu_i / 100.0
+            v_u = base * aiu_u / 100.0
+            iva_total = v_u * 0.19
+            total = base + v_a + v_i + v_u + iva_total
+        else:
+            v_a = v_i = v_u = 0.0
+            ratio = (base / subtotal) if subtotal > 0 else 0.0
+            iva_total = sum(it["qty"] * it["unit_price"] * ratio * it["iva_pct"] / 100.0 for it in items)
+            total = base + iva_total
+        withholding = max(0.0, float(request.form.get("withholding") or 0))
+        total = max(0.0, total - withholding)
+
+        doc_code = _next_doc_code("JDC-COM-COT")
+        safe_client = secure_filename(client_name) or "cliente"
+        filename = f"{doc_code}_{safe_client}.pdf"
+        stored = f"{doc_code}_{uuid.uuid4().hex[:8]}_{filename}"
+        output_path = _folder() / stored
+        payload = {
+            "doc_code": doc_code,
+            "issue_date": (request.form.get("issue_date") or today.isoformat()).strip(),
+            "valid_until": (request.form.get("valid_until") or default_valid).strip(),
+            "client_name": client_name,
+            "client_tax_id": (request.form.get("client_tax_id") or "").strip(),
+            "client_contact": (request.form.get("client_contact") or "").strip(),
+            "client_phone": (request.form.get("client_phone") or "").strip(),
+            "client_email": (request.form.get("client_email") or "").strip(),
+            "client_address": client_address,
+            "items": items,
+            "scope_includes": (request.form.get("scope_includes") or "").strip(),
+            "scope_excludes": (request.form.get("scope_excludes") or "").strip(),
+            "subtotal": subtotal,
+            "discount_type": disc_type,
+            "discount_value": disc_val,
+            "discount": discount,
+            "use_aiu": use_aiu,
+            "aiu_a": aiu_a, "aiu_i": aiu_i, "aiu_u": aiu_u,
+            "v_a": v_a, "v_i": v_i, "v_u": v_u,
+            "iva_total": iva_total,
+            "withholding": withholding,
+            "total": total,
+            "payment_terms": (request.form.get("payment_terms") or "").strip(),
+            "delivery_time": (request.form.get("delivery_time") or "").strip(),
+            "warranty": (request.form.get("warranty") or "").strip(),
+            "bank_info": (request.form.get("bank_info") or "").strip(),
+            "advisor_name": (request.form.get("advisor_name") or "").strip(),
+            "advisor_role": (request.form.get("advisor_role") or "").strip(),
+            "advisor_contact": (request.form.get("advisor_contact") or "").strip(),
+        }
+        _build_quotation_pdf(output_path, payload)
+        with transaction():
+            audit_event("generate_quotation", "documents", "generated_documents", None, metadata={"doc_code": doc_code, "client": client_name, "total": round(total), "items": len(items)})
+        return send_file(output_path, mimetype="application/pdf", as_attachment=False, download_name=filename)
+    return render_template("documents/quotation_form.html", clients=clients, current_date=today.isoformat(), default_valid_until=default_valid)

@@ -109,6 +109,41 @@
     </div>
 
     <textarea id="template-body" name="body_text" rows="12" required placeholder="Ejemplo:&#10;&#10;Por medio de la presente se hace constar que **{{nombre}}**, identificado(a) con cédula de ciudadanía No. **{{cedula}}**, quien ocupa el cargo de **{{cargo}}** desde el {{fecha_ingreso}}, ...&#10;&#10;Se expide en {{ciudad}} el {{fecha_actual}}." class="w-full rounded border border-outline-subtle bg-surface px-3.5 py-3 text-body-md font-body text-on-surface leading-relaxed focus:border-primary focus:outline-none">{{ (template.body_text or '') if template else '' }}</textarea>
+    <p class="font-body text-[12px] text-on-surface-subtle-text">Tip: inicia una línea con <code class="font-mono bg-surface-subtle px-1 rounded">- </code> para crear viñetas.</p>
+  </section>
+
+  <!-- 4. Vista previa en vivo -->
+  <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-3 border-b border-outline-subtle flex items-center justify-between gap-2 bg-surface-subtle/50">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">visibility</span>
+        <h2 class="font-headline text-title-md text-on-surface">Vista previa aproximada</h2>
+      </div>
+      <span class="font-body text-[12px] text-on-surface-subtle-text">Datos de ejemplo · El PDF final incluye membrete oficial</span>
+    </div>
+    <div class="p-6 bg-surface-canvas">
+      <div class="mx-auto max-w-2xl bg-surface border border-outline-subtle rounded shadow-xs px-8 py-7 flex flex-col gap-4">
+        <div class="flex items-center justify-between text-[11px] text-on-surface-subtle-text border-b border-outline-subtle pb-2">
+          <span class="font-semibold uppercase tracking-wide">Gestión Documental · Formato personalizado</span>
+          <span id="pv-meta" class="font-mono">Formato: JDC-GH-DOC · Radicado: JDC-GH-DOC-2026-0001</span>
+        </div>
+        <h3 id="pv-title" class="text-center font-headline text-[16px] font-bold uppercase text-on-surface tracking-tight">TÍTULO DEL DOCUMENTO</h3>
+        <div id="pv-body" class="text-[13.5px] leading-relaxed text-on-surface text-justify flex flex-col gap-2.5 min-h-[72px]"></div>
+        <div class="grid grid-cols-2 gap-10 pt-10 text-[11px]">
+          <div class="border-t border-on-surface/70 pt-1.5">
+            <div class="font-semibold text-on-surface uppercase">Firma autorizada</div>
+            <div class="text-on-surface-subtle-text">Departamento de Recursos Humanos</div>
+          </div>
+          <div class="border-t border-on-surface/70 pt-1.5">
+            <div class="font-semibold text-on-surface uppercase">Juan Pérez García</div>
+            <div class="text-on-surface-subtle-text">Colaborador · C.C. 1.234.567.890</div>
+          </div>
+        </div>
+        <div id="pv-validity" class="hidden mt-2 rounded border border-outline-subtle bg-surface-subtle px-3 py-2 text-[10.5px] text-on-surface-muted">
+          <strong class="text-on-surface">CONDICIÓN DE VALIDEZ:</strong> Este documento solo es válido si se encuentra debidamente firmado.
+        </div>
+      </div>
+    </div>
   </section>
   {% else %}
   <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-3">
@@ -271,10 +306,84 @@
     btn.addEventListener('click', () => insertAtCursor(btn.dataset.insert || ''));
   });
 
+  function escapeHtml(s) {
+    return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderPreview() {
+    const pvTitle = document.getElementById('pv-title');
+    const pvMeta = document.getElementById('pv-meta');
+    const pvBody = document.getElementById('pv-body');
+    const pvValidity = document.getElementById('pv-validity');
+    if (!pvTitle || !pvBody) return;
+
+    const nameVal = (document.querySelector('input[name="name"]')?.value || '').trim();
+    const codeVal = (document.querySelector('input[name="template_code"]')?.value || '').trim().toUpperCase();
+    const prefixVal = (document.querySelector('input[name="prefix_code"]')?.value || '').trim().toUpperCase();
+    const valChk = document.querySelector('input[name="require_validity_notice"]');
+
+    pvTitle.textContent = (nameVal || 'Título del documento').toUpperCase();
+    const effCode = codeVal || prefixVal || 'JDC-GH-DOC';
+    const effPrefix = prefixVal || effCode.replace(/-\d+$/, '') || 'JDC-GH-DOC';
+    if (pvMeta) pvMeta.textContent = `Formato: ${effCode} · Radicado: ${effPrefix}-2026-0001`;
+    if (pvValidity) pvValidity.classList.toggle('hidden', !(valChk && valChk.checked));
+
+    const sample = {
+      nombre: 'JUAN PÉREZ GARCÍA',
+      full_name: 'JUAN PÉREZ GARCÍA',
+      cedula: '1.234.567.890',
+      document: '1.234.567.890',
+      cargo: 'Jardinero',
+      position: 'Jardinero',
+      salario: 'UN MILLÓN SETECIENTOS CINCUENTA MIL NOVECIENTOS CINCO PESOS M/CTE ($1.750.905)',
+      fecha_ingreso: '15 de enero de 2025',
+      fecha_actual: '27 de diciembre de 2026',
+      hoy: '2026-12-27',
+      ciudad: 'Cartagena de Indias',
+      eps: 'Salud Total EPS',
+      arl: 'Positiva ARL',
+      pension: 'Porvenir',
+      radicado: `${effPrefix}-2026-0001`,
+    };
+    fields.forEach(f => {
+      if (f.key) sample[f.key] = `[${f.label || f.key}]`;
+    });
+
+    const raw = (bodyArea?.value || '').trim();
+    if (!raw) {
+      pvBody.innerHTML = '<p class="italic text-on-surface-subtle-text">Escribe el texto del documento arriba para ver la vista previa...</p>';
+      return;
+    }
+    const paras = raw.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+    pvBody.innerHTML = paras.map(p => {
+      const lines = p.split('\n').map(ln => {
+        const t = ln.trim();
+        let bullet = '';
+        if (t.startsWith('- ') || t.startsWith('• ')) {
+          bullet = '• &nbsp;';
+          ln = t.slice(2);
+        }
+        let s = escapeHtml(ln);
+        s = s.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => {
+          const key = k.toLowerCase();
+          return Object.prototype.hasOwnProperty.call(sample, key)
+            ? `<span class="bg-primary-container text-on-primary-container px-1 rounded font-medium">${escapeHtml(sample[key])}</span>`
+            : `<span class="bg-warning-container text-on-warning-container px-1 rounded">{&#8203;{${escapeHtml(k)}}&#8203;}</span>`;
+        });
+        s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        return bullet + s;
+      }).join('<br>');
+      return `<p>${lines}</p>`;
+    }).join('');
+  }
+
   document.getElementById('tpl-builder-form')?.addEventListener('submit', syncHidden);
+  document.getElementById('tpl-builder-form')?.addEventListener('input', renderPreview);
+  document.getElementById('tpl-builder-form')?.addEventListener('change', renderPreview);
 
   renderFields();
   syncChips();
+  renderPreview();
 })();
 </script>
 {% endif %}

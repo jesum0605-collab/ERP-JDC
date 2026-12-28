@@ -1129,6 +1129,7 @@ def apply_schema_extensions(db):
         ("JDC-GH-RET-001", "Constancia de Retiro y Paz y Salvo Laboral", "Acta de entrega de puesto, herramientas, EPP y validación de retiro definitivo.", "JDC-GH-RET-001_Paz_y_Salvo_Retiro.pdf", "builtin:JDC-GH-RET-001"),
         ("JDC-SST-EPP-001", "Acta de Entrega de Dotación y EPP", "Constancia firmada de entrega de elementos de protección personal y dotación de campo.", "JDC-SST-EPP-001_Entrega_EPP_Dotacion.pdf", "builtin:JDC-SST-EPP-001"),
         ("JDC-GH-REL-001", "Relación de Personal en Obra (Compromiso Social)", "Listado por obra/contrato separado en personal calificado y no calificado con % de cumplimiento comunitario y 4 firmas.", "JDC-GH-REL-001_Relacion_Personal_Obra.pdf", "builtin:JDC-GH-REL-001"),
+        ("JDC-COM-COT-001", "Cotización Comercial", "Propuesta comercial oficial con tabla de ítems, IVA o AIU, descuentos, alcance, condiciones comerciales y bloque de aceptación del cliente.", "JDC-COM-COT-001_Cotizacion_Comercial.pdf", "builtin:JDC-COM-COT-001"),
     ]
     for t_code, t_name, t_desc, t_orig, t_stored in builtin_templates:
         db.execute(
@@ -1192,6 +1193,23 @@ def apply_schema_extensions(db):
             category TEXT NOT NULL DEFAULT 'otro',
             title TEXT NOT NULL,
             reference_code TEXT,
+            doc_date TEXT,
+            notes TEXT,
+            original_name TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            mime_type TEXT,
+            file_size INTEGER NOT NULL DEFAULT 0,
+            uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            deleted_at TEXT
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS employee_history_documents (
+            id {pk_def},
+            employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+            category TEXT NOT NULL DEFAULT 'historia_laboral',
+            title TEXT NOT NULL,
             doc_date TEXT,
             notes TEXT,
             original_name TEXT NOT NULL,

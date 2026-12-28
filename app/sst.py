@@ -296,15 +296,16 @@ def novedades_export_csv():
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["ID", "Fecha", "Tipo", "Severidad", "Estado", "Proyecto", "Colaborador", "Reportó", "Responsable", "Descripción", "Resolución", "Fecha cierre"])
+    from .utils import csv_safe_row
     for r in rows:
-        writer.writerow([
+        writer.writerow(csv_safe_row([
             r["id"], r["occurred_at"], REPORT_TYPES.get(r["report_type"], r["report_type"]),
             SEVERITY_LABELS.get(r["severity"], r["severity"]),
             STATUS_LABELS.get(r["status"], r["status"]),
             r["project_code"] or "", r["employee_name"] or "", r["reporter_name"] or "",
             r["assignee_name"] or "", r["description"] or "", r["resolution_notes"] or "",
             r["resolved_at"] or "",
-        ])
+        ]))
     return Response(
         "\ufeff" + buf.getvalue(),
         mimetype="text/csv; charset=utf-8",

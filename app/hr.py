@@ -2003,8 +2003,21 @@ def cutoff_novelty_upload_support(novelty_id):
 )
 def download_support(stored_name):
     from flask import send_from_directory
+    safe_inline_mimes = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+    }
+    ext = Path(stored_name or "").suffix.lower()
+    safe_mime = safe_inline_mimes.get(ext)
     folder = Path(current_app.instance_path) / "support_documents"
-    return send_from_directory(folder, stored_name, as_attachment=False)
+    return send_from_directory(
+        folder,
+        stored_name,
+        as_attachment=safe_mime is None,
+        mimetype=safe_mime or "application/octet-stream",
+    )
 
 
 @bp.post("/novedades-corte/<int:novelty_id>/estado")
@@ -2135,8 +2148,9 @@ def cutoff_novelties_export_csv():
         "Vacaciones (días)", "Incapacidades (días)", "Reembolso días laborados",
         "Licencias/Permisos (días)", "Ingreso en corte", "Renuncia/Retiro en corte", "Valor adicional (COP)",
     ])
+    from .utils import csv_safe_row
     for row in employee_summary:
-        writer.writerow([
+        writer.writerow(csv_safe_row([
             row["identification_number"],
             row["employee_name"],
             row["position"],
@@ -2149,7 +2163,7 @@ def cutoff_novelties_export_csv():
             "Sí" if row["ingreso"] else "No",
             "Sí" if row["renuncia"] else "No",
             round(row["total_amount"], 2),
-        ])
+        ]))
     cor_code = f"JDC-NOM-COR-{start_date.replace('-', '')}"
     return Response(
         out.getvalue(),

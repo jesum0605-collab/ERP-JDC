@@ -160,11 +160,12 @@ def materials_export_csv():
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["SKU", "Material", "Categoría", "Unidad", "Existencia", "Stock mínimo", "Costo unitario", "Valor total", "Proveedor", "Estado"])
+    from .utils import csv_safe_row
     for m in materials:
         qty = float(m["current_stock"] or 0)
         cost = float(m["unit_cost"] or 0)
         cat = MATERIAL_CATEGORIES.get(m["category"] if "category" in m.keys() else "general", "General")
-        writer.writerow([m["sku"], m["name"], cat, m["unit"], qty, float(m["minimum_stock"] or 0), cost, round(qty * cost, 2), m["supplier"] or "", m["status"]])
+        writer.writerow(csv_safe_row([m["sku"], m["name"], cat, m["unit"], qty, float(m["minimum_stock"] or 0), cost, round(qty * cost, 2), m["supplier"] or "", m["status"]]))
     return Response(
         "\ufeff" + buf.getvalue(),
         mimetype="text/csv; charset=utf-8",
@@ -374,14 +375,15 @@ def equipment_export_csv():
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["Código / Placa", "Nombre", "Tipo", "Marca", "Modelo", "Serial", "Estado", "Proyecto", "Responsable", "Ubicación", "Próximo servicio"])
+    from .utils import csv_safe_row
     for item in equipment:
-        writer.writerow([
+        writer.writerow(csv_safe_row([
             item["asset_code"], item["name"], item["equipment_type"] or "",
             item["brand"] or "", item["model"] or "", item["serial_number"] or "",
             EQUIPMENT_STATUSES.get(item["status"], item["status"]),
             item["project_code"] or "", item["driver_name"] or "",
             item["location"] or "", item["next_service_date"] or "",
-        ])
+        ]))
     return Response(
         "\ufeff" + buf.getvalue(),
         mimetype="text/csv; charset=utf-8",

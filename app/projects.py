@@ -681,12 +681,21 @@ def project_document_download(project_id, doc_id):
     )
     if doc is None:
         return render_template("error.html", code=404, message="Documento no encontrado."), 404
-    inline = Path(doc["stored_name"]).suffix.lower() in {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+    safe_inline_mimes = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }
+    ext = Path(doc["stored_name"] or "").suffix.lower()
+    safe_mime = safe_inline_mimes.get(ext)
     return send_from_directory(
         _project_docs_folder(),
         doc["stored_name"],
-        as_attachment=not inline,
+        as_attachment=safe_mime is None,
         download_name=doc["original_name"],
+        mimetype=safe_mime or "application/octet-stream",
     )
 
 

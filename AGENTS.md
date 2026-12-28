@@ -46,7 +46,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -m unittest discover -s tests -q
 & $py test_core.py
 ```
-Última auditoría completa de cierre (commit `ccf87a9`): `compileall` OK, `56/56` plantillas Jinja2 OK, `44/44` tests + `6/6` core OK, `FLASK_DEBUG=0`, `SECRET_KEY` personalizada.
+Última auditoría completa de cierre y endurecimiento de seguridad: `compileall` OK, `57/57` plantillas Jinja2 OK, `47/47` tests + `6/6` core OK, `FLASK_DEBUG=0`, `SECRET_KEY` criptográfica de 64 caracteres en `.env`, proxy confiable restringido a loopback (`TRUSTED_PROXY_IPS`), revocación inmediata de sesión al cambiar/restablecer clave (`pwd_fp`), descargas inline con lista blanca estricta de MIME y protección universal contra *CSV Formula Injection* (`csv_safe_row`).
 
 ## 5. Estado actual / pendientes solo para salida a la nube
 1. En producción con HTTPS, cambiar `SESSION_COOKIE_SECURE=0` → `1` en `.env`.

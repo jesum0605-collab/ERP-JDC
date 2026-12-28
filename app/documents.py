@@ -1668,7 +1668,18 @@ def download_generated(document_id):
     )
     if not any(row["name"] in MANAGER_ROLES for row in g.get("user_roles", [])) and not has_function("hr.certificados") and not is_owner:
         return render_template("error.html", code=403, message="No tienes permisos para ver este documento."), 403
-    return send_from_directory(_folder(), document["stored_name"], as_attachment=False, download_name=document["original_name"])
+    stored_ext = Path(document["stored_name"] or "").suffix.lower()
+    is_safe_pdf = stored_ext == ".pdf"
+    resp = send_from_directory(
+        _folder(),
+        document["stored_name"],
+        as_attachment=not is_safe_pdf,
+        download_name=document["original_name"],
+        mimetype="application/pdf" if is_safe_pdf else "application/octet-stream",
+    )
+    if not is_safe_pdf:
+        resp.headers["Content-Security-Policy"] = "sandbox"
+    return resp
 
 
 # ── JDC-GH-REL-001: RELACIÓN DE PERSONAL EN OBRA (COMPROMISO SOCIAL) ─────────

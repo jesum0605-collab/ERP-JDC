@@ -113,12 +113,29 @@ class PdfDocumentsQualityTestCase(unittest.TestCase):
         if sample_dir:
             (Path(sample_dir) / "sample_certificado.pdf").write_bytes(cert_data)
 
-        # 1c. Las 8 plantillas oficiales SIG (citación, acta descargos, suspensión, memorando, vacaciones, paz y salvo, EPP, relación de personal)
+        # 1c. Las 9 plantillas oficiales SIG (incluye cotización comercial JDC-COM-COT-001)
         with self.app.app_context():
             from app.db import fetch_all
             builtin_rows = fetch_all("SELECT id, template_code, name FROM document_templates WHERE stored_name LIKE 'builtin:%' ORDER BY template_code")
-            self.assertEqual(len(builtin_rows), 8)
+            self.assertEqual(len(builtin_rows), 9)
         for tpl in builtin_rows:
+            if tpl["template_code"] == "JDC-COM-COT-001":
+                cot_page = self.client.get("/documentos/cotizacion")
+                self.assertEqual(cot_page.status_code, 200)
+                cot_res = self._post(
+                    "/documentos/cotizacion",
+                    {
+                        "client_name": "Conjunto Bahía Verde",
+                        "client_address": "Manga Calle 25 #18-40",
+                        "items_json": '[{"code":"MANT-01","description":"Poda zonas verdes","unit":"m2","qty":100,"unit_price":2500,"iva_pct":19}]',
+                    },
+                )
+                self.assertEqual(cot_res.status_code, 200)
+                cot_text = self._extract_pdf_text(cot_res.data)
+                cot_res.close()
+                self.assertIn("COTIZACIÓN COMERCIAL", cot_text)
+                self.assertIn("CONDICIÓN DE VALIDEZ", cot_text)
+                continue
             if tpl["template_code"] == "JDC-GH-REL-001":
                 rel_page = self.client.get("/documentos/relacion-personal")
                 self.assertEqual(rel_page.status_code, 200)

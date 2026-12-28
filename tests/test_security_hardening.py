@@ -94,6 +94,60 @@ class SecurityHardeningTestCase(unittest.TestCase):
             self.assertIsNotNone(logout)
             self.assertIn("203.0.113.42", success["metadata_json"] or "")
 
+    def test_untrusted_peer_cannot_spoof_cf_ip_or_forwarded_proto(self):
+        untrusted_env = {"REMOTE_ADDR": "198.51.100.77"}
+        resp = self.client.get(
+            "/login",
+            headers={"X-Forwarded-Proto": "https", "CF-Connecting-IP": "1.2.3.4"},
+            environ_base=untrusted_env,
+        )
+        self.assertIsNone(resp.headers.get("Strict-Transport-Security"))
+
+        csrf = self._get_csrf()
+        self.client.post(
+            "/login",
+            data={"csrf_token": csrf, "email": "secadmin", "password": "wrong-password"},
+            headers={"CF-Connecting-IP": "203.0.113.99"},
+            environ_base=untrusted_env,
+        )
+        with self.app.app_context():
+            failed = fetch_one("SELECT * FROM audit_log WHERE action = 'login_failed' ORDER BY id DESC LIMIT 1")
+            self.assertIn("198.51.100.77", failed["metadata_json"] or "")
+            self.assertNotIn("203.0.113.99", failed["metadata_json"] or "")
+
+    def test_session_revoked_immediately_when_password_changes(self):
+        csrf = self._get_csrf()
+        ok = self.client.post(
+            "/login",
+            data={"csrf_token": csrf, "email": "secadmin", "password": "ClaveSegura2026!"},
+            follow_redirects=False,
+        )
+        self.assertEqual(ok.status_code, 302)
+        self.assertEqual(self.client.get("/admin").status_code, 200)
+
+        # Simula restablecimiento de contraseña desde otro dispositivo/admin
+        with self.app.app_context():
+            execute(
+                "UPDATE users SET password_hash = %s WHERE id = %s",
+                (generate_password_hash("OtraClaveDistinta2027!"), self.user_id),
+            )
+            from app.db import get_db
+            get_db().commit()
+
+        after_reset = self.client.get("/admin", follow_redirects=False)
+        self.assertEqual(after_reset.status_code, 302)
+        self.assertIn("/login", after_reset.headers.get("Location", ""))
+
+    def test_csv_formula_injection_neutralized_preserving_negative_numbers(self):
+        from app.utils import csv_safe
+
+        self.assertEqual(csv_safe("=CMD|' /C calc'!A0"), "'=CMD|' /C calc'!A0")
+        self.assertEqual(csv_safe("+SUM(A1:A2)"), "'+SUM(A1:A2)")
+        self.assertEqual(csv_safe("@IMPORTXML()"), "'@IMPORTXML()")
+        self.assertEqual(csv_safe("-1+2"), "'-1+2")
+        self.assertEqual(csv_safe("-1250.50"), "-1250.50")
+        self.assertEqual(csv_safe(-450), -450)
+
 
 if __name__ == "__main__":
     unittest.main()

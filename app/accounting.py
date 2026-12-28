@@ -678,9 +678,10 @@ def _build_csv_response(entry_ids):
     writer.writerow(
         ["Comprobante", "Fecha", "Modulo", "Centro_Costo", "Cuenta", "Nombre_Cuenta", "Tercero", "Identificacion", "Descripcion", "Debito", "Credito", "Estado"]
     )
+    from .utils import csv_safe_row
     for row in rows:
         writer.writerow(
-            [
+            csv_safe_row([
                 row["entry_number"],
                 row["entry_date"],
                 row["source_module"],
@@ -693,7 +694,7 @@ def _build_csv_response(entry_ids):
                 f"{float(row['debit'] or 0):.2f}",
                 f"{float(row['credit'] or 0):.2f}",
                 row["status"],
-            ]
+            ])
         )
     now_iso = datetime.now(timezone.utc).isoformat()
     with transaction():
@@ -847,30 +848,31 @@ def reports_export_csv():
     output = StringIO()
     output.write("\ufeff")
     writer = csv.writer(output)
+    from .utils import csv_safe_row
     if tipo == "centros_costo":
         writer.writerow(["Centro_Costo", "Comprobantes", "Debito", "Credito"])
         for r in by_project:
-            writer.writerow([r["project_label"], r["entry_count"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}"])
+            writer.writerow(csv_safe_row([r["project_label"], r["entry_count"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}"]))
         filename = "reporte_centros_costo.csv"
     elif tipo == "terceros":
         writer.writerow(["Tercero", "Identificacion", "Debito", "Credito"])
         for r in by_third_party:
-            writer.writerow([r["third_party_name"], r["third_party_id"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}"])
+            writer.writerow(csv_safe_row([r["third_party_name"], r["third_party_id"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}"]))
         filename = "reporte_terceros.csv"
     elif tipo == "cuentas":
         writer.writerow(["Cuenta", "Nombre_Cuenta", "Debito", "Credito", "Saldo_Neto"])
         for r in by_account:
             neto = float(r["debit"]) - float(r["credit"])
-            writer.writerow([r["account_code"], r["account_name"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}", f"{neto:.2f}"])
+            writer.writerow(csv_safe_row([r["account_code"], r["account_name"], f"{float(r['debit']):.2f}", f"{float(r['credit']):.2f}", f"{neto:.2f}"]))
         filename = "reporte_cuentas_puc.csv"
     else:
         writer.writerow(["Comprobante", "Fecha", "Modulo", "Centro_Costo", "Cuenta", "Nombre_Cuenta", "Tercero", "Identificacion", "Descripcion", "Debito", "Credito", "Estado"])
         for r in detail_rows:
-            writer.writerow([
+            writer.writerow(csv_safe_row([
                 r["entry_number"], r["entry_date"], r["source_module"], r["project_code"],
                 r["account_code"], r["account_name"], r["third_party_name"] or "", r["third_party_id"] or "",
                 r["description"] or "", f"{float(r['debit'] or 0):.2f}", f"{float(r['credit'] or 0):.2f}", r["status"],
-            ])
+            ]))
         filename = "reporte_contable_detalle.csv"
     _log_audit("export_report_csv", "accounting_entries", metadata={"tipo": tipo})
     response = Response(output.getvalue(), mimetype="text/csv; charset=utf-8")

@@ -1,11 +1,13 @@
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 import re
 from threading import Lock
 from urllib.parse import urljoin, urlparse
 
 import click
-from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, current_app, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import execute, fetch_all, fetch_one
@@ -21,10 +23,15 @@ _LOGIN_FAILURES_MAX_IPS = 10_000
 _DUMMY_PASSWORD_HASH = generate_password_hash("invalid-login-password")
 
 
+def _password_fingerprint(password_hash: str) -> str:
+    return hashlib.sha256((password_hash or "").encode("utf-8")).hexdigest()[:16]
+
+
 def _login_key():
-    cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
-    if cf_ip:
-        return cf_ip
+    if request.environ.get("raiz.trusted_proxy"):
+        cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+        if cf_ip:
+            return cf_ip
     return request.remote_addr or "unknown"
 
 
@@ -57,15 +64,26 @@ def load_logged_in_user():
         g.user_roles = []
         return
     user_id = session.get("user_id")
-    g.user = fetch_one("SELECT * FROM users WHERE id = %s AND is_active = 1", (user_id,)) if user_id else None
+    user = fetch_one("SELECT * FROM users WHERE id = %s AND is_active = 1", (user_id,)) if user_id else None
+    if user is not None:
+        sess_fp = session.get("pwd_fp")
+        expected_fp = _password_fingerprint(user["password_hash"])
+        if sess_fp is not None:
+            if not hmac.compare_digest(str(sess_fp), expected_fp):
+                session.clear()
+                user = None
+        elif not current_app.config.get("TESTING"):
+            session.clear()
+            user = None
+    g.user = user
     g.user_roles = fetch_all(
         """
         SELECT r.name FROM roles r
         JOIN user_roles ur ON ur.role_id = r.id
         WHERE ur.user_id = %s
         """,
-        (user_id,),
-    ) if user_id else []
+        (user["id"],),
+    ) if user else []
     if g.user and g.user["must_change_password"]:
         allowed = {"auth.change_password", "auth.logout", "static", "main.healthz"}
         if request.endpoint not in allowed:
@@ -138,6 +156,7 @@ def login():
             session.clear()
             session.permanent = True
             session["user_id"] = user["id"]
+            session["pwd_fp"] = _password_fingerprint(user["password_hash"])
             g.user = user
             execute(
                 "UPDATE users SET last_login_at = %s, failed_login_attempts=0, locked_until=NULL, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
@@ -178,11 +197,18 @@ def change_password():
             flash("Las contraseñas nuevas no coinciden.", "danger")
         elif check_password_hash(g.user["password_hash"], new_password):
             flash("La nueva contraseña debe ser diferente a la contraseña actual.", "danger")
+        elif new_password.strip().lower() in {
+            (g.user["username"] or "").strip().lower(),
+            (g.user["email"] or "").strip().lower(),
+        } - {""}:
+            flash("La contraseña no puede ser igual a tu usuario, cédula o correo.", "danger")
         else:
+            new_hash = generate_password_hash(new_password)
             execute(
                 "UPDATE users SET password_hash = %s, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
-                (generate_password_hash(new_password), g.user["id"]),
+                (new_hash, g.user["id"]),
             )
+            session["pwd_fp"] = _password_fingerprint(new_hash)
             audit_event("password_changed", "security", "users", g.user["id"], result="success", metadata={"ip": _login_key()})
             flash("Contraseña actualizada correctamente.", "success")
             return redirect(default_home_for(g.user["id"]))

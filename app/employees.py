@@ -517,13 +517,21 @@ def employee_history_download(employee_id, doc_id):
     )
     if not doc:
         return render_template("error.html", code=404, message="Documento no encontrado."), 404
-    as_att = request.args.get("download") == "1"
+    safe_inline_mimes = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+    }
+    ext = Path(doc["stored_name"] or "").suffix.lower()
+    safe_mime = safe_inline_mimes.get(ext)
+    as_att = (request.args.get("download") == "1") or (safe_mime is None)
     return send_from_directory(
         _history_folder(),
         doc["stored_name"],
         as_attachment=as_att,
         download_name=doc["original_name"],
-        mimetype=doc["mime_type"] or None,
+        mimetype=safe_mime or "application/octet-stream",
     )
 
 

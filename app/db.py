@@ -742,6 +742,8 @@ def apply_schema_extensions(db):
         db.execute("ALTER TABLE document_templates ADD COLUMN prefix_code TEXT")
     if "require_validity_notice" not in template_columns:
         db.execute("ALTER TABLE document_templates ADD COLUMN require_validity_notice INTEGER NOT NULL DEFAULT 0")
+    if "include_employee_card" not in template_columns:
+        db.execute("ALTER TABLE document_templates ADD COLUMN include_employee_card INTEGER NOT NULL DEFAULT 0")
     if "template_kind" not in template_columns:
         db.execute("ALTER TABLE document_templates ADD COLUMN template_kind TEXT NOT NULL DEFAULT 'file'")
 

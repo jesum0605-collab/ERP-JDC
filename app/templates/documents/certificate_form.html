@@ -36,7 +36,7 @@
           <span class="font-body text-body-sm text-on-surface-subtle-text">Al elegir el colaborador se precargan automáticamente tratamiento, cargo, fecha de ingreso y salario base.</span>
         </div>
 
-        <div class="md:col-span-4 flex flex-col gap-1.5">
+        <div class="md:col-span-3 flex flex-col gap-1.5">
           <label class="font-label text-label-md text-on-surface">Tratamiento</label>
           <select id="treatment-select" name="treatment" data-no-filter class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
             <option value="el(la) señor(a)" selected>El(la) señor(a)</option>
@@ -45,13 +45,18 @@
           </select>
         </div>
 
-        <div class="md:col-span-4 flex flex-col gap-1.5">
+        <div class="md:col-span-3 flex flex-col gap-1.5">
           <label class="font-label text-label-md text-on-surface">Tipo de documento</label>
           <input name="document_type" value="cédula de ciudadanía" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
         </div>
 
-        <div class="md:col-span-4 flex flex-col gap-1.5">
-          <label class="font-label text-label-md text-on-surface">Ciudad</label>
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Expedida en (opcional)</label>
+          <input name="doc_expedition_city" placeholder="Vacío si no se indica" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
+        </div>
+
+        <div class="md:col-span-3 flex flex-col gap-1.5">
+          <label class="font-label text-label-md text-on-surface">Ciudad de firma</label>
           <input name="city" value="Cartagena de Indias" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
         </div>
 

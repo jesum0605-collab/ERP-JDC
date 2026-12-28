@@ -17,6 +17,22 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="custom_fields_json" id="custom-fields-json" value='{{ (custom_fields or [])|tojson|forceescape }}'>
 
+  {% if not template and not is_legacy_file %}
+  <!-- Plantillas base de 1 clic para no empezar desde cero -->
+  <section class="bg-primary-container/35 border border-primary/25 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div class="flex items-center gap-2">
+      <span class="material-symbols-outlined text-[20px] text-primary shrink-0" aria-hidden="true">auto_awesome</span>
+      <span class="font-body text-body-sm text-on-surface"><strong>¿Quieres empezar rápido?</strong> Carga una plantilla base y ajústala a tu gusto:</span>
+    </div>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button type="button" data-preset="otrosi" class="preset-btn px-2.5 py-1 rounded-full border border-primary/35 bg-surface hover:bg-primary-container font-label text-[12px] text-primary transition-colors">Otrosí / Prórroga</button>
+      <button type="button" data-preset="herramientas" class="preset-btn px-2.5 py-1 rounded-full border border-primary/35 bg-surface hover:bg-primary-container font-label text-[12px] text-primary transition-colors">Entrega de herramientas</button>
+      <button type="button" data-preset="descuento" class="preset-btn px-2.5 py-1 rounded-full border border-primary/35 bg-surface hover:bg-primary-container font-label text-[12px] text-primary transition-colors">Autorización descuento</button>
+      <button type="button" data-preset="compromiso" class="preset-btn px-2.5 py-1 rounded-full border border-primary/35 bg-surface hover:bg-primary-container font-label text-[12px] text-primary transition-colors">Acta de compromiso</button>
+    </div>
+  </section>
+  {% endif %}
+
   <!-- 1. Datos generales -->
   <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
     <div class="flex items-center gap-2 pb-2 border-b border-outline-subtle">
@@ -45,11 +61,19 @@
         <input type="text" name="description" value="{{ (template.description or '') if template else '' }}" placeholder="Para qué se usa o qué área lo emite..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md font-body text-on-surface focus:border-primary focus:outline-none">
       </label>
 
-      <label class="md:col-span-12 inline-flex items-start gap-2.5 pt-1 cursor-pointer">
+      <label class="md:col-span-6 inline-flex items-start gap-2.5 pt-1 cursor-pointer">
+        <input type="checkbox" name="include_employee_card" value="1" {% if template and template.include_employee_card %}checked{% endif %} class="mt-0.5 rounded border-outline-subtle text-primary focus:ring-primary">
+        <span class="flex flex-col">
+          <span class="font-label text-label-md text-on-surface">Incluir ficha resumen del colaborador</span>
+          <span class="font-body text-body-sm text-on-surface-muted">Agrega arriba el cuadro con Nombre, Cédula, Cargo, Fecha de ingreso y Radicado.</span>
+        </span>
+      </label>
+
+      <label class="md:col-span-6 inline-flex items-start gap-2.5 pt-1 cursor-pointer">
         <input type="checkbox" name="require_validity_notice" value="1" {% if template and template.require_validity_notice %}checked{% endif %} class="mt-0.5 rounded border-outline-subtle text-primary focus:ring-primary">
         <span class="flex flex-col">
-          <span class="font-label text-label-md text-on-surface">Incluir recuadro de «CONDICIÓN DE VALIDEZ»</span>
-          <span class="font-body text-body-sm text-on-surface-muted">Actívalo para documentos externos o legales (solo válido si está firmado). Déjalo desactivado para formatos internos.</span>
+          <span class="font-label text-label-md text-on-surface">Incluir «CONDICIÓN DE VALIDEZ»</span>
+          <span class="font-body text-body-sm text-on-surface-muted">Para documentos externos o legales (solo válido si está firmado).</span>
         </span>
       </label>
     </div>
@@ -90,12 +114,15 @@
       <div class="flex flex-wrap items-center gap-1.5">
         <span class="font-label text-label-sm text-on-surface-muted mr-1">Datos automáticos:</span>
         {% for key, label in [
+          ('tratamiento', 'El/La Sr(a)'),
           ('nombre', 'Nombre'),
           ('cedula', 'Cédula'),
           ('cargo', 'Cargo'),
-          ('salario', 'Salario'),
+          ('salario', 'Salario letras'),
+          ('salario_numero', 'Salario $'),
           ('fecha_ingreso', 'Fecha ingreso'),
-          ('fecha_actual', 'Hoy'),
+          ('fecha_actual', 'Hoy letras'),
+          ('hoy', 'Fecha corta'),
           ('ciudad', 'Ciudad'),
           ('eps', 'EPS'),
           ('arl', 'ARL'),
@@ -289,6 +316,7 @@
         fields.splice(idx, 1);
         renderFields();
         syncHidden();
+        renderPreview();
       });
 
       container.appendChild(row);
@@ -329,6 +357,7 @@
     if (pvValidity) pvValidity.classList.toggle('hidden', !(valChk && valChk.checked));
 
     const sample = {
+      tratamiento: 'el señor',
       nombre: 'JUAN PÉREZ GARCÍA',
       full_name: 'JUAN PÉREZ GARCÍA',
       cedula: '1.234.567.890',
@@ -336,9 +365,10 @@
       cargo: 'Jardinero',
       position: 'Jardinero',
       salario: 'UN MILLÓN SETECIENTOS CINCUENTA MIL NOVECIENTOS CINCO PESOS M/CTE ($1.750.905)',
+      salario_numero: '$1.750.905',
       fecha_ingreso: '15 de enero de 2025',
-      fecha_actual: '27 de diciembre de 2026',
-      hoy: '2026-12-27',
+      fecha_actual: 'a los veintisiete (27) días del mes de diciembre de dos mil veintiséis (2026)',
+      hoy: '27 de diciembre de 2026',
       ciudad: 'Cartagena de Indias',
       eps: 'Salud Total EPS',
       arl: 'Positiva ARL',
@@ -380,6 +410,83 @@
   document.getElementById('tpl-builder-form')?.addEventListener('submit', syncHidden);
   document.getElementById('tpl-builder-form')?.addEventListener('input', renderPreview);
   document.getElementById('tpl-builder-form')?.addEventListener('change', renderPreview);
+
+  const T1 = '{' + '{', T2 = '}' + '}';
+  const PRESETS = {
+    otrosi: {
+      name: 'Otrosí de Modificación / Prórroga Contractual',
+      code: 'JDC-GH-OTR-001',
+      prefix: 'JDC-GH-OTR',
+      desc: 'Acuerdo bilateral para prorrogar vigencia o modificar condiciones del contrato laboral.',
+      validity: true,
+      card: true,
+      fields: [
+        { key: 'clausula_objeto', label: 'Modificación acordada', type: 'textarea', required: true },
+        { key: 'fecha_vigencia', label: 'Vigente a partir de', type: 'date', required: true },
+      ],
+      body: `Entre JARDINES DE LA COSTA S.A.S. y ${T1}tratamiento${T2} **${T1}nombre${T2}**, identificado(a) con C.C. **${T1}cedula${T2}**, quien desempeña el cargo de **${T1}cargo${T2}** desde el ${T1}fecha_ingreso${T2}, hemos acordado celebrar el presente **OTROSÍ AL CONTRATO DE TRABAJO**, regido por las siguientes cláusulas:\n\n**PRIMERA — OBJETO DE LA MODIFICACIÓN:** Las partes acuerdan de mutuo consentimiento lo siguiente: ${T1}clausula_objeto${T2}\n\n**SEGUNDA — VIGENCIA:** Lo aquí pactado rige a partir del ${T1}fecha_vigencia${T2}. Las demás cláusulas del contrato inicial que no sean contrarias al presente documento permanecen vigentes en su integridad.\n\nPara constancia se firma en dos ejemplares del mismo tenor en ${T1}ciudad${T2}, ${T1}fecha_actual${T2}.`,
+    },
+    herramientas: {
+      name: 'Acta de Entrega de Herramientas y Equipos de Trabajo',
+      code: 'JDC-OP-HER-001',
+      prefix: 'JDC-OP-HER',
+      desc: 'Constancia de asignación de maquinaria menor o herramientas a cargo del colaborador.',
+      validity: false,
+      card: true,
+      fields: [
+        { key: 'detalle_equipo', label: 'Equipo / herramienta y serial', type: 'textarea', required: true },
+        { key: 'estado_entrega', label: 'Estado de entrega', type: 'text', required: true },
+      ],
+      body: `En ${T1}ciudad${T2}, a fecha ${T1}hoy${T2}, se hace entrega formal a **${T1}nombre${T2}** (C.C. **${T1}cedula${T2}**, cargo **${T1}cargo${T2}**) de los siguientes elementos para el desempeño exclusivo de sus labores:\n\n- Elemento(s) entregado(s): **${T1}detalle_equipo${T2}**\n- Estado verificado al momento de la entrega: **${T1}estado_entrega${T2}**\n\nEl(la) colaborador(a) se compromete a velar por su buen uso, limpieza y custodia conforme al artículo 43 núm. 3 del Reglamento Interno de Trabajo, reportando de inmediato cualquier falla o daño operativo.`,
+    },
+    descuento: {
+      name: 'Autorización Expresa de Descuento por Nómina',
+      code: 'JDC-GH-aut-001'.toUpperCase(),
+      prefix: 'JDC-GH-AUT',
+      desc: 'Autorización escrita y voluntaria conforme al Art. 149 del Código Sustantivo del Trabajo.',
+      validity: true,
+      card: true,
+      fields: [
+        { key: 'valor_total', label: 'Valor total autorizado (COP)', type: 'text', required: true },
+        { key: 'cuotas', label: 'Número y valor de cuotas', type: 'text', required: true },
+        { key: 'concepto', label: 'Concepto / motivo', type: 'text', required: true },
+      ],
+      body: `Yo, **${T1}nombre${T2}**, mayor de edad e identificado(a) con cédula de ciudadanía No. **${T1}cedula${T2}**, en mi calidad de **${T1}cargo${T2}**, autorizo de manera libre, expresa y escrita a **JARDINES DE LA COSTA S.A.S.** (conforme al artículo 149 del Código Sustantivo del Trabajo) para descontar de mi salario y/o liquidación final de prestaciones sociales la suma total de **$${T1}valor_total${T2} COP**.\n\n- Concepto: **${T1}concepto${T2}**\n- Forma de descuento pactada: **${T1}cuotas${T2}**\n\nFirmado en señal de aceptación en ${T1}ciudad${T2}, el ${T1}hoy${T2}.`,
+    },
+    compromiso: {
+      name: 'Acta de Compromiso y Seguimiento Operativo',
+      code: 'JDC-OP-CMP-001',
+      prefix: 'JDC-OP-CMP',
+      desc: 'Acuerdo preventivo de mejora y seguimiento en campo sin carácter sancionatorio.',
+      validity: false,
+      card: true,
+      fields: [
+        { key: 'aspecto_mejorar', label: 'Aspecto observado', type: 'textarea', required: true },
+        { key: 'compromiso_acordado', label: 'Compromiso del colaborador', type: 'textarea', required: true },
+      ],
+      body: `Reunidos en ${T1}ciudad${T2} el día ${T1}hoy${T2}, se suscribe la presente acta preventiva de seguimiento con **${T1}nombre${T2}** (C.C. **${T1}cedula${T2}**, cargo **${T1}cargo${T2}**):\n\n**1. SITUACIÓN OBSERVADA:**\n${T1}aspecto_mejorar${T2}\n\n**2. COMPROMISO DE MEJORA:**\n${T1}compromiso_acordado${T2}\n\nSe deja constancia de que este seguimiento busca fortalecer la calidad operativa y el trabajo seguro en equipo.`,
+    },
+  };
+
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = PRESETS[btn.dataset.preset];
+      if (!p) return;
+      document.querySelector('input[name="name"]').value = p.name;
+      document.querySelector('input[name="template_code"]').value = p.code;
+      document.querySelector('input[name="prefix_code"]').value = p.prefix;
+      document.querySelector('input[name="description"]').value = p.desc;
+      const vChk = document.querySelector('input[name="require_validity_notice"]');
+      const cChk = document.querySelector('input[name="include_employee_card"]');
+      if (vChk) vChk.checked = p.validity;
+      if (cChk) cChk.checked = p.card;
+      fields = p.fields.map(x => ({ ...x }));
+      if (bodyArea) bodyArea.value = p.body;
+      renderFields();
+      syncHidden();
+      renderPreview();
+    });
+  });
 
   renderFields();
   syncChips();

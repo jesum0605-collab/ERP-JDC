@@ -629,6 +629,7 @@ def render_corporate_pdf(
     issued_by: str | None = None,
 ) -> BytesIO:
     buffer = BytesIO()
+    actor_author = (issued_by or "").strip() or COMPANY_NAME
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
@@ -637,7 +638,9 @@ def render_corporate_pdf(
         topMargin=72,
         bottomMargin=48,
         title=title,
-        author=COMPANY_NAME,
+        author=actor_author,
+        subject=f"Emitido por: {actor_author} · Radicado: {doc_code}",
+        creator=f"RAÍZ ERP · {COMPANY_NAME}",
     )
     canvas_cls = _build_canvas_class(doc_code=doc_code, doc_category=doc_category, issued_by=issued_by)
     doc.build(story, canvasmaker=canvas_cls)

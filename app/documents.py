@@ -25,6 +25,7 @@ from .pdf_theme import (
     COMPANY_TAGLINE,
     MONTHS_ES,
     fmt_cop,
+    fmt_date_es,
     fmt_doc_id,
     static_img_path,
 )
@@ -401,7 +402,7 @@ BUILTIN_TEMPLATES = {
         "prefix": "JDC-GH-MEM",
         "title": "LLAMADO DE ATENCIÓN ESCRITO / MEMORANDO",
         "category": "GESTIÓN HUMANA · SEGUIMIENTO LABORAL",
-        "fields": ("event_date", "reason", "commitments", "signer_name", "signer_role"),
+        "fields": ("event_date", "reason", "rit_clause", "commitments", "signer_name", "signer_role"),
         "reason_label": "Descripción de la novedad o incumplimiento",
         "reason_placeholder": "Explica qué ocurrió, cuándo y cómo afectó la operación o las normas internas...",
         "reason_required": True,
@@ -563,12 +564,15 @@ def _build_certificate_pdf(output_path, values):
     c.setFont("Helvetica", 8)
     c.drawRightString(width - margin_x, 608, f"Formato: JDC-GH-CER-001  ·  Radicado: {doc_code}")
 
-    # 3. Título clásico centrado
+    # 3. Título clásico centrado con filete corporativo sobrio
     c.setFillColorRGB(0.06, 0.09, 0.14)
     c.setFont("Helvetica-Bold", 13.5)
-    c.drawCentredString(width / 2, 568, "CERTIFICADO LABORAL")
+    c.drawCentredString(width / 2, 570, "CERTIFICADO LABORAL")
+    c.setStrokeColorRGB(0.024, 0.373, 0.275)
+    c.setLineWidth(1.3)
+    c.line((width / 2) - 28, 560, (width / 2) + 28, 560)
 
-    # 4. Cuerpo del certificado con espaciado limpio y equilibrado
+    # 4. Cuerpo del certificado con espaciado limpio y concordancia gramatical
     styles = getSampleStyleSheet()
     body_style = ParagraphStyle(
         "CertBody",
@@ -580,11 +584,22 @@ def _build_certificate_pdf(output_path, values):
         textColor=COLOR_INK,
     )
 
-    treatment = html.escape(str(values.get("treatment") or "el(la) señor(a)"))
+    raw_treatment = str(values.get("treatment") or "el(la) señor(a)").strip()
+    treatment = html.escape(raw_treatment)
+    t_low = raw_treatment.lower()
+    if t_low == "el señor":
+        id_word, req_word = "identificado", "del interesado"
+    elif t_low == "la señora":
+        id_word, req_word = "identificada", "de la interesada"
+    else:
+        id_word, req_word = "identificado(a)", "del(la) interesado(a)"
+
     full_name = html.escape(str(values["full_name"]).upper())
     doc_type = html.escape(str(values["document_type"]))
     doc_num = html.escape(fmt_doc_id(values["document"]))
     city = html.escape(str(values["city"]))
+    doc_exp_city = (values.get("doc_expedition_city") or "").strip()
+    exp_clause = f", expedida en {html.escape(doc_exp_city)}" if doc_exp_city else ""
     hire_date = html.escape(str(values["hire_date"]))
     position = html.escape(str(values["position"]).upper())
     contract_type = html.escape(str(values["contract_type"]))
@@ -598,7 +613,7 @@ def _build_certificate_pdf(output_path, values):
 
     p1 = (
         f"Mediante la presente certificamos que {treatment} <b>{full_name}</b>, "
-        f"identificado(a) con {doc_type} número {doc_num}, expedida en {city}, "
+        f"{id_word} con {doc_type} número {doc_num}{exp_clause}, "
         f"labora en nuestra empresa desde el {hire_date} hasta la fecha, desempeñando el "
         f"cargo de <b>{position}</b>{salary_clause}, mediante contrato de trabajo {contract_type}."
     )
@@ -607,7 +622,7 @@ def _build_certificate_pdf(output_path, values):
         "cumplimiento en el ejercicio de las funciones asignadas."
     )
     p3 = (
-        f"La presente certificación se expide a solicitud del(la) interesado(a) en la ciudad de "
+        f"La presente certificación se expide a solicitud {req_word} en la ciudad de "
         f"{city}, {html.escape(str(values['issue_date']))}."
     )
 
@@ -670,38 +685,44 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
     full_name = f"{employee['first_name']} {employee['last_name']}".strip().upper()
     doc_num = fmt_doc_id(employee["identification_number"])
     position = (employee["position"] or "COLABORADOR OPERATIVO").strip().upper()
-    hire_str = employee["hire_date"] or "Registrada en expediente"
+    hire_str = fmt_date_es(employee["hire_date"]) if employee["hire_date"] else "Registrada en expediente"
     today_iso = date.today().isoformat()
+    today_es = fmt_date_es(today_iso)
 
     _set_pdf_metadata(c, f"{doc_code} · {spec['title']} - {full_name}", doc_code)
     _draw_official_letterhead(c, width, height)
 
     margin_x = 68
     text_width = width - (margin_x * 2)  # 476 pt
+    brand_hex = colors.HexColor("#065F46")
 
     # Encabezado de control SIG
-    c.setFillColorRGB(0.35, 0.40, 0.45)
+    c.setFillColorRGB(0.024, 0.373, 0.275)
     c.setFont("Helvetica-Bold", 7.6)
     c.drawString(margin_x, 616, spec["category"])
+    c.setFillColorRGB(0.35, 0.40, 0.45)
     c.setFont("Helvetica", 8)
     c.drawRightString(width - margin_x, 616, f"Formato: {spec['template_code']}  ·  Radicado: {doc_code}")
 
     c.setFillColorRGB(0.06, 0.09, 0.14)
     c.setFont("Helvetica-Bold", 12.5)
-    c.drawCentredString(width / 2, 592, spec["title"])
+    c.drawCentredString(width / 2, 593, spec["title"])
+    c.setStrokeColorRGB(0.024, 0.373, 0.275)
+    c.setLineWidth(1.1)
+    c.line((width / 2) - 34, 585, (width / 2) + 34, 585)
 
     styles = getSampleStyleSheet()
     body_st = ParagraphStyle("TplBody", parent=styles["Normal"], fontName="Helvetica", fontSize=9.6, leading=14.2, alignment=TA_JUSTIFY, textColor=COLOR_INK)
-    lbl_st = ParagraphStyle("TplLbl", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7.4, leading=9.5, textColor=COLOR_MUTED)
-    val_st = ParagraphStyle("TplVal", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8.8, leading=11.5, textColor=COLOR_INK)
-    sec_st = ParagraphStyle("TplSec", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=9.5, leading=13, alignment=TA_LEFT, textColor=COLOR_INK)
+    lbl_st = ParagraphStyle("TplLbl", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7.2, leading=9.2, textColor=COLOR_MUTED)
+    val_st = ParagraphStyle("TplVal", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8.6, leading=11.2, textColor=COLOR_INK)
+    sec_st = ParagraphStyle("TplSec", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=9.4, leading=13, alignment=TA_LEFT, textColor=brand_hex)
 
     # Ficha resumen del colaborador
     meta_rows = [
         [
             [Paragraph("COLABORADOR", lbl_st), Paragraph(html.escape(full_name), val_st)],
             [Paragraph("DOCUMENTO", lbl_st), Paragraph(f"C.C. {html.escape(doc_num)}", val_st)],
-            [Paragraph("FECHA DE EMISIÓN", lbl_st), Paragraph(today_iso, val_st)],
+            [Paragraph("FECHA DE EMISIÓN", lbl_st), Paragraph(html.escape(today_es), val_st)],
         ],
         [
             [Paragraph("CARGO", lbl_st), Paragraph(html.escape(position), val_st)],
@@ -714,6 +735,7 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
     meta_tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
         ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+        ("LINEABOVE", (0, 0), (-1, 0), 1.4, brand_hex),
         ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
@@ -721,7 +743,7 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
     ]))
     _, mh = meta_tbl.wrap(text_width, 120)
-    cursor_y = 576 - mh
+    cursor_y = 574 - mh
     meta_tbl.drawOn(c, margin_x, cursor_y)
     cursor_y -= 14
 
@@ -744,13 +766,16 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         cursor_y -= gap
 
     tcode = spec["template_code"]
-    ev_date = html.escape((form_data.get("event_date") or today_iso).strip())
+    ev_date = html.escape(fmt_date_es((form_data.get("event_date") or today_iso).strip()))
     ev_time = html.escape((form_data.get("event_time") or "08:00 a. m.").strip())
     end_time = html.escape((form_data.get("end_time") or "").strip())
     ev_place = html.escape((form_data.get("event_place") or "Oficina Administrativa · Jardines de la Costa S.A.S.").strip())
-    start_d = html.escape((form_data.get("start_date") or today_iso).strip())
-    end_d = html.escape((form_data.get("end_date") or start_d).strip())
-    ret_d = html.escape((form_data.get("return_date") or end_d).strip())
+    raw_start = (form_data.get("start_date") or today_iso).strip()
+    raw_end = (form_data.get("end_date") or raw_start).strip()
+    raw_ret = (form_data.get("return_date") or raw_end).strip()
+    start_d = html.escape(fmt_date_es(raw_start))
+    end_d = html.escape(fmt_date_es(raw_end))
+    ret_d = html.escape(fmt_date_es(raw_ret))
     days_cnt = html.escape(str(form_data.get("days_count") or "1").strip())
     rit_clause_sel = (form_data.get("rit_clause") or "").strip()
     rit_clause_extra = (form_data.get("rit_clause_extra") or "").strip()
@@ -884,11 +909,28 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         draw_block(Paragraph(reason, body_st))
         if rit_clause:
             draw_block(Paragraph(f"<b>Norma / Reglamento Interno aplicado:</b> {rit_clause}", body_st))
-        draw_block(Paragraph("2. VIGENCIA DE LA SUSPENSIÓN Y REINTEGRO", sec_st), gap=4)
+        draw_block(Paragraph("2. VIGENCIA DE LA SUSPENSIÓN Y REINTEGRO", sec_st), gap=5)
+        sus_tbl = Table(
+            [
+                [
+                    [Paragraph("INICIO DE SUSPENSIÓN", lbl_st), Paragraph(start_d, val_st)],
+                    [Paragraph("FIN DE SUSPENSIÓN", lbl_st), Paragraph(end_d, val_st)],
+                    [Paragraph("DURACIÓN", lbl_st), Paragraph(f"{days_cnt} día(s)", val_st)],
+                    [Paragraph("REINTEGRO OBLIGATORIO", lbl_st), Paragraph(ret_d, val_st)],
+                ]
+            ],
+            colWidths=[text_width * 0.27, text_width * 0.27, text_width * 0.19, text_width * 0.27],
+        )
+        sus_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        draw_block(sus_tbl, gap=8)
         draw_block(Paragraph(
-            f"• Fecha de inicio de la suspensión: <b>{start_d}</b><br/>"
-            f"• Fecha de finalización de la suspensión: <b>{end_d}</b><br/>"
-            f"• Fecha obligatoria de reintegro a labores: <b>{ret_d}</b><br/>"
             "Nota: Una vez firmada, esta notificación constituye el soporte obligatorio para validar el cambio a estatus "
             "<i>Suspendido</i> y aplicar los efectos legales en la liquidación de nómina del corte.", body_st))
         signers.append({"title": witness.upper() if witness else "TESTIGO (SI APLICA)", "subtitle": "Constancia de notificación"})
@@ -899,22 +941,45 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
             f"al(la) colaborador(a) <b>{full_name}</b> con ocasión de los hechos registrados en fecha <b>{ev_date}</b>:", body_st))
         draw_block(Paragraph("1. DESCRIPCIÓN DE LA NOVEDAD O INCUMPLIMIENTO", sec_st), gap=4)
         draw_block(Paragraph(reason, body_st))
+        if rit_clause:
+            draw_block(Paragraph(f"<b>Referencia normativa (Reglamento Interno de Trabajo):</b> {rit_clause}", body_st))
         draw_block(Paragraph("2. COMPROMISOS Y EXHORTACIÓN DE MEJORA", sec_st), gap=4)
         draw_block(Paragraph(
             commits or "Se exhorta al(la) colaborador(a) a dar cumplimiento estricto a los procedimientos operativos, horarios y normas SST vigentes. Copia del presente memorando reposará en su hoja de vida.",
             body_st))
 
     elif tcode == "JDC-GH-VAC-001":
-        note_line = f"<br/>• Nota adicional: {reason}" if reason_raw else ""
         draw_block(Paragraph(
             f"Mediante la presente acta se formaliza la solicitud y autorización de disfrute de vacaciones remuneradas "
             f"del(la) colaborador(a) <b>{full_name}</b>, conforme al artículo 186 del Código Sustantivo del Trabajo:", body_st))
-        draw_block(Paragraph(
-            f"• Fecha de inicio de vacaciones: <b>{start_d}</b><br/>"
-            f"• Fecha de terminación de vacaciones: <b>{end_d}</b><br/>"
-            f"• Total días autorizados: <b>{days_cnt} día(s)</b><br/>"
-            f"• Fecha de reintegro a labores: <b>{ret_d}</b><br/>"
-            f"• Cobertura / Reemplazo operativo: <b>{repl_name}</b>{note_line}", body_st))
+        draw_block(Paragraph("1. PERÍODO AUTORIZADO Y COBERTURA OPERATIVA", sec_st), gap=5)
+        vac_tbl = Table(
+            [
+                [
+                    [Paragraph("FECHA DE INICIO", lbl_st), Paragraph(start_d, val_st)],
+                    [Paragraph("FECHA DE TERMINACIÓN", lbl_st), Paragraph(end_d, val_st)],
+                    [Paragraph("TOTAL DÍAS", lbl_st), Paragraph(f"{days_cnt} día(s)", val_st)],
+                    [Paragraph("FECHA DE REINTEGRO", lbl_st), Paragraph(ret_d, val_st)],
+                ],
+                [
+                    [Paragraph("COBERTURA / REEMPLAZO OPERATIVO", lbl_st), Paragraph(repl_name, val_st)],
+                    "", "", "",
+                ],
+            ],
+            colWidths=[text_width * 0.27, text_width * 0.27, text_width * 0.19, text_width * 0.27],
+        )
+        vac_tbl.setStyle(TableStyle([
+            ("SPAN", (0, 1), (3, 1)),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ECFDF5")),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#A7F3D0")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#A7F3D0")),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        draw_block(vac_tbl, gap=8)
+        if reason_raw:
+            draw_block(Paragraph(f"<b>Observaciones:</b> {reason}", body_st), gap=8)
         draw_block(Paragraph(
             "IMPORTANTE: Este formato debidamente firmado debe cargarse como soporte en el módulo de Novedades de Nómina "
             "para aprobar y activar el cambio de estatus del colaborador a 'En vacaciones'.", body_st))
@@ -938,11 +1003,13 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         ]
         pt = Table(paz_rows, colWidths=[text_width * 0.44, text_width * 0.28, text_width * 0.28])
         pt.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#ECFDF5")),
+            ("BACKGROUND", (0, 2), (-1, 2), colors.HexColor("#F8FAFC")),
+            ("BACKGROUND", (0, 4), (-1, 4), colors.HexColor("#F8FAFC")),
             ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
             ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
-            ("TOPPADDING", (0, 0), (-1, -1), 5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5.5),
             ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ]))
         draw_block(pt, gap=10)
@@ -971,15 +1038,18 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         for i, line_txt in enumerate(raw_items, 1):
             epp_rows.append([Paragraph(str(i), body_st), Paragraph(html.escape(line_txt), body_st), Paragraph(f"{cb} Conforme", body_st)])
         et = Table(epp_rows, colWidths=[34, text_width - 124, 90], repeatRows=1)
-        et.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F1F5F9")),
+        epp_style = [
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#ECFDF5")),
             ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
             ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
-            ("TOPPADDING", (0, 0), (-1, -1), 4),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
             ("LEFTPADDING", (0, 0), (-1, -1), 5),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ]))
+        ]
+        for r_i in range(2, len(epp_rows), 2):
+            epp_style.append(("BACKGROUND", (0, r_i), (-1, r_i), colors.HexColor("#F8FAFC")))
+        et.setStyle(TableStyle(epp_style))
         draw_block(et, gap=8)
         draw_block(Paragraph(
             "El(la) colaborador(a) se compromete a utilizar permanentemente los EPP durante su jornada laboral, cuidarlos y reportar oportunamente su deterioro.",
@@ -1085,6 +1155,7 @@ def labor_certificate():
             "treatment": request.form.get("treatment", "el(la) señor(a)").strip() or "el(la) señor(a)",
             "document_type": (request.form.get("document_type") or employee["document_type"] or "cédula de ciudadanía").strip(),
             "document": employee["identification_number"],
+            "doc_expedition_city": request.form.get("doc_expedition_city", "").strip(),
             "city": request.form.get("city", "Cartagena de Indias").strip() or "Cartagena de Indias",
             "hire_date": _date_words(request.form.get("hire_date") or employee["hire_date"] or "") or "la fecha registrada de ingreso",
             "position": (request.form.get("position") or employee["position"] or "Colaborador Operativo").strip(),
@@ -1170,7 +1241,10 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
 
     emp_ctx = _employee_context(employee)
     custom_fields = _parse_custom_fields(template["custom_fields_json"])
+    emp_sex = (str(emp_ctx.get("sex") or "")).strip().upper()
+    tratamiento = "el señor" if emp_sex == "M" else ("la señora" if emp_sex == "F" else "el(la) señor(a)")
     replacements = {
+        "tratamiento": tratamiento,
         "nombre": emp_ctx.get("full_name") or "",
         "full_name": emp_ctx.get("full_name") or "",
         "cedula": emp_ctx.get("document") or "",
@@ -1179,10 +1253,11 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
         "cargo": emp_ctx.get("position") or "Colaborador Operativo",
         "position": emp_ctx.get("position") or "Colaborador Operativo",
         "salario": _salary_words_cop(float(emp_ctx.get("base_salary") or 0)),
+        "salario_numero": fmt_cop(float(emp_ctx.get("base_salary") or 0)),
         "fecha_ingreso": emp_ctx.get("hire_date_words") or str(emp_ctx.get("hire_date") or ""),
         "hire_date": emp_ctx.get("hire_date_words") or str(emp_ctx.get("hire_date") or ""),
         "fecha_actual": _issue_date_words(today_iso),
-        "hoy": today_iso,
+        "hoy": fmt_date_es(today_iso),
         "ciudad": city,
         "eps": emp_ctx.get("eps_display") or emp_ctx.get("eps") or "N/A",
         "arl": emp_ctx.get("arl_display") or emp_ctx.get("arl") or "N/A",
@@ -1218,11 +1293,14 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
     _set_pdf_metadata(c, f"{doc_code} · {template['name']} - {emp_ctx.get('full_name', '')}", doc_code)
     _draw_official_letterhead(c, width, height)
 
+    from reportlab.platypus import Table, TableStyle
+
     # Encabezado alineado al área segura del membrete (ink superior hasta y=669)
     code_label = template["template_code"] or (template["prefix_code"] or "JDC-GH-DOC")
-    c.setFillColorRGB(0.35, 0.40, 0.45)
+    c.setFillColorRGB(0.024, 0.373, 0.275)
     c.setFont("Helvetica-Bold", 7.6)
-    c.drawString(margin_x, 616, "GESTIÓN DOCUMENTAL · FORMATO PERSONALIZADO")
+    c.drawString(margin_x, 616, "GESTIÓN DOCUMENTAL · FORMATO INSTITUCIONAL")
+    c.setFillColorRGB(0.35, 0.40, 0.45)
     c.setFont("Helvetica", 8.0)
     c.drawRightString(width - margin_x, 616, f"Formato: {code_label}  ·  Radicado: {doc_code}")
 
@@ -1230,10 +1308,48 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
     title_size = 11.2 if len(title_str) > 46 else 12.5
     c.setFillColorRGB(0.06, 0.09, 0.14)
     c.setFont("Helvetica-Bold", title_size)
-    c.drawCentredString(width / 2, 592, title_str[:76])
-    c.setStrokeColorRGB(0.80, 0.84, 0.88)
-    c.setLineWidth(0.7)
-    c.line(margin_x, 576, width - margin_x, 576)
+    c.drawCentredString(width / 2, 593, title_str[:76])
+    c.setStrokeColorRGB(0.024, 0.373, 0.275)
+    c.setLineWidth(1.1)
+    c.line((width / 2) - 32, 585, (width / 2) + 32, 585)
+
+    cursor_y = 568
+    has_card_key = "include_employee_card" in (template.keys() if hasattr(template, "keys") else template)
+    include_card = bool(template["include_employee_card"]) if has_card_key else False
+    if include_card:
+        lbl_st = ParagraphStyle("CustLbl", fontName="Helvetica-Bold", fontSize=7.2, leading=9.2, textColor=COLOR_MUTED)
+        val_st = ParagraphStyle("CustVal", fontName="Helvetica-Bold", fontSize=8.6, leading=11.2, textColor=COLOR_INK)
+        raw_hd = emp_ctx.get("hire_date")
+        hire_es = fmt_date_es(raw_hd) if raw_hd else "Registrada"
+        meta_tbl = Table(
+            [
+                [
+                    [Paragraph("COLABORADOR", lbl_st), Paragraph(html.escape((emp_ctx.get("full_name") or "").upper()), val_st)],
+                    [Paragraph("DOCUMENTO", lbl_st), Paragraph(f"C.C. {html.escape(emp_ctx.get('document') or '')}", val_st)],
+                    [Paragraph("FECHA DE EMISIÓN", lbl_st), Paragraph(html.escape(fmt_date_es(today_iso)), val_st)],
+                ],
+                [
+                    [Paragraph("CARGO", lbl_st), Paragraph(html.escape((emp_ctx.get("position") or "COLABORADOR").upper()), val_st)],
+                    [Paragraph("FECHA DE INGRESO", lbl_st), Paragraph(html.escape(hire_es), val_st)],
+                    [Paragraph("RADICADO OFICIAL", lbl_st), Paragraph(html.escape(doc_code), val_st)],
+                ],
+            ],
+            colWidths=[text_width * 0.44, text_width * 0.28, text_width * 0.28],
+        )
+        meta_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#CBD5E1")),
+            ("LINEABOVE", (0, 0), (-1, 0), 1.4, colors.HexColor("#065F46")),
+            ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#E2E8F0")),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        _, mh = meta_tbl.wrap(text_width, 110)
+        cursor_y = 574 - mh
+        meta_tbl.drawOn(c, margin_x, cursor_y)
+        cursor_y -= 14
 
     body_style = ParagraphStyle(
         "custom_body",
@@ -1249,7 +1365,6 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
     if not paragraphs:
         paragraphs = [f"Documento emitido para **{{{{nombre}}}}** (C.C. **{{{{cedula}}}}**), cargo **{{{{cargo}}}}**."]
 
-    cursor_y = 556
     for para_txt in paragraphs:
         p = Paragraph(render_tokens(para_txt), body_style)
         _, ph = p.wrap(text_width, height)
@@ -1316,6 +1431,7 @@ def template_new():
         prefix_code = (request.form.get("prefix_code") or "").strip().upper() or None
         description = (request.form.get("description") or "").strip() or None
         require_validity = 1 if request.form.get("require_validity_notice") == "1" else 0
+        include_card = 1 if request.form.get("include_employee_card") == "1" else 0
         custom_fields = _parse_custom_fields(request.form.get("custom_fields_json"))
         if not name or not body_text:
             flash("Debes indicar el nombre del documento y el texto principal.", "danger")
@@ -1328,11 +1444,11 @@ def template_new():
             created = execute(
                 """INSERT INTO document_templates
                    (template_code, prefix_code, name, description, original_name, stored_name, mime_type,
-                    body_text, custom_fields_json, require_validity_notice, template_kind, uploaded_by)
-                   VALUES (%s, %s, %s, %s, %s, %s, 'application/pdf', %s, %s, %s, 'builder', %s)
+                    body_text, custom_fields_json, require_validity_notice, include_employee_card, template_kind, uploaded_by)
+                   VALUES (%s, %s, %s, %s, %s, %s, 'application/pdf', %s, %s, %s, %s, 'builder', %s)
                    RETURNING id""",
                 (template_code, prefix_code, name, description, orig_name, stored,
-                 body_text, json.dumps(custom_fields, ensure_ascii=False), require_validity, g.user["id"]),
+                 body_text, json.dumps(custom_fields, ensure_ascii=False), require_validity, include_card, g.user["id"]),
             )
             audit_event("create", "documents", "document_templates", created.lastrowid, after={"name": name, "template_code": template_code, "fields_count": len(custom_fields)})
         flash(f"Plantilla «{name}» creada y lista para usar.", "success")
@@ -1360,6 +1476,7 @@ def template_edit(template_id):
         prefix_code = (request.form.get("prefix_code") or "").strip().upper() or None
         description = (request.form.get("description") or "").strip() or None
         require_validity = 1 if request.form.get("require_validity_notice") == "1" else 0
+        include_card = 1 if request.form.get("include_employee_card") == "1" else 0
         if not name:
             flash("El nombre del documento es obligatorio.", "danger")
             return render_template("documents/template_form.html", template=template, custom_fields=current_fields, is_legacy_file=is_legacy_file)
@@ -1393,10 +1510,10 @@ def template_edit(template_id):
                     """UPDATE document_templates
                        SET name=%s, template_code=%s, prefix_code=%s, description=%s,
                            body_text=%s, custom_fields_json=%s, require_validity_notice=%s,
-                           template_kind='builder'
+                           include_employee_card=%s, template_kind='builder'
                        WHERE id=%s""",
                     (name, template_code, prefix_code, description,
-                     body_text, json.dumps(custom_fields, ensure_ascii=False), require_validity, template_id),
+                     body_text, json.dumps(custom_fields, ensure_ascii=False), require_validity, include_card, template_id),
                 )
                 audit_event("update", "documents", "document_templates", template_id, after={"name": name, "template_code": template_code, "fields_count": len(custom_fields)})
         flash(f"Plantilla «{name}» actualizada correctamente.", "success")
@@ -1810,14 +1927,22 @@ def _build_personnel_relation_pdf(
     do_contract = spec["show_contract"] if show_contract is None else bool(show_contract)
     do_validity = spec["require_validity"] if require_validity is None else bool(require_validity)
 
-    # Encabezado superior sin superposición (radicado arriba a la derecha, título centrado abajo)
-    y = height - 24
-    c.setFillColor(colors.HexColor("#475569"))
-    c.setFont("Helvetica", 7.0)
-    c.drawRightString(width - margin_x, y, f"Formato: JDC-GH-REL-001  ·  Radicado: {doc_code}")
-    y -= 15
+    # Encabezado corporativo superior sin superposición + franja esmeralda
+    def draw_landscape_chrome(is_continuation=False):
+        c.saveState()
+        c.setFillColor(colors.HexColor("#065F46"))
+        c.rect(0, height - 6, width, 6, fill=1, stroke=0)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.setFont("Helvetica", 7.0)
+        cont_lbl = "  ·  (Continuación)" if is_continuation else ""
+        c.drawRightString(width - margin_x, height - 22, f"Formato: JDC-GH-REL-001  ·  Radicado: {doc_code}{cont_lbl}")
+        c.drawString(margin_x, height - 22, f"{COMPANY_NAME}  ·  {COMPANY_NIT}")
+        c.restoreState()
+
+    draw_landscape_chrome(is_continuation=False)
+    y = height - 39
     c.setFillColor(colors.HexColor("#065F46"))
-    c.setFont("Helvetica-Bold", 11.5)
+    c.setFont("Helvetica-Bold", 11.8)
     c.drawCentredString(width / 2, y, spec["title"])
     y -= 10
 
@@ -1908,7 +2033,13 @@ def _build_personnel_relation_pdf(
             elif key == "position":
                 out.append(Paragraph(html.escape((row["position"] or "—").upper()), st))
             elif key == "entry_date":
-                out.append(Paragraph(html.escape(row["entry_date"] or "—"), st))
+                raw_ed = str(row["entry_date"] or "").strip()
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_ed):
+                    yyyy, mm, dd = raw_ed.split("-")
+                    fmt_ed = f"{dd}/{mm}/{yyyy}"
+                else:
+                    fmt_ed = raw_ed or "—"
+                out.append(Paragraph(html.escape(fmt_ed), st))
             elif key == "eps":
                 out.append(Paragraph(html.escape((row["eps"] or "—").upper()), st))
             elif key == "pension":
@@ -1958,12 +2089,27 @@ def _build_personnel_relation_pdf(
             data.append(build_row(seq, row))
             seq += 1
 
-    main_tbl = Table(data, colWidths=col_widths)
+    # Paginación real de la tabla principal con encabezados repetidos (repeatRows=2)
+    main_tbl = Table(data, colWidths=col_widths, repeatRows=2)
     main_tbl.setStyle(TableStyle(style_cmds))
-    _, th = main_tbl.wrap(table_w, 340)
-    y -= th
-    main_tbl.drawOn(c, margin_x, y)
-    y -= 6
+
+    def ensure_rel_space(needed_h: float, floor_y: float = 28.0):
+        nonlocal y
+        if y - needed_h < floor_y:
+            c.showPage()
+            draw_landscape_chrome(is_continuation=True)
+            y = height - 36
+
+    parts = main_tbl.split(table_w, max(120, y - 34))
+    for p_idx, part in enumerate(parts):
+        if p_idx > 0:
+            c.showPage()
+            draw_landscape_chrome(is_continuation=True)
+            y = height - 36
+        _, ph = part.wrap(table_w, height - 60)
+        y -= ph
+        part.drawOn(c, margin_x, y)
+    y -= 8
 
     # Tablas resumen de cumplimiento comunitario (solo si aplica)
     if do_kpi and "community" in cols:
@@ -2012,6 +2158,7 @@ def _build_personnel_relation_pdf(
             ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ]))
         _, kh = kpi_tbl.wrap(table_w, 60)
+        ensure_rel_space(kh + 8)
         y -= kh
         kpi_tbl.drawOn(c, margin_x, y)
         y -= 10
@@ -2036,7 +2183,9 @@ def _build_personnel_relation_pdf(
             ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
         ]))
         _, sh = sig_tbl.wrap(table_w, sig_box_h + 10)
-        y = max(72 if (notes or observations or do_validity) else 30, y - sh)
+        reserve_obs = 46 if (notes or observations or do_validity) else 26
+        ensure_rel_space(sh + reserve_obs)
+        y -= sh
         sig_tbl.drawOn(c, margin_x, y)
         y -= 4
 
@@ -2060,7 +2209,8 @@ def _build_personnel_relation_pdf(
             ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ]))
         _, oh = obs_tbl.wrap(table_w, 50)
-        y = max(24, y - oh)
+        ensure_rel_space(oh + 4, 22.0)
+        y -= oh
         obs_tbl.drawOn(c, margin_x, y)
 
     c.showPage()
@@ -2281,10 +2431,10 @@ def _build_quotation_pdf(output_path, data: dict):
     ctrl_tbl = Table(
         [
             [Paragraph("N.° COTIZACIÓN", lbl_st), Paragraph(html.escape(doc_code), val_b)],
-            [Paragraph("EMISIÓN", lbl_st), Paragraph(html.escape(data["issue_date"]), val_st)],
-            [Paragraph("VÁLIDA HASTA", lbl_st), Paragraph(html.escape(data["valid_until"]), val_b)],
+            [Paragraph("EMISIÓN", lbl_st), Paragraph(html.escape(fmt_date_es(data["issue_date"])), val_st)],
+            [Paragraph("VÁLIDA HASTA", lbl_st), Paragraph(html.escape(fmt_date_es(data["valid_until"])), val_b)],
         ],
-        colWidths=[76, 114],
+        colWidths=[72, 126],
     )
     ctrl_tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), bg_soft),
@@ -2295,8 +2445,8 @@ def _build_quotation_pdf(output_path, data: dict):
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
     ]))
-    ctrl_tbl.wrap(190, 80)
-    ctrl_tbl.drawOn(c, width - margin_x - 190, 604)
+    ctrl_tbl.wrap(198, 80)
+    ctrl_tbl.drawOn(c, width - margin_x - 198, 604)
 
     cli_rows = [
         [

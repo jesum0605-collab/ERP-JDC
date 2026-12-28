@@ -1221,6 +1221,100 @@ def apply_schema_extensions(db):
             deleted_at TEXT
         )
     """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS quotation_catalog_items (
+            id {pk_def},
+            code TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'servicio',
+            unit TEXT NOT NULL DEFAULT 'Unid',
+            unit_price NUMERIC NOT NULL DEFAULT 0,
+            iva_pct NUMERIC NOT NULL DEFAULT 19,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS quotations (
+            id {pk_def},
+            doc_code TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL DEFAULT 'Propuesta de servicios',
+            client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+            client_name TEXT NOT NULL,
+            client_tax_id TEXT,
+            client_contact TEXT,
+            client_phone TEXT,
+            client_email TEXT,
+            client_address TEXT,
+            issue_date TEXT NOT NULL,
+            valid_until TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft'
+                CHECK (status IN ('draft', 'sent', 'approved', 'rejected', 'expired')),
+            subtotal NUMERIC NOT NULL DEFAULT 0,
+            discount_type TEXT NOT NULL DEFAULT 'amount',
+            discount_value NUMERIC NOT NULL DEFAULT 0,
+            discount_amount NUMERIC NOT NULL DEFAULT 0,
+            use_aiu INTEGER NOT NULL DEFAULT 0,
+            aiu_a NUMERIC NOT NULL DEFAULT 0,
+            aiu_i NUMERIC NOT NULL DEFAULT 0,
+            aiu_u NUMERIC NOT NULL DEFAULT 0,
+            iva_5 NUMERIC NOT NULL DEFAULT 0,
+            iva_19 NUMERIC NOT NULL DEFAULT 0,
+            iva_total NUMERIC NOT NULL DEFAULT 0,
+            withholding NUMERIC NOT NULL DEFAULT 0,
+            total NUMERIC NOT NULL DEFAULT 0,
+            scope_includes TEXT,
+            scope_excludes TEXT,
+            payment_terms TEXT,
+            delivery_time TEXT,
+            warranty TEXT,
+            bank_info TEXT,
+            advisor_name TEXT,
+            advisor_role TEXT,
+            advisor_contact TEXT,
+            project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+            pdf_stored_name TEXT,
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            deleted_at TEXT
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS quotation_items (
+            id {pk_def},
+            quotation_id INTEGER NOT NULL REFERENCES quotations(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL DEFAULT 1,
+            code TEXT,
+            description TEXT NOT NULL,
+            unit TEXT NOT NULL DEFAULT 'Unid',
+            qty NUMERIC NOT NULL DEFAULT 1,
+            unit_price NUMERIC NOT NULL DEFAULT 0,
+            discount_pct NUMERIC NOT NULL DEFAULT 0,
+            iva_pct NUMERIC NOT NULL DEFAULT 19,
+            line_subtotal NUMERIC NOT NULL DEFAULT 0
+        )
+    """)
+    seed_catalog = [
+        ("MANT-01", "Poda técnica y limpieza integral de zonas verdes (incluye barrido y acopio)", "servicio", "m²", 2500, 19),
+        ("MANT-02", "Corte y perfilado de césped con guadaña y bordeadora", "servicio", "m²", 1800, 19),
+        ("PAIS-01", "Diseño y siembra de jardinería ornamental tropical", "obra", "m²", 48000, 19),
+        ("ARB-01", "Poda fitosanitaria y de formación de árboles menores a 3 m", "servicio", "Unid", 65000, 19),
+        ("INS-01", "Suministro y aplicación de abono orgánico certificado", "insumo", "Bulto", 45000, 5),
+        ("INS-02", "Suministro de tierra negra abonada para jardinería", "insumo", "m³", 95000, 5),
+        ("RIE-01", "Revisión y mantenimiento preventivo de sistema de riego", "servicio", "Global", 280000, 19),
+        ("ASEO-01", "Cargue, retiro y disposición final de residuos vegetales", "servicio", "Viaje", 220000, 19),
+    ]
+    for c_code, c_desc, c_cat, c_unit, c_price, c_iva in seed_catalog:
+        db.execute(
+            """
+            INSERT INTO quotation_catalog_items (code, description, category, unit, unit_price, iva_pct, is_active)
+            VALUES (%s, %s, %s, %s, %s, %s, 1)
+            ON CONFLICT (code) DO NOTHING
+            """,
+            (c_code, c_desc, c_cat, c_unit, c_price, c_iva),
+        )
     db.execute("""
         INSERT INTO job_functions (code, area, name, description) VALUES
             ('op.asistencia', 'Operación', 'Toma de asistencia en campo', 'Registro diario de asistencia, retardos y ausencias por cuadrilla'),

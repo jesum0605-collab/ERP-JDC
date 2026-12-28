@@ -1,37 +1,55 @@
 {% extends 'base.html' %}
-{% block title %}Cotización Comercial · JDC-COM-COT-001{% endblock %}
+{% block title %}{{ ('Editar ' ~ quotation.doc_code) if quotation else 'Nueva cotización' }} · JDC-COM-COT-001{% endblock %}
 {% block content %}
 <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
   <div class="flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-primary">COTIZACIÓN RÁPIDA · JDC-COM-COT-001</span>
-    <h1 class="font-headline text-headline-lg text-on-surface">Nueva cotización</h1>
-    <p class="font-body text-body-md text-on-surface-muted">Solo llena el cliente y lo que vas a cobrar. Las condiciones, fechas y descuentos ya traen valores listos.</p>
+    <span class="font-label text-label-sm uppercase text-primary">
+      COTIZACIÓN COMERCIAL · {{ quotation.doc_code if quotation else 'JDC-COM-COT-001' }}
+    </span>
+    <h1 class="font-headline text-headline-lg text-on-surface">{{ ('Editar cotización ' ~ quotation.doc_code) if quotation else 'Nueva cotización comercial' }}</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Elige ítems con su código desde el catálogo (o crea nuevos aquí mismo), revisa el total en vivo y genera el PDF oficial.</p>
   </div>
-  <a href="{{ url_for('documents.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle hover:text-on-surface transition-colors">
-    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
-    <span class="font-label text-label-lg">Volver</span>
-  </a>
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="{{ url_for('documents.quotations_list', tab='catalogo') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">inventory_2</span>
+      <span>Catálogo de códigos</span>
+    </a>
+    <a href="{{ url_for('documents.quotations_list') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle transition-colors font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+      <span>Ver cotizaciones</span>
+    </a>
+  </div>
 </section>
 
-<form method="post" id="cot-form" class="flex flex-col gap-5 max-w-4xl">
+<form method="post" id="cot-form" class="flex flex-col gap-5 max-w-5xl">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="items_json" id="items-json" value="[]">
 
-  <!-- 1. ¿Para quién es? -->
+  <!-- 1. Cliente y asunto -->
   <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
-    <div class="flex items-center gap-2">
-      <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">1</span>
-      <h2 class="font-headline text-title-md text-on-surface">¿Para quién es?</h2>
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">1</span>
+        <h2 class="font-headline text-title-md text-on-surface">Cliente y servicio a cotizar</h2>
+      </div>
+      {% if quotation %}
+      <select name="status" class="rounded-full border border-outline-subtle bg-surface-subtle px-3 py-1 font-label text-label-sm">
+        {% for sk, sl in [('draft', 'Borrador'), ('sent', 'Enviada'), ('approved', 'Aprobada'), ('rejected', 'Rechazada')] %}
+        <option value="{{ sk }}" {% if quotation.status == sk %}selected{% endif %}>Estado: {{ sl }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">
       {% if clients %}
-      <label class="md:col-span-12 flex flex-col gap-1">
-        <span class="font-label text-label-md text-on-surface-muted">Elegir cliente ya guardado (opcional)</span>
+      <label class="md:col-span-6 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface-muted">Elegir cliente guardado (opcional)</span>
         <select id="client-picker" name="client_id" class="w-full rounded border border-outline-subtle bg-surface-canvas px-3 py-2 text-body-sm focus:bg-surface focus:border-primary focus:outline-none">
-          <option value="">Escribir uno nuevo...</option>
+          <option value="">Escribir cliente nuevo...</option>
           {% for cl in clients %}
           <option value="{{ cl.id }}"
+                  {% if quotation and quotation.client_id == cl.id %}selected{% endif %}
                   data-name="{{ cl.name or '' }}"
                   data-tax="{{ cl.tax_id or '' }}"
                   data-contact="{{ cl.contact_name or '' }}"
@@ -45,126 +63,169 @@
       </label>
       {% endif %}
 
-      <label class="md:col-span-6 flex flex-col gap-1">
-        <span class="font-label text-label-md text-on-surface">Nombre del cliente o empresa *</span>
-        <input type="text" name="client_name" id="cl-name" required placeholder="Ej. Conjunto Bahía Verde" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md focus:border-primary focus:outline-none">
+      <label class="{{ 'md:col-span-6' if clients else 'md:col-span-12' }} flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Asunto / Objeto de la cotización</span>
+        <input type="text" name="title" value="{{ quotation.title if quotation else '' }}" placeholder="Ej. Mantenimiento mensual de zonas verdes y jardines" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm focus:border-primary focus:outline-none">
       </label>
 
       <label class="md:col-span-6 flex flex-col gap-1">
-        <span class="font-label text-label-md text-on-surface">Dirección donde se hace el trabajo *</span>
-        <input type="text" name="client_address" id="cl-address" required placeholder="Ej. Manga Calle 25 #18-40" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md focus:border-primary focus:outline-none">
+        <span class="font-label text-label-md text-on-surface">Nombre del cliente o empresa *</span>
+        <input type="text" name="client_name" id="cl-name" required value="{{ quotation.client_name if quotation else '' }}" placeholder="Ej. Conjunto Bahía Verde" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md focus:border-primary focus:outline-none">
       </label>
+
+      <label class="md:col-span-6 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Dirección donde se ejecuta el servicio *</span>
+        <input type="text" name="client_address" id="cl-address" required value="{{ quotation.client_address if quotation else '' }}" placeholder="Ej. Manga Calle 25 #18-40" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md focus:border-primary focus:outline-none">
+      </label>
+
+      {% if not quotation %}
+      <label id="save-client-wrap" class="md:col-span-12 inline-flex items-center gap-2 cursor-pointer">
+        <input type="checkbox" name="save_client" id="save-client-chk" value="1" class="rounded border-outline-subtle text-primary focus:ring-primary">
+        <span class="font-body text-body-sm text-on-surface-muted">Guardar este cliente en el directorio de clientes para próximas cotizaciones</span>
+      </label>
+      {% endif %}
     </div>
 
     <details class="pt-1 border-t border-outline-subtle/70">
       <summary class="cursor-pointer font-label text-label-sm text-primary hover:underline select-none py-1">
-        Más datos del cliente y vencimiento (NIT, teléfono, correo, fechas)
+        NIT, contacto, teléfono y fechas de vigencia
       </summary>
       <div class="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3">
-        <label class="md:col-span-4 flex flex-col gap-1">
+        <label class="md:col-span-3 flex flex-col gap-1">
           <span class="font-label text-label-sm text-on-surface-muted">NIT o cédula</span>
-          <input type="text" name="client_tax_id" id="cl-tax" placeholder="900.123.456-7" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+          <input type="text" name="client_tax_id" id="cl-tax" value="{{ (quotation.client_tax_id or '') if quotation else '' }}" placeholder="900.123.456-7" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
         </label>
-        <label class="md:col-span-4 flex flex-col gap-1">
-          <span class="font-label text-label-sm text-on-surface-muted">Persona de contacto</span>
-          <input type="text" name="client_contact" id="cl-contact" placeholder="Nombre" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+        <label class="md:col-span-3 flex flex-col gap-1">
+          <span class="font-label text-label-sm text-on-surface-muted">Contacto</span>
+          <input type="text" name="client_contact" id="cl-contact" value="{{ (quotation.client_contact or '') if quotation else '' }}" placeholder="Nombre" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
         </label>
-        <label class="md:col-span-4 flex flex-col gap-1">
+        <label class="md:col-span-3 flex flex-col gap-1">
           <span class="font-label text-label-sm text-on-surface-muted">Teléfono</span>
-          <input type="text" name="client_phone" id="cl-phone" placeholder="300 000 0000" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+          <input type="text" name="client_phone" id="cl-phone" value="{{ (quotation.client_phone or '') if quotation else '' }}" placeholder="300 000 0000" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
         </label>
-        <label class="md:col-span-4 flex flex-col gap-1">
+        <label class="md:col-span-3 flex flex-col gap-1">
           <span class="font-label text-label-sm text-on-surface-muted">Correo</span>
-          <input type="email" name="client_email" id="cl-email" placeholder="correo@cliente.com" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+          <input type="email" name="client_email" id="cl-email" value="{{ (quotation.client_email or '') if quotation else '' }}" placeholder="correo@cliente.com" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
         </label>
         <label class="md:col-span-4 flex flex-col gap-1">
-          <span class="font-label text-label-sm text-on-surface-muted">Fecha</span>
-          <input type="date" name="issue_date" value="{{ current_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+          <span class="font-label text-label-sm text-on-surface-muted">Fecha de emisión</span>
+          <input type="date" name="issue_date" id="issue-date" value="{{ quotation.issue_date if quotation else current_date }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
         </label>
-        <label class="md:col-span-4 flex flex-col gap-1">
-          <span class="font-label text-label-sm text-on-surface-muted">Válida hasta (15 días por defecto)</span>
-          <input type="date" name="valid_until" value="{{ default_valid_until }}" required class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
-        </label>
+        <div class="md:col-span-8 flex flex-col gap-1">
+          <span class="font-label text-label-sm text-on-surface-muted">Válida hasta</span>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="date" name="valid_until" id="valid-until" value="{{ quotation.valid_until if quotation else default_valid_until }}" required class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+            <button type="button" data-days="15" class="validity-chip px-2.5 py-1 rounded-full border border-outline-subtle bg-surface-subtle hover:bg-primary-container font-label text-[11px]">15 días</button>
+            <button type="button" data-days="30" class="validity-chip px-2.5 py-1 rounded-full border border-outline-subtle bg-surface-subtle hover:bg-primary-container font-label text-[11px]">30 días</button>
+            <button type="button" data-days="60" class="validity-chip px-2.5 py-1 rounded-full border border-outline-subtle bg-surface-subtle hover:bg-primary-container font-label text-[11px]">60 días</button>
+          </div>
+        </div>
       </div>
     </details>
   </section>
 
-  <!-- 2. ¿Qué vas a cotizar? -->
+  <!-- 2. Ítems con su código y catálogo rápido -->
   <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
-    <div class="flex items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2">
         <span class="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">2</span>
-        <h2 class="font-headline text-title-md text-on-surface">¿Qué vas a cotizar?</h2>
+        <div>
+          <h2 class="font-headline text-title-md text-on-surface">Ítems y códigos de la cotización</h2>
+          <p class="font-body text-[12px] text-on-surface-muted">Inserta ítems guardados en 1 clic o escribe varios ítems nuevos con su código.</p>
+        </div>
       </div>
-      <button type="button" id="add-item-btn" class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-primary/40 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors font-label text-label-md">
+      <button type="button" id="add-item-btn" class="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle transition-colors font-label text-label-md">
         <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
-        <span>Agregar otra línea</span>
+        <span>Línea vacía</span>
       </button>
     </div>
 
-    <div id="items-list" class="flex flex-col gap-2.5"></div>
+    <!-- Barra rápida de inserción desde catálogo / inventario -->
+    {% if catalog_items %}
+    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-3 rounded-lg border border-primary/25 bg-primary-container/35">
+      <span class="material-symbols-outlined text-[19px] text-primary shrink-0 hidden sm:inline-block" aria-hidden="true">bolt</span>
+      <select id="catalog-quick-select" class="flex-1 rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm focus:border-primary focus:outline-none">
+        <option value="">Selecciona un servicio o material del catálogo para agregarlo con su código...</option>
+        {% for ci in catalog_items %}
+        <option value="{{ loop.index0 }}">
+          {{ ci.code }} · {{ ci.description }} ({{ ci.unit }} · ${{ "{:,.0f}".format(ci.unit_price)|replace(",", ".") }} · IVA {{ "{:g}".format(ci.iva_pct) }}%)
+        </option>
+        {% endfor %}
+      </select>
+      <button type="button" id="insert-catalog-btn" class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shrink-0">
+        <span class="material-symbols-outlined text-[17px]" aria-hidden="true">playlist_add</span>
+        <span>Insertar ítem</span>
+      </button>
+    </div>
+    {% endif %}
 
-    <!-- Total claro -->
+    <div id="items-list" class="flex flex-col gap-2.5"></div>
+    <datalist id="units-list">
+      <option value="m²"><option value="Unid"><option value="Global"><option value="Jornal"><option value="Mes"><option value="Hora"><option value="Bulto"><option value="m³"><option value="Viaje">
+    </datalist>
+
+    <!-- Resumen financiero en vivo -->
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-3 border-t border-outline-subtle">
-      <span class="font-body text-body-sm text-on-surface-subtle-text">Los valores en el PDF salen en pesos colombianos (COP).</span>
-      <div class="w-full sm:w-72 rounded-lg border border-outline-subtle bg-surface-canvas px-4 py-3 flex flex-col gap-1.5 text-body-sm">
-        <div class="flex justify-between"><span class="text-on-surface-muted">Subtotal</span><span id="sum-subtotal" class="font-mono">$0</span></div>
-        <div class="flex justify-between hidden" id="sum-disc-row"><span class="text-on-surface-muted">Descuento</span><span id="sum-discount" class="font-mono">$0</span></div>
+      <span class="font-body text-body-sm text-on-surface-subtle-text">Si dejas un código vacío, se numera automáticamente (<code class="font-mono">ITEM-01</code>, <code class="font-mono">ITEM-02</code>...).</span>
+      <div class="w-full sm:w-80 rounded-lg border border-outline-subtle bg-surface-canvas px-4 py-3 flex flex-col gap-1.5 text-body-sm">
+        <div class="flex justify-between"><span class="text-on-surface-muted">Subtotal</span><span id="sum-subtotal" class="font-mono font-medium">$0</span></div>
+        <div class="flex justify-between hidden" id="sum-disc-row"><span class="text-on-surface-muted">Descuento global</span><span id="sum-discount" class="font-mono text-error">$0</span></div>
         <div class="flex justify-between hidden" id="sum-aiu-row"><span class="text-on-surface-muted">AIU</span><span id="sum-aiu-val" class="font-mono">$0</span></div>
-        <div class="flex justify-between"><span class="text-on-surface-muted" id="sum-iva-lbl">IVA</span><span id="sum-iva" class="font-mono">$0</span></div>
+        <div class="flex justify-between hidden" id="sum-iva5-row"><span class="text-on-surface-muted">IVA 5%</span><span id="sum-iva5" class="font-mono">$0</span></div>
+        <div class="flex justify-between" id="sum-iva19-row"><span class="text-on-surface-muted" id="sum-iva-lbl">IVA 19%</span><span id="sum-iva19" class="font-mono">$0</span></div>
         <div class="flex justify-between hidden" id="sum-ret-row"><span class="text-on-surface-muted">Retención est.</span><span id="sum-ret" class="font-mono">$0</span></div>
         <div class="flex justify-between items-baseline border-t border-on-surface/15 pt-2 mt-1">
-          <span class="font-label text-label-md font-semibold text-on-surface">TOTAL</span>
+          <span class="font-label text-label-md font-semibold text-on-surface">TOTAL (COP)</span>
           <span id="sum-total" class="font-headline text-[22px] font-bold text-primary font-mono">$0</span>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- 3. Opciones extra (plegado por defecto para no abrumar) -->
+  <!-- 3. Opciones extra (plegado por defecto) -->
   <section class="bg-surface border border-outline-subtle rounded-lg shadow-xs px-5 py-3.5">
-    <details>
+    <details {% if quotation and (quotation.discount_value or quotation.use_aiu or quotation.withholding or quotation.bank_info) %}open{% endif %}>
       <summary class="cursor-pointer font-label text-label-md text-on-surface hover:text-primary select-none flex items-center justify-between gap-2">
         <span class="inline-flex items-center gap-2">
           <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">tune</span>
-          <span>Opciones extra (descuento, AIU, alcance, pago, banco y firma)</span>
+          <span>Opciones extra (descuento, AIU, alcance, forma de pago, banco y asesor)</span>
         </span>
-        <span class="font-body text-[12px] text-on-surface-subtle-text">Opcional</span>
+        <span class="font-body text-[12px] text-on-surface-subtle-text">Ya trae textos listos</span>
       </summary>
 
       <div class="flex flex-col gap-4 pt-4 mt-3 border-t border-outline-subtle">
         <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">
           <label class="md:col-span-4 flex flex-col gap-1">
-            <span class="font-label text-label-sm text-on-surface-muted">Descuento</span>
+            <span class="font-label text-label-sm text-on-surface-muted">Descuento general</span>
             <div class="flex gap-1.5">
-              <select name="discount_type" id="disc-type" class="w-24 rounded border border-outline-subtle bg-surface px-2 py-1.5 text-body-sm focus:border-primary focus:outline-none">
-                <option value="amount">$</option>
-                <option value="percent">%</option>
+              <select name="discount_type" id="disc-type" class="w-24 rounded border border-outline-subtle bg-surface px-2 py-1.5 text-body-sm">
+                <option value="amount" {% if not quotation or quotation.discount_type == 'amount' %}selected{% endif %}>$ COP</option>
+                <option value="percent" {% if quotation and quotation.discount_type == 'percent' %}selected{% endif %}>%</option>
               </select>
-              <input type="number" name="discount_value" id="disc-val" value="0" min="0" step="any" class="flex-1 rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+              <input type="number" name="discount_value" id="disc-val" value="{{ quotation.discount_value if quotation else 0 }}" min="0" step="any" class="flex-1 rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono">
             </div>
           </label>
           <label class="md:col-span-4 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Retención estimada ($)</span>
-            <input type="number" name="withholding" id="withholding-val" value="0" min="0" step="1" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+            <input type="number" name="withholding" id="withholding-val" value="{{ quotation.withholding if quotation else 0 }}" min="0" step="1" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono">
           </label>
           <label class="md:col-span-4 inline-flex items-end gap-2 pb-2 cursor-pointer">
-            <input type="checkbox" name="use_aiu" id="use-aiu" value="1" class="rounded border-outline-subtle text-primary focus:ring-primary">
-            <span class="font-label text-label-sm text-on-surface">Usar esquema AIU</span>
+            <input type="checkbox" name="use_aiu" id="use-aiu" value="1" {% if quotation and quotation.use_aiu %}checked{% endif %} class="rounded border-outline-subtle text-primary focus:ring-primary">
+            <span class="font-label text-label-sm text-on-surface">Usar esquema AIU Colombia</span>
           </label>
 
           <div id="aiu-fields" class="md:col-span-12 hidden grid grid-cols-3 gap-3 p-3 rounded border border-outline-subtle bg-surface-canvas">
             <label class="flex flex-col gap-1">
-              <span class="font-label text-[11px] text-on-surface-muted">Admin (%)</span>
-              <input type="number" name="aiu_a" id="aiu-a" value="15" min="0" step="any" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-mono">
+              <span class="font-label text-[11px] text-on-surface-muted">Administración (%)</span>
+              <input type="number" name="aiu_a" id="aiu-a" value="{{ quotation.aiu_a if (quotation and quotation.use_aiu) else 15 }}" min="0" step="any" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-mono">
             </label>
             <label class="flex flex-col gap-1">
               <span class="font-label text-[11px] text-on-surface-muted">Imprevistos (%)</span>
-              <input type="number" name="aiu_i" id="aiu-i" value="5" min="0" step="any" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-mono">
+              <input type="number" name="aiu_i" id="aiu-i" value="{{ quotation.aiu_i if (quotation and quotation.use_aiu) else 5 }}" min="0" step="any" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-mono">
             </label>
             <label class="flex flex-col gap-1">
               <span class="font-label text-[11px] text-on-surface-muted">Utilidad (%)</span>
-              <input type="number" name="aiu_u" id="aiu-u" value="5" min="0" step="any" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-mono">
+              <input type="number" name="aiu_u" id="aiu-u" value="{{ quotation.aiu_u if (quotation and quotation.use_aiu) else 5 }}" min="0" step="any" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1 text-body-sm font-mono">
             </label>
           </div>
         </div>
@@ -172,58 +233,64 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           <label class="flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Qué incluye</span>
-            <textarea name="scope_includes" rows="2" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">Mano de obra, herramientas, supervisión SST y limpieza del área intervenida.</textarea>
+            <textarea name="scope_includes" rows="2" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">{{ quotation.scope_includes if quotation else 'Mano de obra, herramientas, supervisión SST y limpieza del área intervenida.' }}</textarea>
           </label>
           <label class="flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Qué NO incluye</span>
-            <textarea name="scope_excludes" rows="2" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">No incluye trabajo en alturas superior a 3 metros, permisos ambientales ni actividades no especificadas.</textarea>
+            <textarea name="scope_excludes" rows="2" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">{{ quotation.scope_excludes if quotation else 'No incluye trabajo en alturas superior a 3 metros, permisos ambientales ni actividades no especificadas.' }}</textarea>
           </label>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">
           <label class="md:col-span-6 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Forma de pago</span>
-            <input type="text" name="payment_terms" value="50% de anticipo para iniciar labores y 50% contra entrega a satisfacción." class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <input type="text" name="payment_terms" value="{{ quotation.payment_terms if quotation else '50% de anticipo para iniciar labores y 50% contra entrega a satisfacción.' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">
           </label>
           <label class="md:col-span-3 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Tiempo de entrega</span>
-            <input type="text" name="delivery_time" value="5 días hábiles tras anticipo" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <input type="text" name="delivery_time" value="{{ quotation.delivery_time if quotation else '5 días hábiles tras anticipo' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">
           </label>
           <label class="md:col-span-3 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Garantía</span>
-            <input type="text" name="warranty" value="30 días en mano de obra" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <input type="text" name="warranty" value="{{ quotation.warranty if quotation else '30 días en mano de obra' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">
           </label>
           <label class="md:col-span-12 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Datos bancarios (opcional)</span>
-            <input type="text" name="bank_info" placeholder="Ej. Bancolombia · Ahorros No. 000-000000-00 · Jardines de la Costa S.A.S." class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <input type="text" name="bank_info" value="{{ (quotation.bank_info or '') if quotation else '' }}" placeholder="Ej. Bancolombia · Ahorros No. 000-000000-00 · Jardines de la Costa S.A.S. (NIT 900.657.271-4)" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">
           </label>
           <label class="md:col-span-4 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Quién cotiza</span>
-            <input type="text" name="advisor_name" value="{{ g.user['full_name'] if g.user else '' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <input type="text" name="advisor_name" value="{{ quotation.advisor_name if quotation else (g.user['full_name'] if g.user else '') }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">
           </label>
           <label class="md:col-span-4 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Cargo</span>
-            <input type="text" name="advisor_role" value="Dirección Comercial" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <input type="text" name="advisor_role" value="{{ quotation.advisor_role if quotation else 'Dirección Comercial' }}" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">
           </label>
           <label class="md:col-span-4 flex flex-col gap-1">
             <span class="font-label text-label-sm text-on-surface-muted">Teléfono / correo</span>
-            <input type="text" name="advisor_contact" placeholder="300 000 0000" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            <input type="text" name="advisor_contact" value="{{ (quotation.advisor_contact or '') if quotation else '' }}" placeholder="300 000 0000" class="w-full rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm">
           </label>
         </div>
       </div>
     </details>
   </section>
 
-  <!-- Botón principal -->
+  <!-- Botones de guardado -->
   <div class="flex flex-wrap items-center justify-end gap-3">
-    <a href="{{ url_for('documents.index') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
-    <button type="submit" class="inline-flex items-center gap-2 px-6 py-3 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+    <a href="{{ url_for('documents.quotations_list') }}" class="px-4 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-lg">Cancelar</a>
+    <button type="submit" name="submit_action" value="save" class="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-primary/40 bg-primary-container text-on-primary-container hover:bg-emerald-tint transition-colors font-label text-label-lg">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+      <span>Guardar en listado</span>
+    </button>
+    <button type="submit" name="submit_action" value="pdf" class="inline-flex items-center gap-2 px-6 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
       <span class="material-symbols-outlined text-[20px]" aria-hidden="true">picture_as_pdf</span>
-      <span>Generar cotización PDF</span>
+      <span>Guardar y abrir PDF</span>
     </button>
   </div>
 </form>
 
+<script id="catalog-data-json" type="application/json">{{ (catalog_items or [])|tojson }}</script>
+<script id="existing-items-json" type="application/json">{{ (existing_items or [])|tojson }}</script>
 <script>
 (function () {
   const fmt = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-CO');
@@ -231,14 +298,29 @@
   const hiddenJson = document.getElementById('items-json');
   const useAiu = document.getElementById('use-aiu');
   const aiuFields = document.getElementById('aiu-fields');
+  const catalogData = JSON.parse(document.getElementById('catalog-data-json')?.textContent || '[]');
+  const initialItems = JSON.parse(document.getElementById('existing-items-json')?.textContent || '[]');
 
-  let items = [
-    { code: '', description: '', unit: 'Unid', qty: 1, unit_price: 0, iva_pct: 19 },
+  let items = initialItems.length ? initialItems : [
+    { code: 'MANT-01', description: '', unit: 'm²', qty: 1, unit_price: 0, discount_pct: 0, iva_pct: 19, save_to_catalog: false },
   ];
+  if (!initialItems.length && catalogData.length) {
+    const c0 = catalogData[0];
+    items = [{ code: c0.code, description: c0.description, unit: c0.unit, qty: 1, unit_price: c0.unit_price, discount_pct: 0, iva_pct: c0.iva_pct, save_to_catalog: false }];
+  }
 
   document.getElementById('client-picker')?.addEventListener('change', function () {
     const o = this.options[this.selectedIndex];
-    if (!o || !o.value) return;
+    const saveWrap = document.getElementById('save-client-wrap');
+    if (!o || !o.value) {
+      if (saveWrap) saveWrap.classList.remove('hidden');
+      return;
+    }
+    if (saveWrap) {
+      saveWrap.classList.add('hidden');
+      const chk = document.getElementById('save-client-chk');
+      if (chk) chk.checked = false;
+    }
     document.getElementById('cl-name').value = o.dataset.name || '';
     document.getElementById('cl-tax').value = o.dataset.tax || '';
     document.getElementById('cl-contact').value = o.dataset.contact || '';
@@ -247,8 +329,26 @@
     document.getElementById('cl-address').value = o.dataset.address || '';
   });
 
+  document.querySelectorAll('.validity-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const days = Number(btn.dataset.days) || 15;
+      const baseStr = document.getElementById('issue-date')?.value;
+      const baseDate = baseStr ? new Date(baseStr + 'T12:00:00') : new Date();
+      baseDate.setDate(baseDate.getDate() + days);
+      const vu = document.getElementById('valid-until');
+      if (vu) vu.value = baseDate.toISOString().slice(0, 10);
+    });
+  });
+
+  function lineSubtotal(it) {
+    const q = Number(it.qty) || 0;
+    const p = Number(it.unit_price) || 0;
+    const d = Math.min(100, Math.max(0, Number(it.discount_pct) || 0));
+    return q * p * (1 - d / 100);
+  }
+
   function calc() {
-    const subtotal = items.reduce((acc, it) => acc + (Number(it.qty) || 0) * (Number(it.unit_price) || 0), 0);
+    const subtotal = items.reduce((acc, it) => acc + lineSubtotal(it), 0);
     const dType = document.getElementById('disc-type').value;
     const dVal = Number(document.getElementById('disc-val').value) || 0;
     const discount = dType === 'percent' ? subtotal * Math.min(100, Math.max(0, dVal)) / 100 : Math.max(0, dVal);
@@ -259,22 +359,32 @@
     document.getElementById('sum-aiu-row').classList.toggle('hidden', !aiuOn);
     document.getElementById('sum-disc-row').classList.toggle('hidden', !(discount > 0));
 
-    let iva = 0;
-    let total = 0;
+    let iva5 = 0, iva19 = 0, ivaOther = 0, total = 0;
     if (aiuOn) {
       const pA = Number(document.getElementById('aiu-a').value) || 0;
       const pI = Number(document.getElementById('aiu-i').value) || 0;
       const pU = Number(document.getElementById('aiu-u').value) || 0;
       const aiuTotal = base * (pA + pI + pU) / 100;
-      iva = (base * pU / 100) * 0.19;
-      total = base + aiuTotal + iva;
+      iva19 = (base * pU / 100) * 0.19;
+      total = base + aiuTotal + iva19;
       document.getElementById('sum-aiu-val').textContent = fmt(aiuTotal);
+      document.getElementById('sum-iva5-row').classList.add('hidden');
       document.getElementById('sum-iva-lbl').textContent = 'IVA (19% s/Utilidad)';
+      document.getElementById('sum-iva19').textContent = fmt(iva19);
     } else {
       const ratio = subtotal > 0 ? base / subtotal : 0;
-      iva = items.reduce((acc, it) => acc + ((Number(it.qty) || 0) * (Number(it.unit_price) || 0) * ratio * (Number(it.iva_pct) || 0) / 100), 0);
-      total = base + iva;
-      document.getElementById('sum-iva-lbl').textContent = 'IVA';
+      items.forEach(it => {
+        const pct = Number(it.iva_pct) || 0;
+        const tax = lineSubtotal(it) * ratio * pct / 100;
+        if (Math.abs(pct - 5) < 0.01) iva5 += tax;
+        else if (Math.abs(pct - 19) < 0.01) iva19 += tax;
+        else ivaOther += tax;
+      });
+      total = base + iva5 + iva19 + ivaOther;
+      document.getElementById('sum-iva5-row').classList.toggle('hidden', !(iva5 > 0));
+      document.getElementById('sum-iva5').textContent = fmt(iva5);
+      document.getElementById('sum-iva-lbl').textContent = iva5 > 0 ? 'IVA 19%' : 'IVA';
+      document.getElementById('sum-iva19').textContent = fmt(iva19 + ivaOther);
     }
 
     const ret = Math.max(0, Number(document.getElementById('withholding-val').value) || 0);
@@ -283,7 +393,6 @@
 
     document.getElementById('sum-subtotal').textContent = fmt(subtotal);
     document.getElementById('sum-discount').textContent = '-' + fmt(discount);
-    document.getElementById('sum-iva').textContent = fmt(iva);
     document.getElementById('sum-ret').textContent = '-' + fmt(ret);
     document.getElementById('sum-total').textContent = fmt(total);
 
@@ -296,55 +405,83 @@
       const card = document.createElement('div');
       card.className = 'grid grid-cols-1 md:grid-cols-12 gap-2.5 p-3 rounded-lg border border-outline-subtle bg-surface-canvas items-end';
       card.innerHTML = `
-        <label class="md:col-span-5 flex flex-col gap-1">
-          <span class="font-label text-[11px] text-on-surface-muted">Descripción *</span>
-          <input type="text" class="it-desc w-full rounded border border-outline-subtle bg-surface px-2.5 py-2 text-body-sm focus:border-primary focus:outline-none" required placeholder="Ej. Poda y limpieza de zonas verdes" value="${(it.description || '').replace(/"/g, '&quot;')}">
-        </label>
         <label class="md:col-span-2 flex flex-col gap-1">
-          <span class="font-label text-[11px] text-on-surface-muted">Cantidad</span>
-          <input type="number" step="any" min="0" class="it-qty w-full rounded border border-outline-subtle bg-surface px-2.5 py-2 text-body-sm font-mono text-right focus:border-primary focus:outline-none" value="${it.qty}">
+          <span class="font-label text-[11px] text-on-surface-muted">Código</span>
+          <input type="text" class="it-code w-full rounded border border-outline-subtle bg-surface px-2 py-2 text-body-sm font-mono uppercase focus:border-primary focus:outline-none" placeholder="ITEM-0${idx + 1}" value="${(it.code || '').replace(/"/g, '&quot;')}">
+        </label>
+        <label class="md:col-span-4 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Descripción del servicio / producto *</span>
+          <input type="text" class="it-desc w-full rounded border border-outline-subtle bg-surface px-2.5 py-2 text-body-sm focus:border-primary focus:outline-none" required placeholder="Ej. Poda técnica y limpieza de zonas verdes" value="${(it.description || '').replace(/"/g, '&quot;')}">
+        </label>
+        <label class="md:col-span-1 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Unidad</span>
+          <input type="text" list="units-list" class="it-unit w-full rounded border border-outline-subtle bg-surface px-2 py-2 text-body-sm focus:border-primary focus:outline-none" value="${(it.unit || 'Unid').replace(/"/g, '&quot;')}">
+        </label>
+        <label class="md:col-span-1 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Cant.</span>
+          <input type="number" step="any" min="0" class="it-qty w-full rounded border border-outline-subtle bg-surface px-2 py-2 text-body-sm font-mono text-right focus:border-primary focus:outline-none" value="${it.qty}">
         </label>
         <label class="md:col-span-2 flex flex-col gap-1">
           <span class="font-label text-[11px] text-on-surface-muted">Precio unit. ($)</span>
-          <input type="number" step="any" min="0" class="it-price w-full rounded border border-outline-subtle bg-surface px-2.5 py-2 text-body-sm font-mono text-right focus:border-primary focus:outline-none" value="${it.unit_price || ''}" placeholder="0">
+          <input type="number" step="any" min="0" class="it-price w-full rounded border border-outline-subtle bg-surface px-2 py-2 text-body-sm font-mono text-right focus:border-primary focus:outline-none" value="${it.unit_price || ''}" placeholder="0">
         </label>
-        <label class="md:col-span-1 flex flex-col gap-1">
-          <span class="font-label text-[11px] text-on-surface-muted">IVA</span>
-          <select class="it-iva w-full rounded border border-outline-subtle bg-surface px-1 py-2 text-body-sm font-mono focus:border-primary focus:outline-none">
-            <option value="0" ${Number(it.iva_pct) === 0 ? 'selected' : ''}>0%</option>
-            <option value="5" ${Number(it.iva_pct) === 5 ? 'selected' : ''}>5%</option>
-            <option value="19" ${Number(it.iva_pct) === 19 ? 'selected' : ''}>19%</option>
-          </select>
-        </label>
-        <div class="md:col-span-2 flex items-center justify-between gap-2 pb-1.5">
-          <span class="font-mono text-body-sm font-semibold text-on-surface it-sub">${fmt((Number(it.qty) || 0) * (Number(it.unit_price) || 0))}</span>
-          <button type="button" class="it-del p-1.5 rounded text-on-surface-muted hover:text-error hover:bg-error-container/30 ${items.length <= 1 ? 'invisible' : ''}" title="Quitar línea">
+        <div class="md:col-span-2 flex items-center justify-between gap-1.5 pb-1.5">
+          <span class="font-mono text-body-sm font-semibold text-on-surface it-sub">${fmt(lineSubtotal(it))}</span>
+          <button type="button" class="it-del p-1.5 rounded text-on-surface-muted hover:text-error hover:bg-error-container/30 ${items.length <= 1 ? 'invisible' : ''}" title="Quitar ítem">
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">delete</span>
           </button>
         </div>
-        <div class="md:col-span-12 flex flex-wrap items-center gap-3 pt-1">
-          <label class="inline-flex items-center gap-1.5 text-[11px] text-on-surface-subtle-text">
-            <span>Unidad:</span>
-            <input type="text" class="it-unit w-20 rounded border border-outline-subtle bg-surface px-1.5 py-0.5 text-[11px]" placeholder="Unid / m²" value="${(it.unit || '').replace(/"/g, '&quot;')}">
-          </label>
-          <label class="inline-flex items-center gap-1.5 text-[11px] text-on-surface-subtle-text">
-            <span>Código (opcional):</span>
-            <input type="text" class="it-code w-24 rounded border border-outline-subtle bg-surface px-1.5 py-0.5 text-[11px] font-mono" placeholder="MANT-01" value="${(it.code || '').replace(/"/g, '&quot;')}">
+        <div class="md:col-span-12 flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-outline-subtle/60 text-[11.5px]">
+          <div class="flex flex-wrap items-center gap-4">
+            <label class="inline-flex items-center gap-1.5 text-on-surface-muted">
+              <span>IVA:</span>
+              <select class="it-iva rounded border border-outline-subtle bg-surface px-1.5 py-0.5 text-[11.5px] font-mono">
+                <option value="0" ${Number(it.iva_pct) === 0 ? 'selected' : ''}>0%</option>
+                <option value="5" ${Number(it.iva_pct) === 5 ? 'selected' : ''}>5%</option>
+                <option value="19" ${Number(it.iva_pct) === 19 ? 'selected' : ''}>19%</option>
+              </select>
+            </label>
+            <label class="inline-flex items-center gap-1.5 text-on-surface-muted">
+              <span>Dto. línea %:</span>
+              <input type="number" min="0" max="100" step="any" class="it-disc w-16 rounded border border-outline-subtle bg-surface px-1.5 py-0.5 text-[11.5px] font-mono text-right" value="${it.discount_pct || 0}">
+            </label>
+          </div>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer text-primary">
+            <input type="checkbox" class="it-save-cat rounded border-outline-subtle text-primary focus:ring-primary" ${it.save_to_catalog ? 'checked' : ''}>
+            <span>Guardar / actualizar este ítem y código en el catálogo</span>
           </label>
         </div>
       `;
+
+      const codeInput = card.querySelector('.it-code');
+      // Si escribe un código existente en el catálogo, autocompleta descripción/precio/unidad si la descripción está vacía
+      codeInput.addEventListener('change', () => {
+        const typed = codeInput.value.trim().toUpperCase();
+        const match = catalogData.find(c => (c.code || '').toUpperCase() === typed);
+        if (match && !card.querySelector('.it-desc').value.trim()) {
+          card.querySelector('.it-desc').value = match.description;
+          card.querySelector('.it-unit').value = match.unit || 'Unid';
+          card.querySelector('.it-price').value = match.unit_price || 0;
+          card.querySelector('.it-iva').value = String(match.iva_pct ?? 19);
+        }
+        sync();
+      });
+
       const sync = () => {
-        items[idx].code = card.querySelector('.it-code').value;
+        items[idx].code = codeInput.value.toUpperCase();
         items[idx].description = card.querySelector('.it-desc').value;
         items[idx].unit = card.querySelector('.it-unit').value;
         items[idx].qty = Number(card.querySelector('.it-qty').value) || 0;
         items[idx].unit_price = Number(card.querySelector('.it-price').value) || 0;
+        items[idx].discount_pct = Number(card.querySelector('.it-disc').value) || 0;
         items[idx].iva_pct = Number(card.querySelector('.it-iva').value) || 0;
-        card.querySelector('.it-sub').textContent = fmt(items[idx].qty * items[idx].unit_price);
+        items[idx].save_to_catalog = card.querySelector('.it-save-cat').checked;
+        card.querySelector('.it-sub').textContent = fmt(lineSubtotal(items[idx]));
         calc();
       };
       card.querySelectorAll('input, select').forEach(el => el.addEventListener('input', sync));
       card.querySelector('.it-iva').addEventListener('change', sync);
+      card.querySelector('.it-save-cat').addEventListener('change', sync);
       card.querySelector('.it-del').addEventListener('click', () => {
         if (items.length <= 1) return;
         items.splice(idx, 1);
@@ -356,10 +493,25 @@
     calc();
   }
 
-  document.getElementById('add-item-btn')?.addEventListener('click', () => {
-    items.push({ code: '', description: '', unit: 'Unid', qty: 1, unit_price: 0, iva_pct: 19 });
+  document.getElementById('insert-catalog-btn')?.addEventListener('click', () => {
+    const sel = document.getElementById('catalog-quick-select');
+    if (!sel || sel.value === '') return;
+    const ci = catalogData[Number(sel.value)];
+    if (!ci) return;
+    // Si la única fila actual está vacía, reemplazarla en vez de dejar fila en blanco
+    if (items.length === 1 && !items[0].description && !items[0].unit_price) {
+      items[0] = { code: ci.code, description: ci.description, unit: ci.unit, qty: 1, unit_price: ci.unit_price, discount_pct: 0, iva_pct: ci.iva_pct, save_to_catalog: false };
+    } else {
+      items.push({ code: ci.code, description: ci.description, unit: ci.unit, qty: 1, unit_price: ci.unit_price, discount_pct: 0, iva_pct: ci.iva_pct, save_to_catalog: false });
+    }
+    sel.value = '';
     render();
-    list.lastElementChild?.querySelector('.it-desc')?.focus();
+  });
+
+  document.getElementById('add-item-btn')?.addEventListener('click', () => {
+    items.push({ code: '', description: '', unit: 'Unid', qty: 1, unit_price: 0, discount_pct: 0, iva_pct: 19, save_to_catalog: false });
+    render();
+    list.lastElementChild?.querySelector('.it-code')?.focus();
   });
 
   ['disc-type', 'disc-val', 'use-aiu', 'aiu-a', 'aiu-i', 'aiu-u', 'withholding-val'].forEach(id => {

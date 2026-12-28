@@ -259,6 +259,11 @@
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_doc %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">folder_open</span>
               <span class="sidebar-label font-label text-label-lg truncate">Documentos</span>
             </a>
+            {% set is_cot = request.path.startswith('/documentos/cotiza') %}
+            <a href="{{ url_for('documents.quotations_list') }}" class="{{ nav_active if is_cot else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cot %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">request_quote</span>
+              <span class="sidebar-label font-label text-label-lg truncate">Cotizaciones</span>
+            </a>
             {% set is_cert = request.path == '/documentos/certificado-laboral' %}
             <a href="{{ url_for('documents.labor_certificate') }}" class="{{ nav_active if is_cert else nav_idle }}">
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_cert %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">description</span>

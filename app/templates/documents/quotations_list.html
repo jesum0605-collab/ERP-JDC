@@ -1,0 +1,326 @@
+{% extends 'base.html' %}
+{% block title %}Cotizaciones y Catálogo Comercial · SIG{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">GESTIÓN COMERCIAL · JDC-COM-COT</span>
+    <h1 class="font-headline text-headline-lg text-on-surface">Cotizaciones y catálogo de ítems</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Gestiona tus propuestas comerciales, reutiliza servicios/insumos con su código y convierte cotizaciones aprobadas en proyectos en 1 clic.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2 shrink-0">
+    <a href="{{ url_for('documents.index') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle transition-colors font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">folder_open</span>
+      <span>Documentos</span>
+    </a>
+    <a href="{{ url_for('documents.quotation') }}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover transition-colors shadow-xs font-label text-label-lg">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+      <span>Nueva cotización</span>
+    </a>
+  </div>
+</section>
+
+<!-- KPIs comerciales -->
+<section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-on-surface-subtle-text">Total cotizado</span>
+    <span class="font-kpi text-kpi-value text-on-surface font-mono">${{ "{:,.0f}".format(stats.total_amount)|replace(",", ".") }}</span>
+    <span class="font-body text-body-sm text-on-surface-muted">{{ stats.count }} cotización(es) registrada(s)</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-success">Aprobadas</span>
+    <span class="font-kpi text-kpi-value text-primary font-mono">${{ "{:,.0f}".format(stats.approved_amount)|replace(",", ".") }}</span>
+    <span class="font-body text-body-sm text-on-surface-muted">{{ stats.approved_count }} cerrada(s)</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-warning">En espera / borrador</span>
+    <span class="font-kpi text-kpi-value text-on-surface font-mono">{{ stats.pending_count }}</span>
+    <span class="font-body text-body-sm text-on-surface-muted">Vigentes por seguimiento</span>
+  </div>
+  <div class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-info">Catálogo con código</span>
+    <span class="font-kpi text-kpi-value text-on-surface font-mono">{{ catalog|length }}</span>
+    <span class="font-body text-body-sm text-on-surface-muted">Ítems listos para insertar</span>
+  </div>
+</section>
+
+<!-- Pestañas: Cotizaciones vs Catálogo de ítems con código -->
+<div class="flex items-center gap-2 border-b border-outline-subtle">
+  <a href="{{ url_for('documents.quotations_list') }}" class="px-4 py-2.5 border-b-2 font-label text-label-lg transition-colors {{ 'border-primary text-primary' if active_tab != 'catalogo' else 'border-transparent text-on-surface-muted hover:text-on-surface' }}">
+    Historial de cotizaciones ({{ stats.count }})
+  </a>
+  <a href="{{ url_for('documents.quotations_list', tab='catalogo') }}" class="px-4 py-2.5 border-b-2 font-label text-label-lg transition-colors {{ 'border-primary text-primary' if active_tab == 'catalogo' else 'border-transparent text-on-surface-muted hover:text-on-surface' }}">
+    Catálogo de ítems y códigos ({{ catalog|length }})
+  </a>
+</div>
+
+{% if active_tab != 'catalogo' %}
+<!-- TAB 1: LISTADO DE COTIZACIONES -->
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-1.5">
+      {% for key, lbl in [('', 'Todas'), ('draft', 'Borrador'), ('sent', 'Enviadas'), ('approved', 'Aprobadas'), ('rejected', 'Rechazadas'), ('expired', 'Vencidas')] %}
+      <a href="{{ url_for('documents.quotations_list', estado=key) if key else url_for('documents.quotations_list') }}"
+         class="px-3 py-1 rounded-full font-label text-label-sm transition-colors {{ 'bg-primary text-on-primary' if status_filter == key else 'bg-surface-subtle text-on-surface-muted hover:text-on-surface' }}">
+        {{ lbl }}
+      </a>
+      {% endfor %}
+    </div>
+    <label class="relative">
+      <span class="material-symbols-outlined text-[16px] text-on-surface-subtle-text absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+      <input id="cot-search" type="search" placeholder="Buscar código, cliente o asunto..." class="w-64 rounded border border-outline-subtle bg-surface pl-8 pr-3 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+    </label>
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr class="font-label text-label-md text-on-surface-muted">
+          <th class="px-5 py-3">CÓDIGO</th>
+          <th class="px-4 py-3">CLIENTE Y ASUNTO</th>
+          <th class="px-4 py-3">VIGENCIA</th>
+          <th class="px-4 py-3 text-right">TOTAL (COP)</th>
+          <th class="px-4 py-3">ESTADO</th>
+          <th class="px-5 py-3 text-right">ACCIONES</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% set badge_map = {
+          'draft': 'bg-surface-subtle text-on-surface-muted',
+          'sent': 'bg-info-container text-on-info-container',
+          'approved': 'bg-success-container text-on-success-container',
+          'rejected': 'bg-error-container text-on-error-container',
+          'expired': 'bg-warning-container text-on-warning-container',
+        } %}
+        {% for q in quotations %}
+        <tr class="cot-row hover:bg-surface-subtle/60 transition-colors" data-search="{{ (q.doc_code ~ ' ' ~ q.client_name ~ ' ' ~ (q.title or '') ~ ' ' ~ (q.client_tax_id or ''))|lower }}">
+          <td class="px-5 py-3.5 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle font-mono text-mono-sm font-semibold text-on-surface">{{ q.doc_code }}</span>
+            <div class="font-body text-[11px] text-on-surface-subtle-text mt-0.5">{{ q.items_count }} ítem(s)</div>
+          </td>
+          <td class="px-4 py-3.5">
+            <div class="font-label text-label-lg text-on-surface">{{ q.client_name }}</div>
+            <div class="font-body text-body-sm text-on-surface-muted">{{ q.title }}</div>
+            {% if q.project_code %}
+            <a href="{{ url_for('projects.project_detail', project_id=q.project_id) }}" class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded bg-primary-container text-on-primary-container font-mono text-[11px] hover:underline">
+              <span class="material-symbols-outlined text-[13px]" aria-hidden="true">forest</span>
+              <span>Proyecto {{ q.project_code }}</span>
+            </a>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3.5 whitespace-nowrap font-mono text-mono-sm text-on-surface-muted">
+            <div>{{ q.issue_date }}</div>
+            <div class="text-[11px] text-on-surface-subtle-text">Vence: {{ q.valid_until }}</div>
+          </td>
+          <td class="px-4 py-3.5 whitespace-nowrap text-right font-mono text-label-lg font-semibold text-on-surface">
+            ${{ "{:,.0f}".format(q.total or 0)|replace(",", ".") }}
+          </td>
+          <td class="px-4 py-3.5 whitespace-nowrap">
+            <form method="post" action="{{ url_for('documents.quotation_status_update', quotation_id=q.id) }}" class="inline-flex items-center">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <select name="status" onchange="this.form.submit()" aria-label="Estado de {{ q.doc_code }}" class="rounded-full border-0 py-1 pl-2.5 pr-7 font-label text-label-sm cursor-pointer {{ badge_map.get(q.effective_status, 'bg-surface-subtle text-on-surface') }}">
+                {% for sk, sl in status_labels.items() %}
+                <option value="{{ sk }}" {% if q.effective_status == sk %}selected{% endif %}>{{ sl }}</option>
+                {% endfor %}
+              </select>
+            </form>
+          </td>
+          <td class="px-5 py-3.5 whitespace-nowrap text-right">
+            <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+              <a href="{{ url_for('documents.quotation_pdf', quotation_id=q.id) }}" target="_blank" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-primary/30 bg-primary-container text-on-primary-container hover:bg-emerald-tint font-label text-label-sm" title="Ver PDF">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">picture_as_pdf</span>
+                <span>PDF</span>
+              </a>
+              <a href="{{ url_for('documents.quotation_edit', quotation_id=q.id) }}" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-sm" title="Editar">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">edit</span>
+                <span>Editar</span>
+              </a>
+              <form method="post" action="{{ url_for('documents.quotation_duplicate', quotation_id=q.id) }}" class="inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:text-on-surface hover:bg-surface-subtle font-label text-label-sm" title="Duplicar cotización">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">content_copy</span>
+                  <span>Duplicar</span>
+                </button>
+              </form>
+              {% if q.effective_status == 'approved' and not q.project_id %}
+              <form method="post" action="{{ url_for('documents.quotation_to_project', quotation_id=q.id) }}" class="inline" onsubmit="return confirm('¿Crear proyecto y contrato automáticamente a partir de esta cotización?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-sm" title="Convertir en Proyecto y Contrato">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">rocket_launch</span>
+                  <span>Crear proyecto</span>
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="px-5 py-10 text-center font-body text-body-md text-on-surface-subtle-text">
+            Aún no hay cotizaciones registradas. Haz clic en <strong>Nueva cotización</strong> para crear la primera.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+document.getElementById('cot-search')?.addEventListener('input', function () {
+  const q = (this.value || '').trim().toLowerCase();
+  document.querySelectorAll('.cot-row').forEach(tr => {
+    tr.classList.toggle('hidden', Boolean(q && !(tr.dataset.search || '').includes(q)));
+  });
+});
+</script>
+
+{% else %}
+<!-- TAB 2: CATÁLOGO DE ÍTEMS CON SU CÓDIGO (CARGA MÚLTIPLE + EDICIÓN) -->
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5 flex flex-col gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-outline-subtle">
+    <div>
+      <h2 class="font-headline text-title-md text-on-surface">Crear o actualizar varios ítems con su código</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Agrega varias filas de una sola vez. Si dejas el código vacío, se asigna automáticamente (ej. <code class="font-mono bg-surface-subtle px-1 rounded">SRV-03</code>). Si usas un código existente, lo actualiza.</p>
+    </div>
+    <button type="button" id="add-cat-row" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-primary/40 bg-primary-container text-on-primary-container hover:bg-emerald-tint font-label text-label-md">
+      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+      <span>Otra fila</span>
+    </button>
+  </div>
+
+  <form method="post" action="{{ url_for('documents.quotation_catalog_save') }}" class="flex flex-col gap-3">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div id="cat-batch-rows" class="flex flex-col gap-2.5">
+      <div class="cat-batch-row grid grid-cols-1 md:grid-cols-12 gap-2.5 p-3 rounded border border-outline-subtle bg-surface-canvas items-end">
+        <label class="md:col-span-2 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Código</span>
+          <input type="text" name="code" placeholder="Ej. MANT-03 (o auto)" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono uppercase focus:border-primary focus:outline-none">
+        </label>
+        <label class="md:col-span-4 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Descripción del servicio o producto *</span>
+          <input type="text" name="description" required placeholder="Ej. Fertilización foliar y control fitosanitario" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+        </label>
+        <label class="md:col-span-2 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Categoría</span>
+          <select name="category" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+            {% for ck, cl in catalog_categories %}
+            <option value="{{ ck }}">{{ cl }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="md:col-span-1 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Unidad</span>
+          <input type="text" name="unit" value="m²" list="units-datalist" class="w-full rounded border border-outline-subtle bg-surface px-2 py-1.5 text-body-sm focus:border-primary focus:outline-none">
+        </label>
+        <label class="md:col-span-2 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">Precio unit. (COP)</span>
+          <input type="number" name="unit_price" min="0" step="any" placeholder="0" class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm font-mono text-right focus:border-primary focus:outline-none">
+        </label>
+        <label class="md:col-span-1 flex flex-col gap-1">
+          <span class="font-label text-[11px] text-on-surface-muted">IVA</span>
+          <select name="iva_pct" class="w-full rounded border border-outline-subtle bg-surface px-1.5 py-1.5 text-body-sm font-mono focus:border-primary focus:outline-none">
+            <option value="19" selected>19%</option>
+            <option value="5">5%</option>
+            <option value="0">0%</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <datalist id="units-datalist">
+      <option value="m²"><option value="Unid"><option value="Global"><option value="Jornal"><option value="Mes"><option value="Hora"><option value="Bulto"><option value="m³"><option value="Viaje">
+    </datalist>
+    <div class="flex justify-end pt-1">
+      <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shadow-xs">
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">save</span>
+        <span>Guardar ítems en catálogo</span>
+      </button>
+    </div>
+  </form>
+</section>
+
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-3.5 border-b border-outline-subtle flex items-center justify-between gap-3">
+    <h2 class="font-headline text-title-md text-on-surface">Ítems activos en el catálogo</h2>
+    <span class="font-body text-body-sm text-on-surface-subtle-text">Haz clic en «Cargar arriba para editar» si quieres ajustar precio o descripción</span>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr class="font-label text-label-md text-on-surface-muted">
+          <th class="px-5 py-2.5">CÓDIGO</th>
+          <th class="px-4 py-2.5">DESCRIPCIÓN</th>
+          <th class="px-4 py-2.5">UNIDAD</th>
+          <th class="px-4 py-2.5 text-right">PRECIO BASE</th>
+          <th class="px-4 py-2.5 text-right">IVA</th>
+          <th class="px-5 py-2.5 text-right">ACCIONES</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for it in catalog %}
+        <tr class="hover:bg-surface-subtle/60 transition-colors">
+          <td class="px-5 py-3 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded bg-primary-container text-on-primary-container font-mono text-mono-sm font-semibold">{{ it.code }}</span>
+          </td>
+          <td class="px-4 py-3 font-body text-body-sm text-on-surface">{{ it.description }}</td>
+          <td class="px-4 py-3 font-mono text-mono-sm text-on-surface-muted">{{ it.unit }}</td>
+          <td class="px-4 py-3 text-right font-mono text-body-sm font-semibold text-on-surface">${{ "{:,.0f}".format(it.unit_price or 0)|replace(",", ".") }}</td>
+          <td class="px-4 py-3 text-right font-mono text-mono-sm text-on-surface-muted">{{ "{:g}".format(it.iva_pct or 0) }}%</td>
+          <td class="px-5 py-3 text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1.5">
+              <button type="button"
+                      class="edit-cat-btn px-2.5 py-1 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-sm"
+                      data-code="{{ it.code }}"
+                      data-desc="{{ it.description }}"
+                      data-cat="{{ it.category }}"
+                      data-unit="{{ it.unit }}"
+                      data-price="{{ it.unit_price or 0 }}"
+                      data-iva="{{ '{:g}'.format(it.iva_pct or 0) }}">
+                Editar
+              </button>
+              <form method="post" action="{{ url_for('documents.quotation_catalog_delete', item_id=it.id) }}" onsubmit="return confirm('¿Retirar {{ it.code }} del catálogo?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="inline-flex items-center justify-center w-7 h-7 rounded border border-outline-subtle text-on-surface-muted hover:text-error hover:bg-error-container/30">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete</span>
+                </button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+(function () {
+  const container = document.getElementById('cat-batch-rows');
+  const firstRow = container?.querySelector('.cat-batch-row');
+  document.getElementById('add-cat-row')?.addEventListener('click', () => {
+    if (!container || !firstRow) return;
+    const clone = firstRow.cloneNode(true);
+    clone.querySelectorAll('input').forEach(inp => {
+      if (inp.name === 'unit') inp.value = 'Unid';
+      else inp.value = '';
+    });
+    container.appendChild(clone);
+    clone.querySelector('input[name="code"]')?.focus();
+  });
+
+  document.querySelectorAll('.edit-cat-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!firstRow) return;
+      firstRow.querySelector('input[name="code"]').value = btn.dataset.code || '';
+      firstRow.querySelector('input[name="description"]').value = btn.dataset.desc || '';
+      firstRow.querySelector('select[name="category"]').value = btn.dataset.cat || 'servicio';
+      firstRow.querySelector('input[name="unit"]').value = btn.dataset.unit || 'Unid';
+      firstRow.querySelector('input[name="unit_price"]').value = btn.dataset.price || 0;
+      firstRow.querySelector('select[name="iva_pct"]').value = btn.dataset.iva || '19';
+      firstRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      firstRow.querySelector('input[name="unit_price"]')?.focus();
+    });
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

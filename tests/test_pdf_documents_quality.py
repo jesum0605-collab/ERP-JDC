@@ -280,6 +280,88 @@ class PdfDocumentsQualityTestCase(unittest.TestCase):
         if sample_dir:
             (Path(sample_dir) / "sample_kpis_sig.pdf").write_bytes(kpi_pdf_res.data)
 
+    def test_quotation_catalog_workflow_and_project_conversion(self):
+        import json
+
+        # 1. Guardar varios ítems con su código (y uno con código autogenerado) en una sola petición
+        cat_res = self._post(
+            "/documentos/cotizaciones/catalogo",
+            {
+                "code": ["POD-10", "INS-99", ""],
+                "description": [
+                    "Poda especializada de palmeras",
+                    "Sustrato orgánico enriquecido",
+                    "Limpieza de senderos peatonales",
+                ],
+                "category": ["servicio", "insumo", "servicio"],
+                "unit": ["Unid", "Bulto", "m²"],
+                "unit_price": ["85000", "38000", "1500"],
+                "iva_pct": ["19", "5", "19"],
+            },
+        )
+        self.assertEqual(cat_res.status_code, 302)
+        cat_page = self.client.get("/documentos/cotizaciones?tab=catalogo")
+        self.assertEqual(cat_page.status_code, 200)
+        cat_html = cat_page.get_data(as_text=True)
+        self.assertIn("POD-10", cat_html)
+        self.assertIn("INS-99", cat_html)
+
+        # 2. Crear cotización con varios ítems, descuento por línea, IVA 5% + 19%, guardar cliente y guardar ítem nuevo en catálogo
+        items_payload = [
+            {"code": "POD-10", "description": "Poda especializada de palmeras", "unit": "Unid", "qty": 10, "unit_price": 85000, "discount_pct": 10, "iva_pct": 19, "save_to_catalog": False},
+            {"code": "INS-99", "description": "Sustrato orgánico enriquecido", "unit": "Bulto", "qty": 5, "unit_price": 38000, "discount_pct": 0, "iva_pct": 5, "save_to_catalog": False},
+            {"code": "FUM-01", "description": "Control fitosanitario preventivo", "unit": "Global", "qty": 1, "unit_price": 250000, "discount_pct": 0, "iva_pct": 19, "save_to_catalog": True},
+        ]
+        create_res = self._post(
+            "/documentos/cotizacion",
+            {
+                "title": "Mantenimiento integral zonas verdes Club Náutico",
+                "client_name": "Club Náutico Cartagena",
+                "client_tax_id": "800.555.999-1",
+                "client_address": "Bocagrande Cra 1 #10-20",
+                "save_client": "1",
+                "items_json": json.dumps(items_payload),
+                "submit_action": "pdf",
+            },
+        )
+        self.assertEqual(create_res.status_code, 200)
+        pdf_txt = self._extract_pdf_text(create_res.data)
+        create_res.close()
+        self.assertIn("Club Náutico Cartagena", pdf_txt)
+        self.assertIn("POD-10", pdf_txt)
+        self.assertIn("FUM-01", pdf_txt)
+        self.assertIn("IVA 5%", pdf_txt)
+        self.assertIn("IVA 19%", pdf_txt)
+        self.assertIn("SON:", pdf_txt)
+
+        # 3. Verificar listado, edición, duplicación, cambio de estado y conversión en Proyecto + Contrato
+        with self.app.app_context():
+            from app.db import fetch_one
+            q_row = fetch_one("SELECT * FROM quotations WHERE client_name='Club Náutico Cartagena' ORDER BY id DESC LIMIT 1")
+            self.assertIsNotNone(q_row)
+            qid = q_row["id"]
+            self.assertIsNotNone(fetch_one("SELECT id FROM quotation_catalog_items WHERE code='FUM-01'"))
+
+        self.assertEqual(self.client.get("/documentos/cotizaciones").status_code, 200)
+        self.assertEqual(self.client.get(f"/documentos/cotizaciones/{qid}/editar").status_code, 200)
+
+        dup_res = self._post(f"/documentos/cotizaciones/{qid}/duplicar", {})
+        self.assertEqual(dup_res.status_code, 302)
+
+        st_res = self._post(f"/documentos/cotizaciones/{qid}/estado", {"status": "approved"})
+        self.assertEqual(st_res.status_code, 302)
+
+        conv_res = self._post(f"/documentos/cotizaciones/{qid}/convertir-proyecto", {})
+        self.assertEqual(conv_res.status_code, 302)
+        self.assertIn("/proyectos/", conv_res.headers.get("Location", ""))
+
+        with self.app.app_context():
+            from app.db import fetch_one
+            q_after = fetch_one("SELECT project_id FROM quotations WHERE id=%s", (qid,))
+            self.assertIsNotNone(q_after["project_id"])
+            contract = fetch_one("SELECT * FROM project_contracts WHERE project_id=%s", (q_after["project_id"],))
+            self.assertIsNotNone(contract)
+
 
 if __name__ == "__main__":
     unittest.main()

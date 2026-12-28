@@ -438,14 +438,17 @@ BUILTIN_TEMPLATES = {
 
 
 def _next_doc_code(prefix: str) -> str:
-    """Genera consecutivo normalizado JDC-AREA-TIPO-YYYY-0001 sin colisiones."""
+    """Genera consecutivo normalizado JDC-AREA-TIPO-YYYY-0001 sin colisiones (incluyendo cotizaciones)."""
     year = date.today().year
     base_pattern = f"{prefix}-{year}-%"
     row = fetch_one("SELECT COUNT(*) AS total FROM generated_documents WHERE doc_code LIKE %s", (base_pattern,))
-    seq = int(row["total"] if row else 0) + 1
+    q_row = fetch_one("SELECT COUNT(*) AS total FROM quotations WHERE doc_code LIKE %s", (base_pattern,))
+    seq = int(row["total"] if row else 0) + int(q_row["total"] if q_row else 0) + 1
     while True:
         candidate = f"{prefix}-{year}-{seq:04d}"
-        if fetch_one("SELECT 1 FROM generated_documents WHERE doc_code = %s", (candidate,)) is None:
+        in_docs = fetch_one("SELECT 1 FROM generated_documents WHERE doc_code = %s", (candidate,))
+        in_quots = fetch_one("SELECT 1 FROM quotations WHERE doc_code = %s", (candidate,))
+        if in_docs is None and in_quots is None:
             return candidate
         seq += 1
 
@@ -2201,8 +2204,36 @@ def personnel_report():
     return render_template("documents/personnel_report_form.html", projects=projects, employees=emp_list, relation_types=RELATION_TYPES, today_iso=date.today().isoformat())
 
 
+QUOTATION_STATUS_LABELS = {
+    "draft": "Borrador",
+    "sent": "Enviada",
+    "approved": "Aprobada",
+    "rejected": "Rechazada",
+    "expired": "Vencida",
+}
+
+QUOTATION_CATALOG_CATEGORIES = [
+    ("servicio", "Servicio / Mano de obra"),
+    ("obra", "Obra / Paisajismo"),
+    ("insumo", "Insumo / Material"),
+    ("maquinaria", "Alquiler / Maquinaria"),
+]
+
+
+def _next_catalog_code(category: str = "servicio") -> str:
+    prefix_map = {"servicio": "SRV", "obra": "PAIS", "insumo": "INS", "maquinaria": "MAQ"}
+    pref = prefix_map.get(category, "ITEM")
+    rows = fetch_all("SELECT code FROM quotation_catalog_items WHERE code LIKE %s", (f"{pref}-%",))
+    max_n = 0
+    for r in rows:
+        m = re.search(r"-(\d+)$", r["code"] or "")
+        if m:
+            max_n = max(max_n, int(m.group(1)))
+    return f"{pref}-{max_n + 1:02d}"
+
+
 def _build_quotation_pdf(output_path, data: dict):
-    """Genera Cotización Comercial oficial (JDC-COM-COT-001) en PDF tamaño Carta con las 5 secciones estándar."""
+    """Genera Cotización Comercial oficial (JDC-COM-COT-001) en PDF tamaño Carta con códigos, IVA 5%/19% o AIU y total en letras."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_LEFT, TA_RIGHT
     from reportlab.lib.pagesizes import letter
@@ -2233,13 +2264,13 @@ def _build_quotation_pdf(output_path, data: dict):
     lbl_st = ParagraphStyle("CotLbl", fontName="Helvetica-Bold", fontSize=6.8, leading=8.5, textColor=muted)
     val_st = ParagraphStyle("CotVal", fontName="Helvetica", fontSize=8.0, leading=10.5, textColor=ink)
     val_b = ParagraphStyle("CotValB", fontName="Helvetica-Bold", fontSize=8.2, leading=10.5, textColor=ink)
-    th_st = ParagraphStyle("CotTh", fontName="Helvetica-Bold", fontSize=7.2, leading=9.0, textColor=colors.white)
+    th_st = ParagraphStyle("CotTh", fontName="Helvetica-Bold", fontSize=7.1, leading=9.0, textColor=colors.white)
     th_r = ParagraphStyle("CotThR", parent=th_st, alignment=TA_RIGHT)
-    td_st = ParagraphStyle("CotTd", fontName="Helvetica", fontSize=7.6, leading=10.2, textColor=ink)
+    td_st = ParagraphStyle("CotTd", fontName="Helvetica", fontSize=7.5, leading=10.0, textColor=ink)
+    td_mono = ParagraphStyle("CotTdM", fontName="Helvetica-Bold", fontSize=7.2, leading=9.8, textColor=brand)
     td_r = ParagraphStyle("CotTdR", parent=td_st, alignment=TA_RIGHT)
-    sec_st = ParagraphStyle("CotSec", fontName="Helvetica-Bold", fontSize=8.6, leading=11.0, textColor=brand)
+    sec_st = ParagraphStyle("CotSec", fontName="Helvetica-Bold", fontSize=8.4, leading=10.8, textColor=brand)
 
-    # Cintillo título
     c.setFillColorRGB(0.024, 0.373, 0.275)
     c.setFont("Helvetica-Bold", 13.0)
     c.drawString(margin_x, 622, "COTIZACIÓN COMERCIAL")
@@ -2247,7 +2278,6 @@ def _build_quotation_pdf(output_path, data: dict):
     c.setFont("Helvetica", 7.6)
     c.drawString(margin_x, 610, f"{COMPANY_NAME}  ·  {COMPANY_NIT}  ·  Cartagena de Indias")
 
-    # Recuadro de control a la derecha
     ctrl_tbl = Table(
         [
             [Paragraph("N.° COTIZACIÓN", lbl_st), Paragraph(html.escape(doc_code), val_b)],
@@ -2265,25 +2295,22 @@ def _build_quotation_pdf(output_path, data: dict):
         ("LEFTPADDING", (0, 0), (-1, -1), 5),
         ("RIGHTPADDING", (0, 0), (-1, -1), 5),
     ]))
-    _, ch = ctrl_tbl.wrap(190, 80)
+    ctrl_tbl.wrap(190, 80)
     ctrl_tbl.drawOn(c, width - margin_x - 190, 604)
 
-    # Datos del cliente
-    cli_tbl = Table(
+    cli_rows = [
         [
-            [
-                [Paragraph("CLIENTE / RAZÓN SOCIAL", lbl_st), Paragraph(html.escape(data["client_name"]), val_b)],
-                [Paragraph("NIT / CÉDULA", lbl_st), Paragraph(html.escape(data.get("client_tax_id") or "—"), val_st)],
-                [Paragraph("CONTACTO", lbl_st), Paragraph(html.escape(data.get("client_contact") or "—"), val_st)],
-            ],
-            [
-                [Paragraph("DIRECCIÓN DE EJECUCIÓN / ENTREGA", lbl_st), Paragraph(html.escape(data.get("client_address") or "—"), val_st)],
-                [Paragraph("TELÉFONO", lbl_st), Paragraph(html.escape(data.get("client_phone") or "—"), val_st)],
-                [Paragraph("CORREO", lbl_st), Paragraph(html.escape(data.get("client_email") or "—"), val_st)],
-            ],
+            [Paragraph("CLIENTE / RAZÓN SOCIAL", lbl_st), Paragraph(html.escape(data["client_name"]), val_b)],
+            [Paragraph("NIT / CÉDULA", lbl_st), Paragraph(html.escape(data.get("client_tax_id") or "—"), val_st)],
+            [Paragraph("CONTACTO", lbl_st), Paragraph(html.escape(data.get("client_contact") or "—"), val_st)],
         ],
-        colWidths=[text_width * 0.48, text_width * 0.24, text_width * 0.28],
-    )
+        [
+            [Paragraph("DIRECCIÓN DE EJECUCIÓN / ENTREGA", lbl_st), Paragraph(html.escape(data.get("client_address") or "—"), val_st)],
+            [Paragraph("TELÉFONO", lbl_st), Paragraph(html.escape(data.get("client_phone") or "—"), val_st)],
+            [Paragraph("CORREO", lbl_st), Paragraph(html.escape(data.get("client_email") or "—"), val_st)],
+        ],
+    ]
+    cli_tbl = Table(cli_rows, colWidths=[text_width * 0.48, text_width * 0.24, text_width * 0.28])
     cli_tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), bg_soft),
         ("BOX", (0, 0), (-1, -1), 0.6, border_c),
@@ -2293,10 +2320,29 @@ def _build_quotation_pdf(output_path, data: dict):
         ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
     ]))
-    _, clh = cli_tbl.wrap(text_width, 90)
+    _, clh = cli_tbl.wrap(text_width, 95)
     cursor_y = 594 - clh
     cli_tbl.drawOn(c, margin_x, cursor_y)
-    cursor_y -= 14
+    cursor_y -= 6
+
+    title_txt = (data.get("title") or "").strip()
+    if title_txt:
+        subj_tbl = Table(
+            [[Paragraph(f"<b>OBJETO / SERVICIO COTIZADO:</b> {html.escape(title_txt)}", td_st)]],
+            colWidths=[text_width],
+        )
+        subj_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ECFDF5")),
+            ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#A7F3D0")),
+            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        _, sjh = subj_tbl.wrap(text_width, 40)
+        cursor_y -= sjh
+        subj_tbl.drawOn(c, margin_x, cursor_y)
+    cursor_y -= 10
 
     def ensure_space(need_h: float, floor_y: float = 92.0):
         nonlocal cursor_y
@@ -2308,32 +2354,54 @@ def _build_quotation_pdf(output_path, data: dict):
             c.drawRightString(width - margin_x, 622, f"{doc_code}  ·  {data['client_name'][:40]}  ·  (cont.)")
             cursor_y = 602
 
-    # --- 2. ALCANCE Y TABLA DE ÍTEMS ---
-    header_row = [
-        Paragraph("Ítem", th_st),
-        Paragraph("Cód. / Ref.", th_st),
-        Paragraph("Descripción detallada", th_st),
-        Paragraph("Unid.", th_st),
-        Paragraph("Cant.", th_r),
-        Paragraph("V. Unitario", th_r),
-        Paragraph("IVA", th_r),
-        Paragraph("Subtotal", th_r),
-    ]
-    col_widths = [26, 48, 198, 36, 36, 62, 34, 68]  # sum = 508
+    # --- 2. ALCANCE Y TABLA DE ÍTEMS CON CÓDIGO ---
+    has_line_disc = any(float(it.get("discount_pct") or 0) > 0 for it in items)
+    if has_line_disc:
+        header_row = [
+            Paragraph("Ítem", th_st),
+            Paragraph("Código", th_st),
+            Paragraph("Descripción detallada", th_st),
+            Paragraph("Unid.", th_st),
+            Paragraph("Cant.", th_r),
+            Paragraph("V. Unit.", th_r),
+            Paragraph("Dto.", th_r),
+            Paragraph("IVA", th_r),
+            Paragraph("Subtotal", th_r),
+        ]
+        col_widths = [24, 50, 174, 34, 34, 58, 32, 32, 70]  # sum = 508
+    else:
+        header_row = [
+            Paragraph("Ítem", th_st),
+            Paragraph("Código", th_st),
+            Paragraph("Descripción detallada", th_st),
+            Paragraph("Unid.", th_st),
+            Paragraph("Cant.", th_r),
+            Paragraph("V. Unitario", th_r),
+            Paragraph("IVA", th_r),
+            Paragraph("Subtotal", th_r),
+        ]
+        col_widths = [24, 54, 194, 36, 36, 62, 32, 70]  # sum = 508
 
     item_rows = [header_row]
     for i, it in enumerate(items, 1):
-        sub = float(it["qty"]) * float(it["unit_price"])
-        item_rows.append([
+        dpct = float(it.get("discount_pct") or 0)
+        sub = float(it["qty"]) * float(it["unit_price"]) * (1.0 - min(100.0, max(0.0, dpct)) / 100.0)
+        code_txt = (it.get("code") or f"ITEM-{i:02d}").strip()
+        row_cells = [
             Paragraph(f"{i:02d}", td_st),
-            Paragraph(html.escape(it.get("code") or "—"), td_st),
+            Paragraph(html.escape(code_txt), td_mono),
             Paragraph(html.escape(it["description"]), td_st),
             Paragraph(html.escape(it.get("unit") or "Unid"), td_st),
             Paragraph(f"{float(it['qty']):g}", td_r),
             Paragraph(_cop(it["unit_price"]), td_r),
+        ]
+        if has_line_disc:
+            row_cells.append(Paragraph(f"{dpct:g}%" if dpct > 0 else "—", td_r))
+        row_cells.extend([
             Paragraph(f"{float(it['iva_pct']):g}%" if not data["use_aiu"] else "AIU", td_r),
             Paragraph(_cop(sub), td_r),
         ])
+        item_rows.append(row_cells)
 
     tbl = Table(item_rows, colWidths=col_widths, repeatRows=1)
     tbl_style = [
@@ -2350,7 +2418,6 @@ def _build_quotation_pdf(output_path, data: dict):
         tbl_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), bg_soft))
     tbl.setStyle(TableStyle(tbl_style))
 
-    # Draw table cleanly with automatic multi-page split
     avail_h = cursor_y - 96
     parts = tbl.split(text_width, avail_h)
     for pi, part in enumerate(parts):
@@ -2364,7 +2431,16 @@ def _build_quotation_pdf(output_path, data: dict):
         _, ph = part.wrap(text_width, 520)
         cursor_y -= ph
         part.drawOn(c, margin_x, cursor_y)
-    cursor_y -= 10
+    cursor_y -= 8
+
+    # Valor total en letras
+    words_cop = _salary_words_cop(round(float(data["total"] or 0)))
+    words_p = Paragraph(f"<b>SON:</b> {html.escape(words_cop)}", ParagraphStyle("CotWords", parent=td_st, fontSize=7.3, textColor=muted))
+    _, wh = words_p.wrap(text_width, 28)
+    ensure_space(wh + 6)
+    cursor_y -= wh
+    words_p.drawOn(c, margin_x, cursor_y)
+    cursor_y -= 8
 
     # --- 3. RESUMEN FINANCIERO (DERECHA) + NOTA DE ALCANCE (IZQUIERDA) ---
     fin_rows = [
@@ -2379,7 +2455,17 @@ def _build_quotation_pdf(output_path, data: dict):
         fin_rows.append([Paragraph(f"Utilidad ({data['aiu_u']:g}%)", td_st), Paragraph(_cop(data["v_u"]), td_r)])
         fin_rows.append([Paragraph("IVA 19% s/Utilidad", td_st), Paragraph(_cop(data["iva_total"]), td_r)])
     else:
-        fin_rows.append([Paragraph("IVA", td_st), Paragraph(_cop(data["iva_total"]), td_r)])
+        iva_5 = float(data.get("iva_5") or 0)
+        iva_19 = float(data.get("iva_19") or 0)
+        if iva_5 > 0 and iva_19 > 0:
+            fin_rows.append([Paragraph("IVA 5%", td_st), Paragraph(_cop(iva_5), td_r)])
+            fin_rows.append([Paragraph("IVA 19%", td_st), Paragraph(_cop(iva_19), td_r)])
+        elif iva_5 > 0:
+            fin_rows.append([Paragraph("IVA 5%", td_st), Paragraph(_cop(iva_5), td_r)])
+        elif iva_19 > 0:
+            fin_rows.append([Paragraph("IVA 19%", td_st), Paragraph(_cop(iva_19), td_r)])
+        else:
+            fin_rows.append([Paragraph("IVA", td_st), Paragraph(_cop(data["iva_total"]), td_r)])
     if data["withholding"] > 0:
         fin_rows.append([Paragraph("Retenciones est.", td_st), Paragraph("-" + _cop(data["withholding"]), td_r)])
     tot_lbl = ParagraphStyle("TotLbl", fontName="Helvetica-Bold", fontSize=8.8, leading=11, textColor=colors.white)
@@ -2423,7 +2509,7 @@ def _build_quotation_pdf(output_path, data: dict):
     ensure_space(block_h + 12)
     scope_box.drawOn(c, margin_x, cursor_y - sh)
     fin_tbl.drawOn(c, width - margin_x - 204, cursor_y - fh)
-    cursor_y -= block_h + 14
+    cursor_y -= block_h + 12
 
     # --- 4. CONDICIONES COMERCIALES Y LEGALES ---
     cond_lines = []
@@ -2452,7 +2538,7 @@ def _build_quotation_pdf(output_path, data: dict):
         ensure_space(cdh + 10)
         cursor_y -= cdh
         cond_tbl.drawOn(c, margin_x, cursor_y)
-        cursor_y -= 12
+        cursor_y -= 10
 
     # --- 5. CIERRE Y APROBACIÓN (FIRMAS + VALIDEZ) ---
     ensure_space(132, 86.0)
@@ -2481,44 +2567,154 @@ def _build_quotation_pdf(output_path, data: dict):
     c.save()
 
 
-@bp.route("/cotizacion", methods=("GET", "POST"))
-@login_required
-@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
-def quotation():
+def _quotation_form_context():
     clients = fetch_all("SELECT id, name, tax_id, contact_name, contact_phone, contact_email, address FROM clients WHERE status='active' ORDER BY name")
+    catalog_items = fetch_all("SELECT * FROM quotation_catalog_items WHERE is_active=1 ORDER BY code, description")
+    materials = fetch_all("SELECT id, sku, name, unit, unit_cost FROM materials WHERE status='active' AND deleted_at IS NULL ORDER BY sku, name")
+    combined_catalog = [
+        {
+            "source": "catalog",
+            "code": r["code"],
+            "description": r["description"],
+            "category": r["category"],
+            "unit": r["unit"],
+            "unit_price": float(r["unit_price"] or 0),
+            "iva_pct": float(r["iva_pct"] or 19),
+        }
+        for r in catalog_items
+    ]
+    existing_codes = {r["code"].upper() for r in catalog_items if r["code"]}
+    for m in materials:
+        sku = (m["sku"] or "").strip()
+        if sku and sku.upper() not in existing_codes:
+            combined_catalog.append({
+                "source": "inventory",
+                "code": sku,
+                "description": m["name"],
+                "category": "insumo",
+                "unit": m["unit"] or "Unid",
+                "unit_price": float(m["unit_cost"] or 0),
+                "iva_pct": 19.0,
+            })
+    return clients, combined_catalog
+
+
+def _quotation_payload_from_db(q_row, item_rows) -> dict:
+    subtotal = float(q_row["subtotal"] or 0)
+    discount = float(q_row["discount_amount"] or 0)
+    base = max(0.0, subtotal - discount)
+    use_aiu = bool(q_row["use_aiu"])
+    aiu_a = float(q_row["aiu_a"] or 0)
+    aiu_i = float(q_row["aiu_i"] or 0)
+    aiu_u = float(q_row["aiu_u"] or 0)
+    return {
+        "doc_code": q_row["doc_code"],
+        "title": q_row["title"] or "",
+        "issue_date": q_row["issue_date"],
+        "valid_until": q_row["valid_until"],
+        "client_name": q_row["client_name"],
+        "client_tax_id": q_row["client_tax_id"] or "",
+        "client_contact": q_row["client_contact"] or "",
+        "client_phone": q_row["client_phone"] or "",
+        "client_email": q_row["client_email"] or "",
+        "client_address": q_row["client_address"] or "",
+        "items": [
+            {
+                "code": it["code"] or "",
+                "description": it["description"],
+                "unit": it["unit"] or "Unid",
+                "qty": float(it["qty"] or 0),
+                "unit_price": float(it["unit_price"] or 0),
+                "discount_pct": float(it["discount_pct"] or 0),
+                "iva_pct": float(it["iva_pct"] or 0),
+            }
+            for it in item_rows
+        ],
+        "scope_includes": q_row["scope_includes"] or "",
+        "scope_excludes": q_row["scope_excludes"] or "",
+        "subtotal": subtotal,
+        "discount_type": q_row["discount_type"] or "amount",
+        "discount_value": float(q_row["discount_value"] or 0),
+        "discount": discount,
+        "use_aiu": use_aiu,
+        "aiu_a": aiu_a,
+        "aiu_i": aiu_i,
+        "aiu_u": aiu_u,
+        "v_a": base * aiu_a / 100.0 if use_aiu else 0.0,
+        "v_i": base * aiu_i / 100.0 if use_aiu else 0.0,
+        "v_u": base * aiu_u / 100.0 if use_aiu else 0.0,
+        "iva_5": float(q_row["iva_5"] or 0),
+        "iva_19": float(q_row["iva_19"] or 0),
+        "iva_total": float(q_row["iva_total"] or 0),
+        "withholding": float(q_row["withholding"] or 0),
+        "total": float(q_row["total"] or 0),
+        "payment_terms": q_row["payment_terms"] or "",
+        "delivery_time": q_row["delivery_time"] or "",
+        "warranty": q_row["warranty"] or "",
+        "bank_info": q_row["bank_info"] or "",
+        "advisor_name": q_row["advisor_name"] or "",
+        "advisor_role": q_row["advisor_role"] or "",
+        "advisor_contact": q_row["advisor_contact"] or "",
+    }
+
+
+def _handle_quotation_form(existing=None):
+    clients, combined_catalog = _quotation_form_context()
     today = date.today()
     default_valid = (today + timedelta(days=15)).isoformat()
+    existing_items = []
+    if existing is not None:
+        existing_items = [
+            {
+                "code": r["code"] or "",
+                "description": r["description"],
+                "unit": r["unit"] or "Unid",
+                "qty": float(r["qty"] or 1),
+                "unit_price": float(r["unit_price"] or 0),
+                "discount_pct": float(r["discount_pct"] or 0),
+                "iva_pct": float(r["iva_pct"] or 19),
+                "save_to_catalog": False,
+            }
+            for r in fetch_all("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY position, id", (existing["id"],))
+        ]
+
     if request.method == "POST":
         client_name = (request.form.get("client_name") or "").strip()
         client_address = (request.form.get("client_address") or "").strip()
+        title = (request.form.get("title") or "").strip() or f"Propuesta comercial · {client_name}"
         if not client_name:
             flash("Indica el nombre o razón social del cliente.", "danger")
-            return render_template("documents/quotation_form.html", clients=clients, current_date=today.isoformat(), default_valid_until=default_valid)
+            return render_template("documents/quotation_form.html", quotation=existing, existing_items=existing_items, clients=clients, catalog_items=combined_catalog, current_date=today.isoformat(), default_valid_until=default_valid)
         try:
             raw_items = json.loads(request.form.get("items_json") or "[]")
         except json.JSONDecodeError:
             raw_items = []
         items = []
-        for it in (raw_items if isinstance(raw_items, list) else []):
+        for idx_i, it in enumerate((raw_items if isinstance(raw_items, list) else []), 1):
             desc = str(it.get("description") or "").strip()
             if not desc:
                 continue
             qty = max(0.0, float(it.get("qty") or 0))
             price = max(0.0, float(it.get("unit_price") or 0))
+            dpct = max(0.0, min(100.0, float(it.get("discount_pct") or 0)))
             iva_pct = max(0.0, min(100.0, float(it.get("iva_pct") or 0)))
+            code = str(it.get("code") or "").strip().upper()[:24]
             items.append({
-                "code": str(it.get("code") or "").strip()[:24],
+                "code": code,
                 "description": desc,
-                "unit": str(it.get("unit") or "Unid").strip()[:16],
+                "unit": str(it.get("unit") or "Unid").strip()[:16] or "Unid",
                 "qty": qty,
                 "unit_price": price,
+                "discount_pct": dpct,
                 "iva_pct": iva_pct,
+                "line_subtotal": qty * price * (1.0 - dpct / 100.0),
+                "save_to_catalog": bool(it.get("save_to_catalog")),
             })
         if not items:
             flash("Agrega al menos un ítem con descripción válida.", "danger")
-            return render_template("documents/quotation_form.html", clients=clients, current_date=today.isoformat(), default_valid_until=default_valid)
+            return render_template("documents/quotation_form.html", quotation=existing, existing_items=existing_items, clients=clients, catalog_items=combined_catalog, current_date=today.isoformat(), default_valid_until=default_valid)
 
-        subtotal = sum(it["qty"] * it["unit_price"] for it in items)
+        subtotal = sum(it["line_subtotal"] for it in items)
         disc_type = "percent" if request.form.get("discount_type") == "percent" else "amount"
         disc_val = max(0.0, float(request.form.get("discount_value") or 0))
         discount = subtotal * min(100.0, disc_val) / 100.0 if disc_type == "percent" else disc_val
@@ -2527,58 +2723,448 @@ def quotation():
         aiu_a = max(0.0, float(request.form.get("aiu_a") or 0))
         aiu_i = max(0.0, float(request.form.get("aiu_i") or 0))
         aiu_u = max(0.0, float(request.form.get("aiu_u") or 0))
+        iva_5 = iva_19 = 0.0
         if use_aiu:
             v_a = base * aiu_a / 100.0
             v_i = base * aiu_i / 100.0
             v_u = base * aiu_u / 100.0
             iva_total = v_u * 0.19
+            iva_19 = iva_total
             total = base + v_a + v_i + v_u + iva_total
         else:
             v_a = v_i = v_u = 0.0
             ratio = (base / subtotal) if subtotal > 0 else 0.0
-            iva_total = sum(it["qty"] * it["unit_price"] * ratio * it["iva_pct"] / 100.0 for it in items)
+            for it in items:
+                tax = it["line_subtotal"] * ratio * it["iva_pct"] / 100.0
+                if abs(it["iva_pct"] - 5.0) < 0.01:
+                    iva_5 += tax
+                elif abs(it["iva_pct"] - 19.0) < 0.01:
+                    iva_19 += tax
+            iva_total = sum(it["line_subtotal"] * ratio * it["iva_pct"] / 100.0 for it in items)
             total = base + iva_total
         withholding = max(0.0, float(request.form.get("withholding") or 0))
         total = max(0.0, total - withholding)
 
-        doc_code = _next_doc_code("JDC-COM-COT")
+        issue_date = (request.form.get("issue_date") or today.isoformat()).strip()
+        valid_until = (request.form.get("valid_until") or default_valid).strip()
+        client_id_raw = (request.form.get("client_id") or "").strip()
+        client_id = int(client_id_raw) if client_id_raw.isdigit() else None
+        client_tax_id = (request.form.get("client_tax_id") or "").strip()
+        client_contact = (request.form.get("client_contact") or "").strip()
+        client_phone = (request.form.get("client_phone") or "").strip()
+        client_email = (request.form.get("client_email") or "").strip()
+        status_val = (request.form.get("status") or (existing["status"] if existing else "draft")).strip()
+        if status_val not in QUOTATION_STATUS_LABELS:
+            status_val = "draft"
+
+        doc_code = existing["doc_code"] if existing else _next_doc_code("JDC-COM-COT")
         safe_client = secure_filename(client_name) or "cliente"
         filename = f"{doc_code}_{safe_client}.pdf"
-        stored = f"{doc_code}_{uuid.uuid4().hex[:8]}_{filename}"
+        stored = (existing["pdf_stored_name"] if (existing and existing["pdf_stored_name"]) else f"{doc_code}_{uuid.uuid4().hex[:8]}_{filename}")
         output_path = _folder() / stored
-        payload = {
-            "doc_code": doc_code,
-            "issue_date": (request.form.get("issue_date") or today.isoformat()).strip(),
-            "valid_until": (request.form.get("valid_until") or default_valid).strip(),
-            "client_name": client_name,
-            "client_tax_id": (request.form.get("client_tax_id") or "").strip(),
-            "client_contact": (request.form.get("client_contact") or "").strip(),
-            "client_phone": (request.form.get("client_phone") or "").strip(),
-            "client_email": (request.form.get("client_email") or "").strip(),
-            "client_address": client_address,
-            "items": items,
-            "scope_includes": (request.form.get("scope_includes") or "").strip(),
-            "scope_excludes": (request.form.get("scope_excludes") or "").strip(),
-            "subtotal": subtotal,
-            "discount_type": disc_type,
-            "discount_value": disc_val,
-            "discount": discount,
-            "use_aiu": use_aiu,
-            "aiu_a": aiu_a, "aiu_i": aiu_i, "aiu_u": aiu_u,
-            "v_a": v_a, "v_i": v_i, "v_u": v_u,
-            "iva_total": iva_total,
-            "withholding": withholding,
-            "total": total,
-            "payment_terms": (request.form.get("payment_terms") or "").strip(),
-            "delivery_time": (request.form.get("delivery_time") or "").strip(),
-            "warranty": (request.form.get("warranty") or "").strip(),
-            "bank_info": (request.form.get("bank_info") or "").strip(),
-            "advisor_name": (request.form.get("advisor_name") or "").strip(),
-            "advisor_role": (request.form.get("advisor_role") or "").strip(),
-            "advisor_contact": (request.form.get("advisor_contact") or "").strip(),
-        }
-        _build_quotation_pdf(output_path, payload)
+
         with transaction():
-            audit_event("generate_quotation", "documents", "generated_documents", None, metadata={"doc_code": doc_code, "client": client_name, "total": round(total), "items": len(items)})
+            if not client_id and request.form.get("save_client") == "1":
+                created_cl = execute(
+                    """INSERT INTO clients (name, tax_id, contact_name, contact_phone, contact_email, address, status)
+                       VALUES (%s, %s, %s, %s, %s, %s, 'active') RETURNING id""",
+                    (client_name, client_tax_id or None, client_contact or None, client_phone or None, client_email or None, client_address or None),
+                )
+                client_id = created_cl.lastrowid
+
+            for idx_it, it in enumerate(items, 1):
+                if it["save_to_catalog"]:
+                    c_code = it["code"] or _next_catalog_code("servicio")
+                    it["code"] = c_code
+                    execute(
+                        """INSERT INTO quotation_catalog_items (code, description, category, unit, unit_price, iva_pct, is_active, updated_at)
+                           VALUES (%s, %s, 'servicio', %s, %s, %s, 1, CURRENT_TIMESTAMP)
+                           ON CONFLICT (code) DO UPDATE SET
+                               description = EXCLUDED.description,
+                               unit = EXCLUDED.unit,
+                               unit_price = EXCLUDED.unit_price,
+                               iva_pct = EXCLUDED.iva_pct,
+                               is_active = 1,
+                               updated_at = CURRENT_TIMESTAMP""",
+                        (c_code, it["description"], it["unit"], it["unit_price"], it["iva_pct"]),
+                    )
+                elif not it["code"]:
+                    it["code"] = f"ITEM-{idx_it:02d}"
+
+            common_vals = (
+                title, client_id, client_name, client_tax_id, client_contact, client_phone, client_email, client_address,
+                issue_date, valid_until, status_val,
+                subtotal, disc_type, disc_val, discount,
+                1 if use_aiu else 0, aiu_a, aiu_i, aiu_u,
+                iva_5, iva_19, iva_total, withholding, total,
+                (request.form.get("scope_includes") or "").strip(),
+                (request.form.get("scope_excludes") or "").strip(),
+                (request.form.get("payment_terms") or "").strip(),
+                (request.form.get("delivery_time") or "").strip(),
+                (request.form.get("warranty") or "").strip(),
+                (request.form.get("bank_info") or "").strip(),
+                (request.form.get("advisor_name") or "").strip(),
+                (request.form.get("advisor_role") or "").strip(),
+                (request.form.get("advisor_contact") or "").strip(),
+                stored,
+            )
+            if existing:
+                qid = existing["id"]
+                execute(
+                    """UPDATE quotations SET
+                        title=%s, client_id=%s, client_name=%s, client_tax_id=%s, client_contact=%s, client_phone=%s, client_email=%s, client_address=%s,
+                        issue_date=%s, valid_until=%s, status=%s,
+                        subtotal=%s, discount_type=%s, discount_value=%s, discount_amount=%s,
+                        use_aiu=%s, aiu_a=%s, aiu_i=%s, aiu_u=%s,
+                        iva_5=%s, iva_19=%s, iva_total=%s, withholding=%s, total=%s,
+                        scope_includes=%s, scope_excludes=%s, payment_terms=%s, delivery_time=%s, warranty=%s, bank_info=%s,
+                        advisor_name=%s, advisor_role=%s, advisor_contact=%s, pdf_stored_name=%s, updated_at=CURRENT_TIMESTAMP
+                       WHERE id=%s""",
+                    (*common_vals, qid),
+                )
+                execute("DELETE FROM quotation_items WHERE quotation_id=%s", (qid,))
+                action_name = "update_quotation"
+            else:
+                qid = execute(
+                    """INSERT INTO quotations (
+                        doc_code, title, client_id, client_name, client_tax_id, client_contact, client_phone, client_email, client_address,
+                        issue_date, valid_until, status,
+                        subtotal, discount_type, discount_value, discount_amount,
+                        use_aiu, aiu_a, aiu_i, aiu_u,
+                        iva_5, iva_19, iva_total, withholding, total,
+                        scope_includes, scope_excludes, payment_terms, delivery_time, warranty, bank_info,
+                        advisor_name, advisor_role, advisor_contact, pdf_stored_name, created_by
+                    ) VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s
+                    ) RETURNING id""",
+                    (doc_code, *common_vals, g.user["id"]),
+                ).lastrowid
+                action_name = "generate_quotation"
+
+            for pos, it in enumerate(items, 1):
+                execute(
+                    """INSERT INTO quotation_items
+                       (quotation_id, position, code, description, unit, qty, unit_price, discount_pct, iva_pct, line_subtotal)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (qid, pos, it["code"], it["description"], it["unit"], it["qty"], it["unit_price"], it["discount_pct"], it["iva_pct"], it["line_subtotal"]),
+                )
+            audit_event(action_name, "documents", "quotations", qid, metadata={"doc_code": doc_code, "client": client_name, "total": round(total), "items": len(items)})
+
+        q_saved = fetch_one("SELECT * FROM quotations WHERE id=%s", (qid,))
+        q_items = fetch_all("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY position, id", (qid,))
+        _build_quotation_pdf(output_path, _quotation_payload_from_db(q_saved, q_items))
+
+        if request.form.get("submit_action") == "save":
+            flash(f"Cotización {doc_code} guardada correctamente.", "success")
+            return redirect(url_for("documents.quotations_list"))
         return send_file(output_path, mimetype="application/pdf", as_attachment=False, download_name=filename)
-    return render_template("documents/quotation_form.html", clients=clients, current_date=today.isoformat(), default_valid_until=default_valid)
+
+    return render_template(
+        "documents/quotation_form.html",
+        quotation=existing,
+        existing_items=existing_items,
+        clients=clients,
+        catalog_items=combined_catalog,
+        current_date=today.isoformat(),
+        default_valid_until=default_valid,
+    )
+
+
+@bp.route("/cotizacion", methods=("GET", "POST"))
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation():
+    return _handle_quotation_form(existing=None)
+
+
+@bp.route("/cotizaciones/<int:quotation_id>/editar", methods=("GET", "POST"))
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation_edit(quotation_id):
+    existing = fetch_one("SELECT * FROM quotations WHERE id=%s AND deleted_at IS NULL", (quotation_id,))
+    if not existing:
+        return render_template("error.html", code=404, message="Cotización no encontrada."), 404
+    return _handle_quotation_form(existing=existing)
+
+
+@bp.get("/cotizaciones")
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotations_list():
+    today_iso = date.today().isoformat()
+    status_filter = (request.args.get("estado") or "").strip()
+    tab = "catalogo" if request.args.get("tab") == "catalogo" else "cotizaciones"
+    rows = fetch_all(
+        """
+        SELECT q.*, u.full_name AS created_by_name, p.code AS project_code,
+               (SELECT COUNT(*) FROM quotation_items qi WHERE qi.quotation_id = q.id) AS items_count
+        FROM quotations q
+        LEFT JOIN users u ON u.id = q.created_by
+        LEFT JOIN projects p ON p.id = q.project_id
+        WHERE q.deleted_at IS NULL
+        ORDER BY q.created_at DESC, q.id DESC
+        """
+    )
+    quotations = []
+    stats = {"count": len(rows), "total_amount": 0.0, "approved_amount": 0.0, "approved_count": 0, "pending_count": 0}
+    for r in rows:
+        item = dict(r)
+        eff_status = item["status"]
+        if eff_status in {"draft", "sent"} and item["valid_until"] and item["valid_until"] < today_iso:
+            eff_status = "expired"
+        item["effective_status"] = eff_status
+        stats["total_amount"] += float(item["total"] or 0)
+        if eff_status == "approved":
+            stats["approved_count"] += 1
+            stats["approved_amount"] += float(item["total"] or 0)
+        elif eff_status in {"draft", "sent"}:
+            stats["pending_count"] += 1
+        if not status_filter or eff_status == status_filter:
+            quotations.append(item)
+
+    catalog = fetch_all("SELECT * FROM quotation_catalog_items WHERE is_active=1 ORDER BY code, description")
+    return render_template(
+        "documents/quotations_list.html",
+        quotations=quotations,
+        catalog=catalog,
+        catalog_categories=QUOTATION_CATALOG_CATEGORIES,
+        status_labels=QUOTATION_STATUS_LABELS,
+        status_filter=status_filter,
+        stats=stats,
+        active_tab=tab,
+    )
+
+
+@bp.get("/cotizaciones/<int:quotation_id>/pdf")
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation_pdf(quotation_id):
+    q = fetch_one("SELECT * FROM quotations WHERE id=%s AND deleted_at IS NULL", (quotation_id,))
+    if not q:
+        return render_template("error.html", code=404, message="Cotización no encontrada."), 404
+    q_items = fetch_all("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY position, id", (quotation_id,))
+    safe_client = secure_filename(q["client_name"]) or "cliente"
+    filename = f"{q['doc_code']}_{safe_client}.pdf"
+    stored = q["pdf_stored_name"] or f"{q['doc_code']}_{uuid.uuid4().hex[:8]}_{filename}"
+    output_path = _folder() / stored
+    if not output_path.exists():
+        _build_quotation_pdf(output_path, _quotation_payload_from_db(q, q_items))
+        execute("UPDATE quotations SET pdf_stored_name=%s WHERE id=%s", (stored, quotation_id))
+    as_att = request.args.get("download") == "1"
+    return send_file(output_path, mimetype="application/pdf", as_attachment=as_att, download_name=filename)
+
+
+@bp.post("/cotizaciones/<int:quotation_id>/estado")
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation_status_update(quotation_id):
+    q = fetch_one("SELECT id, doc_code, status FROM quotations WHERE id=%s AND deleted_at IS NULL", (quotation_id,))
+    if not q:
+        flash("Cotización no encontrada.", "danger")
+        return redirect(url_for("documents.quotations_list"))
+    new_status = (request.form.get("status") or "").strip()
+    if new_status not in QUOTATION_STATUS_LABELS:
+        flash("Estado no válido.", "danger")
+        return redirect(url_for("documents.quotations_list"))
+    with transaction():
+        execute("UPDATE quotations SET status=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s", (new_status, quotation_id))
+        audit_event("change_status", "documents", "quotations", quotation_id, before={"status": q["status"]}, after={"status": new_status})
+    flash(f"Cotización {q['doc_code']} marcada como {QUOTATION_STATUS_LABELS[new_status]}.", "success")
+    return redirect(url_for("documents.quotations_list"))
+
+
+@bp.post("/cotizaciones/<int:quotation_id>/duplicar")
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation_duplicate(quotation_id):
+    q = fetch_one("SELECT * FROM quotations WHERE id=%s AND deleted_at IS NULL", (quotation_id,))
+    if not q:
+        flash("Cotización no encontrada.", "danger")
+        return redirect(url_for("documents.quotations_list"))
+    items = fetch_all("SELECT * FROM quotation_items WHERE quotation_id=%s ORDER BY position, id", (quotation_id,))
+    today = date.today()
+    valid_until = (today + timedelta(days=15)).isoformat()
+    new_code = _next_doc_code("JDC-COM-COT")
+    with transaction():
+        new_id = execute(
+            """INSERT INTO quotations (
+                doc_code, title, client_id, client_name, client_tax_id, client_contact, client_phone, client_email, client_address,
+                issue_date, valid_until, status,
+                subtotal, discount_type, discount_value, discount_amount,
+                use_aiu, aiu_a, aiu_i, aiu_u,
+                iva_5, iva_19, iva_total, withholding, total,
+                scope_includes, scope_excludes, payment_terms, delivery_time, warranty, bank_info,
+                advisor_name, advisor_role, advisor_contact, created_by
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, 'draft',
+                %s, %s, %s, %s,
+                %s, %s, %s, %s,
+                %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s
+            ) RETURNING id""",
+            (
+                new_code, f"{q['title']} (Copia)", q["client_id"], q["client_name"], q["client_tax_id"], q["client_contact"],
+                q["client_phone"], q["client_email"], q["client_address"], today.isoformat(), valid_until,
+                q["subtotal"], q["discount_type"], q["discount_value"], q["discount_amount"],
+                q["use_aiu"], q["aiu_a"], q["aiu_i"], q["aiu_u"],
+                q["iva_5"], q["iva_19"], q["iva_total"], q["withholding"], q["total"],
+                q["scope_includes"], q["scope_excludes"], q["payment_terms"], q["delivery_time"], q["warranty"], q["bank_info"],
+                q["advisor_name"], q["advisor_role"], q["advisor_contact"], g.user["id"],
+            ),
+        ).lastrowid
+        for it in items:
+            execute(
+                """INSERT INTO quotation_items (quotation_id, position, code, description, unit, qty, unit_price, discount_pct, iva_pct, line_subtotal)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (new_id, it["position"], it["code"], it["description"], it["unit"], it["qty"], it["unit_price"], it["discount_pct"], it["iva_pct"], it["line_subtotal"]),
+            )
+        audit_event("duplicate_quotation", "documents", "quotations", new_id, metadata={"source_id": quotation_id, "doc_code": new_code})
+    flash(f"Se creó la copia {new_code}. Puedes ajustarla y generar su PDF.", "success")
+    return redirect(url_for("documents.quotation_edit", quotation_id=new_id))
+
+
+@bp.post("/cotizaciones/<int:quotation_id>/convertir-proyecto")
+@login_required
+@access_required(roles=("admin", "gerencia", "coordinador_operativo", "asistente_administrativa"))
+def quotation_to_project(quotation_id):
+    q = fetch_one("SELECT * FROM quotations WHERE id=%s AND deleted_at IS NULL", (quotation_id,))
+    if not q:
+        flash("Cotización no encontrada.", "danger")
+        return redirect(url_for("documents.quotations_list"))
+    if q["project_id"]:
+        return redirect(url_for("projects.project_detail", project_id=q["project_id"]))
+
+    year = date.today().year
+    existing_prjs = fetch_all("SELECT code FROM projects WHERE code LIKE %s", (f"JDC-PRY-{year}-%",))
+    max_seq = 0
+    for pr in existing_prjs:
+        m = re.search(r"-(\d+)$", pr["code"] or "")
+        if m:
+            max_seq = max(max_seq, int(m.group(1)))
+    prj_code = f"JDC-PRY-{year}-{max_seq + 1:03d}"
+
+    with transaction():
+        client_id = q["client_id"]
+        if not client_id:
+            found_cl = fetch_one("SELECT id FROM clients WHERE LOWER(name)=LOWER(%s) LIMIT 1", (q["client_name"],))
+            if found_cl:
+                client_id = found_cl["id"]
+            else:
+                client_id = execute(
+                    """INSERT INTO clients (name, tax_id, contact_name, contact_phone, contact_email, address, status)
+                       VALUES (%s, %s, %s, %s, %s, %s, 'active') RETURNING id""",
+                    (q["client_name"], q["client_tax_id"] or None, q["client_contact"] or None, q["client_phone"] or None, q["client_email"] or None, q["client_address"] or None),
+                ).lastrowid
+
+        prj_id = execute(
+            """INSERT INTO projects (client_id, code, name, client_name, client_contact, description, location, start_date, budget, status, progress_mode)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'planning', 'quantity') RETURNING id""",
+            (
+                client_id, prj_code, q["title"] or f"Obra {q['client_name']}", q["client_name"], q["client_contact"] or None,
+                f"Generado desde cotización aprobada {q['doc_code']}.", q["client_address"] or "Cartagena",
+                date.today().isoformat(), float(q["total"] or 0),
+            ),
+        ).lastrowid
+        execute(
+            """INSERT INTO project_contracts (project_id, contract_number, name, contract_type, progress_mode, start_date, contract_value, status, notes)
+               VALUES (%s, %s, %s, 'main', 'quantity', %s, %s, 'active', %s)""",
+            (prj_id, q["doc_code"], q["title"] or "Contrato principal", date.today().isoformat(), float(q["total"] or 0), f"Origen: Cotización {q['doc_code']}"),
+        )
+        execute("UPDATE quotations SET status='approved', client_id=%s, project_id=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s", (client_id, prj_id, quotation_id))
+
+        # Si existe el PDF de la cotización, copiarlo al expediente documental del proyecto
+        if q["pdf_stored_name"] and (_folder() / q["pdf_stored_name"]).exists():
+            import shutil
+            src_pdf = _folder() / q["pdf_stored_name"]
+            pdoc_folder = Path(current_app.instance_path) / "project_documents"
+            pdoc_folder.mkdir(parents=True, exist_ok=True)
+            dst_stored = f"prj_{prj_id}_{uuid.uuid4().hex[:10]}.pdf"
+            shutil.copy2(src_pdf, pdoc_folder / dst_stored)
+            execute(
+                """INSERT INTO project_documents (project_id, category, title, reference_code, doc_date, original_name, stored_name, mime_type, file_size, uploaded_by)
+                   VALUES (%s, 'contrato', %s, %s, %s, %s, %s, 'application/pdf', %s, %s)""",
+                (prj_id, f"Cotización aprobada {q['doc_code']}", q["doc_code"], q["issue_date"], f"{q['doc_code']}.pdf", dst_stored, src_pdf.stat().st_size, g.user["id"]),
+            )
+
+        audit_event("convert_quotation_to_project", "projects", "projects", prj_id, metadata={"quotation_id": quotation_id, "doc_code": q["doc_code"], "project_code": prj_code})
+
+    flash(f"Proyecto {prj_code} creado automáticamente desde la cotización {q['doc_code']}.", "success")
+    return redirect(url_for("projects.project_detail", project_id=prj_id))
+
+
+@bp.post("/cotizaciones/catalogo")
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation_catalog_save():
+    """Permite crear uno o varios ítems con su código en una sola acción."""
+    codes = request.form.getlist("code")
+    descriptions = request.form.getlist("description")
+    categories = request.form.getlist("category")
+    units = request.form.getlist("unit")
+    prices = request.form.getlist("unit_price")
+    ivas = request.form.getlist("iva_pct")
+
+    saved = 0
+    valid_cats = dict(QUOTATION_CATALOG_CATEGORIES)
+    with transaction():
+        for i, raw_desc in enumerate(descriptions):
+            desc = (raw_desc or "").strip()
+            if not desc:
+                continue
+            cat = (categories[i] if i < len(categories) else "servicio").strip()
+            if cat not in valid_cats:
+                cat = "servicio"
+            raw_code = (codes[i] if i < len(codes) else "").strip().upper()[:24]
+            code = raw_code or _next_catalog_code(cat)
+            unit = ((units[i] if i < len(units) else "Unid") or "Unid").strip()[:16]
+            try:
+                price = max(0.0, float(prices[i] if i < len(prices) and prices[i] != "" else 0))
+            except ValueError:
+                price = 0.0
+            try:
+                iva = max(0.0, min(100.0, float(ivas[i] if i < len(ivas) and ivas[i] != "" else 19)))
+            except ValueError:
+                iva = 19.0
+            execute(
+                """INSERT INTO quotation_catalog_items (code, description, category, unit, unit_price, iva_pct, is_active, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, 1, CURRENT_TIMESTAMP)
+                   ON CONFLICT (code) DO UPDATE SET
+                       description = EXCLUDED.description,
+                       category = EXCLUDED.category,
+                       unit = EXCLUDED.unit,
+                       unit_price = EXCLUDED.unit_price,
+                       iva_pct = EXCLUDED.iva_pct,
+                       is_active = 1,
+                       updated_at = CURRENT_TIMESTAMP""",
+                (code, desc, cat, unit, price, iva),
+            )
+            saved += 1
+        if saved:
+            audit_event("save_catalog_items", "documents", "quotation_catalog_items", metadata={"saved": saved})
+
+    if saved:
+        flash(f"{saved} ítem(s) guardados en el catálogo con su código.", "success")
+    else:
+        flash("Escribe al menos la descripción de un ítem.", "warning")
+    return redirect(url_for("documents.quotations_list", tab="catalogo"))
+
+
+@bp.post("/cotizaciones/catalogo/<int:item_id>/eliminar")
+@login_required
+@access_required(roles=MANAGER_ROLES, functions=("hr.certificados",))
+def quotation_catalog_delete(item_id):
+    item = fetch_one("SELECT id, code, description FROM quotation_catalog_items WHERE id=%s", (item_id,))
+    if item:
+        with transaction():
+            execute("UPDATE quotation_catalog_items SET is_active=0, updated_at=CURRENT_TIMESTAMP WHERE id=%s", (item_id,))
+            audit_event("archive_catalog_item", "documents", "quotation_catalog_items", item_id, before={"code": item["code"]})
+        flash(f"Ítem {item['code']} retirado del catálogo activo.", "success")
+    return redirect(url_for("documents.quotations_list", tab="catalogo"))

@@ -58,3 +58,10 @@ $py = ".\.venv\Scripts\python.exe"
 ## 6. Convención de trabajo entre agentes
 - Al iniciar una tarea, ejecuta `git status` y lee las secciones relevantes de este archivo.
 - Al terminar un bloque de cambios, actualiza la sección 3 o 5 si cambió la arquitectura o un pendiente, y haz commit claro en español.
+
+## 7. Protocolo de comunicación entre Antigravity y Codex
+Todo agente (Antigravity o Codex) que intervenga en este repositorio **debe** cumplir estrictamente estos tres pasos:
+
+1. **Antes de editar cualquier archivo:** leer `HANDOFF.md`, ejecutar `git status` y ejecutar `git log -1` para confirmar la rama activa, el último commit y el estado dejado por el agente anterior.
+2. **Archivos prohibidos / protegidos:** no modificar ni versionar `.env`, `instance/` ni `__pycache__/`.
+3. **Al terminar cada tarea:** ejecutar los tests del proyecto (ver sección 4), actualizar `HANDOFF.md` con todos sus campos fijos y hacer commit en la rama actual.

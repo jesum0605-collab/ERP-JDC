@@ -1,12 +1,21 @@
 import csv
+import hashlib
+import hmac
+import ipaddress
 import json
-from datetime import date
+import os
+import re
+import smtplib
+from datetime import date, datetime, timezone
+from email.message import EmailMessage
 from io import BytesIO, StringIO
+from urllib.parse import urlparse
 
 from flask import Blueprint, current_app, g, jsonify, make_response, request, send_file
 
 from .db import execute, fetch_all, fetch_one
-from .utils import DELETE_TARGETS, csv_safe, delete_confirmation, login_required, permission_required, roles_required, soft_delete_entity
+from .notifications import create_notification
+from .utils import DELETE_TARGETS, audit_event, csv_safe, delete_confirmation, login_required, permission_required, roles_required, soft_delete_entity
 from .reporting import build_sig_report
 
 bp = Blueprint("api", __name__)
@@ -430,3 +439,1013 @@ def kpi_csv():
 
 def _csv_export_value(value):
     return "" if value is None else csv_safe(value)
+
+
+# ── API REST v1: Consultas ERP, Mensajería e Integraciones Externas ──────────
+
+API_V1_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+API_V1_PHONE_RE = re.compile(r"^\+?[0-9]{7,15}$")
+API_V1_MESSAGE_CHANNELS = {"notification", "email", "whatsapp", "sms"}
+API_V1_MESSAGE_SEVERITIES = {"info", "warning", "danger"}
+API_V1_WEBHOOK_EVENTS = {
+    "payroll.approved",
+    "quotation.approved",
+    "project.created",
+    "attendance.alert",
+    "novelty.validated",
+    "accounting.posted",
+}
+API_V1_READ_ROLES = (
+    "admin",
+    "gerencia",
+    "contabilidad",
+    "rrhh",
+    "asistente_administrativa",
+    "coordinador_operativo",
+    "supervisor_operaciones",
+    "sst",
+    "supervisor_sst",
+)
+API_V1_MESSAGING_ROLES = (
+    "admin",
+    "gerencia",
+    "rrhh",
+    "coordinador_operativo",
+    "asistente_administrativa",
+    "sst",
+)
+
+
+def _api_ok(data=None, status=200, **meta):
+    payload = {"ok": True}
+    if data is not None:
+        payload["data"] = data
+    payload.update(meta)
+    return jsonify(payload), status
+
+
+def _api_error(message, status=400, code="bad_request", details=None):
+    payload = {"ok": False, "code": code, "error": message}
+    if details is not None:
+        payload["details"] = details
+    return jsonify(payload), status
+
+
+def _parse_json_body(required_fields=(), allowed_fields=None):
+    if not request.is_json:
+        return None, _api_error("El cuerpo de la solicitud debe ser JSON (Content-Type: application/json).", 400, "invalid_content_type")
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None, _api_error("El cuerpo JSON debe ser un objeto válido.", 400, "invalid_json")
+    if allowed_fields is not None:
+        unknown = sorted(set(data.keys()) - set(allowed_fields))
+        if unknown:
+            return None, _api_error(
+                f"Campos no permitidos en el JSON: {', '.join(unknown)}.",
+                400,
+                "validation_error",
+                {"unknown_fields": unknown},
+            )
+    missing = [
+        field for field in required_fields
+        if field not in data or data[field] is None or (isinstance(data[field], str) and not data[field].strip())
+    ]
+    if missing:
+        return None, _api_error(
+            f"Faltan campos obligatorios: {', '.join(missing)}.",
+            400,
+            "validation_error",
+            {"missing_fields": missing},
+        )
+    return data, None
+
+
+def _parse_pagination(default_limit=25, max_limit=100):
+    raw_limit = request.args.get("limit", str(default_limit)).strip()
+    raw_offset = request.args.get("offset", "0").strip()
+    try:
+        limit = int(raw_limit)
+        offset = int(raw_offset)
+    except ValueError:
+        return None, None, _api_error("Los parámetros limit y offset deben ser enteros válidos.", 400, "validation_error")
+    if limit < 1 or limit > max_limit or offset < 0:
+        return None, None, _api_error(
+            f"Rango de paginación inválido (limit: 1..{max_limit}, offset >= 0).",
+            400,
+            "validation_error",
+        )
+    return limit, offset, None
+
+
+def _parse_iso_date_arg(param_name):
+    raw = request.args.get(param_name, "").strip()
+    if not raw:
+        return None, None
+    try:
+        return date.fromisoformat(raw).isoformat(), None
+    except ValueError:
+        return None, _api_error(f"El parámetro '{param_name}' debe tener formato YYYY-MM-DD.", 400, "validation_error")
+
+
+def _parse_int_arg(param_name):
+    raw = request.args.get(param_name, "").strip()
+    if not raw:
+        return None, None
+    try:
+        value = int(raw)
+        if value <= 0:
+            raise ValueError
+        return value, None
+    except ValueError:
+        return None, _api_error(f"El parámetro '{param_name}' debe ser un entero positivo.", 400, "validation_error")
+
+
+def _current_user_roles():
+    return {row["name"] for row in g.get("user_roles", [])}
+
+
+def _current_employee_id():
+    emp = fetch_one(
+        "SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL",
+        (g.user["username"],),
+    )
+    return emp["id"] if emp else -1
+
+
+def _is_supervisor_scoped(roles):
+    return "supervisor_operaciones" in roles and not (
+        roles & {"admin", "gerencia", "contabilidad", "rrhh", "asistente_administrativa", "coordinador_operativo", "sst", "supervisor_sst"}
+    )
+
+
+def _validate_webhook_url(raw_url):
+    if not isinstance(raw_url, str) or not raw_url.strip() or len(raw_url.strip()) > 500:
+        return None, "La URL destino debe ser una cadena válida de hasta 500 caracteres."
+    url = raw_url.strip()
+    parsed = urlparse(url)
+    allowed_schemes = {"https", "http"} if current_app.config.get("TESTING") else {"https"}
+    if parsed.scheme.lower() not in allowed_schemes or not parsed.hostname:
+        return None, "La URL del webhook debe usar HTTPS y un host válido."
+    host = parsed.hostname.lower()
+    if not current_app.config.get("TESTING"):
+        if host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"} or host.endswith(".local"):
+            return None, "La URL del webhook no puede apuntar a direcciones locales."
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                return None, "La URL del webhook no puede apuntar a IPs privadas o reservadas."
+        except ValueError:
+            pass
+    return url, None
+
+
+# ── A. Consultas REST del ERP (/api/v1/...) ──────────────────────────────────
+
+@bp.get("/api/v1/employees")
+@login_required
+@roles_required(*API_V1_READ_ROLES)
+def v1_employees_list():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    q = request.args.get("q", "").strip()
+    status = request.args.get("status", "").strip().lower()
+    allowed_statuses = {"active", "inactive", "vacation", "incapacity", "suspended", "retired"}
+    if status and status not in allowed_statuses:
+        return _api_error("Estado de colaborador inválido.", 400, "validation_error")
+
+    roles = _current_user_roles()
+    where = ["e.deleted_at IS NULL"]
+    args = []
+    if _is_supervisor_scoped(roles):
+        where.append(
+            "EXISTS (SELECT 1 FROM crew_members cm JOIN crews c ON c.id=cm.crew_id "
+            "WHERE cm.employee_id=e.id AND c.supervisor_employee_id=%s AND c.deleted_at IS NULL)"
+        )
+        args.append(_current_employee_id())
+    if status:
+        where.append("e.status = %s")
+        args.append(status)
+    if q:
+        pat = f"%{q}%"
+        where.append("(e.first_name || ' ' || e.last_name ILIKE %s OR e.identification_number ILIKE %s OR COALESCE(e.position, '') ILIKE %s)")
+        args.extend([pat, pat, pat])
+
+    where_sql = " AND ".join(where)
+    total = int(fetch_one(f"SELECT COUNT(*) AS c FROM employees e WHERE {where_sql}", args)["c"])
+    rows = fetch_all(
+        f"""
+        SELECT e.id, e.identification_number, e.first_name, e.last_name,
+               e.position, e.status, e.hire_date, e.email, e.phone,
+               e.eps, e.arl, e.pension_fund
+        FROM employees e
+        WHERE {where_sql}
+        ORDER BY e.last_name, e.first_name
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    return _api_ok(
+        [dict(r) for r in rows],
+        pagination={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+@bp.get("/api/v1/employees/<int:employee_id>")
+@login_required
+@roles_required(*API_V1_READ_ROLES)
+def v1_employee_detail(employee_id):
+    roles = _current_user_roles()
+    if _is_supervisor_scoped(roles):
+        in_scope = fetch_one(
+            """
+            SELECT 1 FROM crew_members cm
+            JOIN crews c ON c.id = cm.crew_id
+            WHERE cm.employee_id = %s AND c.supervisor_employee_id = %s AND c.deleted_at IS NULL
+            """,
+            (employee_id, _current_employee_id()),
+        )
+        if in_scope is None:
+            return _api_error("Colaborador fuera de tu alcance operativo.", 403, "forbidden")
+    emp = fetch_one(
+        """
+        SELECT id, identification_number, first_name, last_name,
+               position, status, hire_date, email, phone, eps, arl, pension_fund
+        FROM employees
+        WHERE id = %s AND deleted_at IS NULL
+        """,
+        (employee_id,),
+    )
+    if emp is None:
+        return _api_error("Colaborador no encontrado.", 404, "not_found")
+    return _api_ok(dict(emp))
+
+
+@bp.get("/api/v1/projects")
+@login_required
+@roles_required(*API_V1_READ_ROLES, "conductor")
+def v1_projects_list():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    q = request.args.get("q", "").strip()
+    status = request.args.get("status", "").strip().lower()
+    allowed_statuses = {"planning", "active", "paused", "completed", "cancelled"}
+    if status and status not in allowed_statuses:
+        return _api_error("Estado de proyecto inválido.", 400, "validation_error")
+
+    roles = _current_user_roles()
+    where = ["p.deleted_at IS NULL"]
+    args = []
+    if _is_supervisor_scoped(roles):
+        where.append("EXISTS (SELECT 1 FROM crews c WHERE c.project_id=p.id AND c.supervisor_employee_id=%s AND c.deleted_at IS NULL)")
+        args.append(_current_employee_id())
+    elif "conductor" in roles and not (roles & set(API_V1_READ_ROLES)):
+        emp_id = _current_employee_id()
+        where.append(
+            "(EXISTS (SELECT 1 FROM project_assignments pa WHERE pa.project_id=p.id AND pa.employee_id=%s) "
+            "OR EXISTS (SELECT 1 FROM crews c JOIN crew_members cm ON cm.crew_id=c.id "
+            "WHERE c.project_id=p.id AND cm.employee_id=%s AND c.deleted_at IS NULL))"
+        )
+        args.extend([emp_id, emp_id])
+
+    if status:
+        where.append("p.status = %s")
+        args.append(status)
+    if q:
+        pat = f"%{q}%"
+        where.append("(p.code ILIKE %s OR p.name ILIKE %s OR COALESCE(p.client_name, '') ILIKE %s)")
+        args.extend([pat, pat, pat])
+
+    where_sql = " AND ".join(where)
+    total = int(fetch_one(f"SELECT COUNT(*) AS c FROM projects p WHERE {where_sql}", args)["c"])
+    rows = fetch_all(
+        f"""
+        SELECT p.id, p.code, p.name, p.client_name, p.location, p.status,
+               p.start_date, p.planned_end_date, p.actual_end_date, p.budget,
+               e.first_name || ' ' || e.last_name AS manager_name
+        FROM projects p
+        LEFT JOIN employees e ON e.id = p.project_manager_employee_id
+        WHERE {where_sql}
+        ORDER BY p.id DESC
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    return _api_ok(
+        [dict(r) for r in rows],
+        pagination={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+@bp.get("/api/v1/projects/<int:project_id>")
+@login_required
+@roles_required(*API_V1_READ_ROLES, "conductor")
+def v1_project_detail(project_id):
+    roles = _current_user_roles()
+    if _is_supervisor_scoped(roles):
+        ok = fetch_one(
+            "SELECT 1 FROM crews WHERE project_id=%s AND supervisor_employee_id=%s AND deleted_at IS NULL",
+            (project_id, _current_employee_id()),
+        )
+        if ok is None:
+            return _api_error("Este proyecto no está asignado a tus cuadrillas.", 403, "forbidden")
+    elif "conductor" in roles and not (roles & set(API_V1_READ_ROLES)):
+        emp_id = _current_employee_id()
+        ok = fetch_one(
+            """
+            SELECT 1 WHERE EXISTS (SELECT 1 FROM project_assignments WHERE project_id=%s AND employee_id=%s)
+            OR EXISTS (SELECT 1 FROM crews c JOIN crew_members cm ON cm.crew_id=c.id
+                       WHERE c.project_id=%s AND cm.employee_id=%s AND c.deleted_at IS NULL)
+            """,
+            (project_id, emp_id, project_id, emp_id),
+        )
+        if ok is None:
+            return _api_error("Este proyecto no está asignado a tu operación.", 403, "forbidden")
+
+    project = fetch_one(
+        """
+        SELECT p.id, p.code, p.name, p.client_name, p.location, p.status,
+               p.start_date, p.planned_end_date, p.actual_end_date, p.budget,
+               e.first_name || ' ' || e.last_name AS manager_name
+        FROM projects p
+        LEFT JOIN employees e ON e.id = p.project_manager_employee_id
+        WHERE p.id = %s AND p.deleted_at IS NULL
+        """,
+        (project_id,),
+    )
+    if project is None:
+        return _api_error("Proyecto no encontrado.", 404, "not_found")
+    phases = fetch_all(
+        "SELECT id, name, planned_start, planned_end, progress_percent, status FROM project_phases WHERE project_id=%s ORDER BY sequence",
+        (project_id,),
+    )
+    return _api_ok({**dict(project), "phases": [dict(ph) for ph in phases]})
+
+
+@bp.get("/api/v1/crews")
+@login_required
+@roles_required(*API_V1_READ_ROLES)
+def v1_crews_list():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    roles = _current_user_roles()
+    where = ["c.deleted_at IS NULL"]
+    args = []
+    if _is_supervisor_scoped(roles):
+        where.append("c.supervisor_employee_id = %s")
+        args.append(_current_employee_id())
+    project_id, perr = _parse_int_arg("project_id")
+    if perr:
+        return perr
+    if project_id:
+        where.append("c.project_id = %s")
+        args.append(project_id)
+
+    where_sql = " AND ".join(where)
+    total = int(fetch_one(f"SELECT COUNT(*) AS c FROM crews c WHERE {where_sql}", args)["c"])
+    rows = fetch_all(
+        f"""
+        SELECT c.id, c.name, c.status, c.project_id, p.code AS project_code, p.name AS project_name,
+               c.supervisor_employee_id, e.first_name || ' ' || e.last_name AS supervisor_name,
+               (SELECT COUNT(*) FROM crew_members cm WHERE cm.crew_id = c.id) AS member_count
+        FROM crews c
+        LEFT JOIN projects p ON p.id = c.project_id
+        LEFT JOIN employees e ON e.id = c.supervisor_employee_id
+        WHERE {where_sql}
+        ORDER BY c.name
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    return _api_ok(
+        [dict(r) for r in rows],
+        pagination={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+@bp.get("/api/v1/attendance")
+@login_required
+@roles_required(*API_V1_READ_ROLES)
+def v1_attendance_list():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    desde, err = _parse_iso_date_arg("desde")
+    if err:
+        return err
+    hasta, err = _parse_iso_date_arg("hasta")
+    if err:
+        return err
+    crew_id, err = _parse_int_arg("crew_id")
+    if err:
+        return err
+    employee_id, err = _parse_int_arg("employee_id")
+    if err:
+        return err
+    status = request.args.get("status", "").strip().lower()
+    if status and status not in {"present", "late", "absent", "justified", "incapacity", "permission"}:
+        return _api_error("Estado de asistencia inválido.", 400, "validation_error")
+
+    roles = _current_user_roles()
+    where = ["e.deleted_at IS NULL"]
+    args = []
+    if _is_supervisor_scoped(roles):
+        where.append("EXISTS (SELECT 1 FROM crews sc WHERE sc.id=ar.crew_id AND sc.supervisor_employee_id=%s AND sc.deleted_at IS NULL)")
+        args.append(_current_employee_id())
+    if desde:
+        where.append("ar.attendance_date >= %s")
+        args.append(desde)
+    if hasta:
+        where.append("ar.attendance_date <= %s")
+        args.append(hasta)
+    if crew_id:
+        where.append("ar.crew_id = %s")
+        args.append(crew_id)
+    if employee_id:
+        where.append("ar.employee_id = %s")
+        args.append(employee_id)
+    if status:
+        where.append("ar.status = %s")
+        args.append(status)
+
+    where_sql = " AND ".join(where)
+    total = int(
+        fetch_one(
+            f"SELECT COUNT(*) AS c FROM attendance_records ar JOIN employees e ON e.id=ar.employee_id WHERE {where_sql}",
+            args,
+        )["c"]
+    )
+    rows = fetch_all(
+        f"""
+        SELECT ar.id, ar.attendance_date, ar.employee_id, e.identification_number,
+               e.first_name || ' ' || e.last_name AS employee_name,
+               ar.crew_id, COALESCE(c.name, '') AS crew_name,
+               ar.status, ar.check_in_time, ar.notes
+        FROM attendance_records ar
+        JOIN employees e ON e.id = ar.employee_id
+        LEFT JOIN crews c ON c.id = ar.crew_id
+        WHERE {where_sql}
+        ORDER BY ar.attendance_date DESC, ar.id DESC
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    return _api_ok(
+        [dict(r) for r in rows],
+        pagination={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+@bp.get("/api/v1/novelties")
+@login_required
+@roles_required(*API_V1_READ_ROLES)
+def v1_novelties_list():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    desde, err = _parse_iso_date_arg("desde")
+    if err:
+        return err
+    hasta, err = _parse_iso_date_arg("hasta")
+    if err:
+        return err
+    employee_id, err = _parse_int_arg("employee_id")
+    if err:
+        return err
+    novelty_type = request.args.get("type", "").strip().lower()
+    allowed_types = {
+        "inasistencia", "horas_extra", "vacaciones", "incapacidad",
+        "suspension", "reintegro", "reembolso_dias", "renuncia",
+        "ingreso", "licencia_permiso", "otro",
+    }
+    if novelty_type and novelty_type not in allowed_types:
+        return _api_error("Tipo de novedad inválido.", 400, "validation_error")
+
+    roles = _current_user_roles()
+    can_see_amount = bool(roles & {"admin", "gerencia", "rrhh", "contabilidad"})
+    where = ["e.deleted_at IS NULL"]
+    args = []
+    if _is_supervisor_scoped(roles):
+        where.append(
+            "EXISTS (SELECT 1 FROM crew_members cm JOIN crews c ON c.id=cm.crew_id "
+            "WHERE cm.employee_id=n.employee_id AND c.supervisor_employee_id=%s AND c.deleted_at IS NULL)"
+        )
+        args.append(_current_employee_id())
+    if desde:
+        where.append("n.start_date >= %s")
+        args.append(desde)
+    if hasta:
+        where.append("n.start_date <= %s")
+        args.append(hasta)
+    if employee_id:
+        where.append("n.employee_id = %s")
+        args.append(employee_id)
+    if novelty_type:
+        where.append("n.novelty_type = %s")
+        args.append(novelty_type)
+
+    where_sql = " AND ".join(where)
+    total = int(
+        fetch_one(
+            f"SELECT COUNT(*) AS c FROM hr_cutoff_novelties n JOIN employees e ON e.id=n.employee_id WHERE {where_sql}",
+            args,
+        )["c"]
+    )
+    rows = fetch_all(
+        f"""
+        SELECT n.id, n.employee_id, e.identification_number,
+               e.first_name || ' ' || e.last_name AS employee_name,
+               n.project_id, n.novelty_type, n.start_date, n.end_date,
+               n.quantity, n.unit, n.amount, n.notes
+        FROM hr_cutoff_novelties n
+        JOIN employees e ON e.id = n.employee_id
+        WHERE {where_sql}
+        ORDER BY n.start_date DESC, n.id DESC
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    items = []
+    for r in rows:
+        item = dict(r)
+        if not can_see_amount:
+            item.pop("amount", None)
+        items.append(item)
+    return _api_ok(items, pagination={"limit": limit, "offset": offset, "total": total})
+
+
+@bp.get("/api/v1/quotations")
+@login_required
+@roles_required("admin", "gerencia", "contabilidad", "asistente_administrativa", "coordinador_operativo")
+def v1_quotations_list():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    q = request.args.get("q", "").strip()
+    status = request.args.get("status", "").strip().lower()
+    if status and status not in {"draft", "sent", "approved", "rejected", "expired"}:
+        return _api_error("Estado de cotización inválido.", 400, "validation_error")
+
+    where = ["deleted_at IS NULL"]
+    args = []
+    if status:
+        where.append("status = %s")
+        args.append(status)
+    if q:
+        pat = f"%{q}%"
+        where.append("(doc_code ILIKE %s OR title ILIKE %s OR client_name ILIKE %s)")
+        args.extend([pat, pat, pat])
+
+    where_sql = " AND ".join(where)
+    total = int(fetch_one(f"SELECT COUNT(*) AS c FROM quotations WHERE {where_sql}", args)["c"])
+    rows = fetch_all(
+        f"""
+        SELECT id, doc_code, title, client_name, client_tax_id,
+               issue_date, valid_until, status, subtotal, iva_total, total, project_id
+        FROM quotations
+        WHERE {where_sql}
+        ORDER BY issue_date DESC, id DESC
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    return _api_ok(
+        [dict(r) for r in rows],
+        pagination={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+# ── B. Envío de notificaciones / correos / WhatsApp / SMS ────────────────────
+
+def _dispatch_smtp_email(recipient, subject, body):
+    host = os.getenv("SMTP_HOST", "").strip()
+    if not host:
+        return False, "provider_not_configured", "El servidor SMTP no está configurado en variables de entorno (SMTP_HOST)."
+    port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    sender = os.getenv("SMTP_FROM", smtp_user or "no-reply@jardinesdelacosta.local").strip()
+    use_tls = os.getenv("SMTP_USE_TLS", "1").strip() != "0"
+
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = recipient
+    msg["Subject"] = subject
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP(host, port, timeout=10) as client:
+            if use_tls:
+                client.starttls()
+            if smtp_user and smtp_password:
+                client.login(smtp_user, smtp_password)
+            client.send_message(msg)
+        return True, "sent", None
+    except Exception:
+        current_app.logger.exception("Error enviando correo SMTP desde /api/v1/messages/send")
+        return False, "delivery_failed", "No se pudo completar el envío por correo electrónico."
+
+
+def _dispatch_external_messaging(channel, recipient, body):
+    if channel == "whatsapp":
+        api_url = os.getenv("WHATSAPP_API_URL", "").strip()
+        api_token = os.getenv("WHATSAPP_API_TOKEN", "").strip()
+        if not api_url or not api_token:
+            return False, "provider_not_configured", "El proveedor de WhatsApp no está configurado en variables de entorno (WHATSAPP_API_URL / WHATSAPP_API_TOKEN)."
+    else:
+        sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+        token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+        from_num = os.getenv("TWILIO_FROM_SMS", "").strip()
+        if not sid or not token or not from_num:
+            return False, "provider_not_configured", "El proveedor de SMS no está configurado en variables de entorno (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_SMS)."
+    # Cuando las credenciales existen, se registra en cola lista para el conector externo sin exponer llaves.
+    return True, "queued", None
+
+
+@bp.post("/api/v1/messages/send")
+@login_required
+@roles_required(*API_V1_MESSAGING_ROLES)
+def v1_messages_send():
+    data, err = _parse_json_body(
+        required_fields=("channel", "body"),
+        allowed_fields=("channel", "recipient", "subject", "body", "user_id", "target_role", "severity", "dry_run"),
+    )
+    if err:
+        return err
+
+    channel = str(data["channel"]).strip().lower()
+    if channel not in API_V1_MESSAGE_CHANNELS:
+        return _api_error(
+            "Canal no soportado. Usa: notification, email, whatsapp o sms.",
+            400,
+            "validation_error",
+        )
+    body = str(data["body"]).strip()
+    if not body or len(body) > 2000:
+        return _api_error("El mensaje ('body') debe tener entre 1 y 2000 caracteres.", 400, "validation_error")
+
+    subject = str(data.get("subject") or "").strip()
+    if len(subject) > 200:
+        return _api_error("El asunto ('subject') no puede superar 200 caracteres.", 400, "validation_error")
+
+    severity = str(data.get("severity") or "info").strip().lower()
+    if severity not in API_V1_MESSAGE_SEVERITIES:
+        return _api_error("Severidad inválida. Usa: info, warning o danger.", 400, "validation_error")
+
+    raw_dry_run = data.get("dry_run", False)
+    if not isinstance(raw_dry_run, bool):
+        return _api_error("El campo 'dry_run' debe ser booleano (true/false).", 400, "validation_error")
+    dry_run = raw_dry_run
+
+    if channel == "notification":
+        if not subject:
+            return _api_error("El campo 'subject' es obligatorio para notificaciones internas.", 400, "validation_error")
+        target_user_id = data.get("user_id")
+        target_role = str(data.get("target_role") or "").strip().lower() or None
+        if target_user_id is None and not target_role:
+            return _api_error("Indica 'user_id' o 'target_role' para enviar una notificación.", 400, "validation_error")
+        if target_user_id is not None:
+            if not isinstance(target_user_id, int) or isinstance(target_user_id, bool) or target_user_id <= 0:
+                return _api_error("El campo 'user_id' debe ser un entero positivo.", 400, "validation_error")
+            user_row = fetch_one("SELECT id, email FROM users WHERE id=%s AND is_active=1", (target_user_id,))
+            if user_row is None:
+                return _api_error("Usuario destino no encontrado o inactivo.", 404, "not_found")
+            recipient_label = f"user:{target_user_id}"
+        else:
+            role_row = fetch_one("SELECT name FROM roles WHERE name=%s", (target_role,))
+            if role_row is None:
+                return _api_error("Rol destino no encontrado.", 404, "not_found")
+            recipient_label = f"role:{target_role}"
+
+        notif_id, _created = create_notification(
+            "system",
+            subject,
+            body,
+            severity=severity,
+            user_id=target_user_id,
+            target_role=target_role,
+        )
+        msg_id = execute(
+            """
+            INSERT INTO api_outbound_messages (channel, recipient, subject, body, provider, status, metadata_json, created_by)
+            VALUES ('notification', %s, %s, %s, 'erp_internal', 'sent', %s, %s)
+            RETURNING id
+            """,
+            (recipient_label, subject, body, json.dumps({"notification_id": notif_id, "severity": severity}), g.user["id"]),
+        ).lastrowid
+        audit_event(
+            "api_message_dispatch",
+            "api",
+            "api_outbound_messages",
+            msg_id,
+            after={"channel": channel, "recipient": recipient_label, "status": "sent"},
+        )
+        return _api_ok(
+            {"id": msg_id, "channel": channel, "status": "sent", "notification_id": notif_id},
+            status=201,
+        )
+
+    recipient = str(data.get("recipient") or "").strip()
+    if channel == "email":
+        if not subject:
+            return _api_error("El campo 'subject' es obligatorio para correos electrónicos.", 400, "validation_error")
+        if not API_V1_EMAIL_RE.match(recipient):
+            return _api_error("El campo 'recipient' debe ser un correo electrónico válido.", 400, "validation_error")
+        if dry_run:
+            status_val, provider = "queued", "smtp_dry_run"
+        else:
+            ok, code_or_status, err_msg = _dispatch_smtp_email(recipient, subject, body)
+            if not ok:
+                http_code = 503 if code_or_status == "provider_not_configured" else 502
+                return _api_error(err_msg, http_code, code_or_status)
+            status_val, provider = code_or_status, "smtp"
+    else:
+        normalized_phone = re.sub(r"[\s\-()]+", "", recipient)
+        if not API_V1_PHONE_RE.match(normalized_phone):
+            return _api_error("El campo 'recipient' debe ser un número telefónico válido (ej. +573001234567).", 400, "validation_error")
+        recipient = normalized_phone
+        if dry_run:
+            status_val, provider = "queued", f"{channel}_dry_run"
+        else:
+            ok, code_or_status, err_msg = _dispatch_external_messaging(channel, recipient, body)
+            if not ok:
+                return _api_error(err_msg, 503, code_or_status)
+            status_val, provider = code_or_status, channel
+
+    msg_id = execute(
+        """
+        INSERT INTO api_outbound_messages (channel, recipient, subject, body, provider, status, metadata_json, created_by)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (channel, recipient, subject or None, body, provider, status_val, json.dumps({"dry_run": dry_run}), g.user["id"]),
+    ).lastrowid
+    audit_event(
+        "api_message_dispatch",
+        "api",
+        "api_outbound_messages",
+        msg_id,
+        after={"channel": channel, "recipient": recipient, "status": status_val, "dry_run": dry_run},
+    )
+    return _api_ok(
+        {"id": msg_id, "channel": channel, "recipient": recipient, "status": status_val, "dry_run": dry_run},
+        status=201,
+    )
+
+
+# ── C. Integraciones externas (Webhooks, Contabilidad, Nómina y Reportes JSON) ─
+
+@bp.get("/api/v1/integrations/webhooks")
+@login_required
+@roles_required("admin", "gerencia")
+def v1_webhooks_list():
+    rows = fetch_all(
+        "SELECT id, name, target_url, event_types, is_active, created_at FROM api_webhooks ORDER BY id DESC"
+    )
+    items = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["event_types"] = json.loads(item["event_types"] or "[]")
+        except Exception:
+            item["event_types"] = []
+        items.append(item)
+    return _api_ok(items)
+
+
+@bp.post("/api/v1/integrations/webhooks")
+@login_required
+@roles_required("admin", "gerencia")
+def v1_webhooks_create():
+    data, err = _parse_json_body(
+        required_fields=("name", "target_url", "event_types"),
+        allowed_fields=("name", "target_url", "event_types", "is_active"),
+    )
+    if err:
+        return err
+
+    name = str(data["name"]).strip()
+    if len(name) < 2 or len(name) > 120:
+        return _api_error("El nombre del webhook debe tener entre 2 y 120 caracteres.", 400, "validation_error")
+    target_url, url_err = _validate_webhook_url(data["target_url"])
+    if url_err:
+        return _api_error(url_err, 400, "validation_error")
+    events = data["event_types"]
+    if not isinstance(events, list) or not events:
+        return _api_error("El campo 'event_types' debe ser una lista no vacía de eventos.", 400, "validation_error")
+    clean_events = sorted({str(ev).strip().lower() for ev in events if isinstance(ev, str) and ev.strip()})
+    invalid_events = [ev for ev in clean_events if ev not in API_V1_WEBHOOK_EVENTS]
+    if not clean_events or invalid_events:
+        return _api_error(
+            f"Eventos de webhook no soportados: {', '.join(invalid_events) or 'vacío'}.",
+            400,
+            "validation_error",
+            {"allowed_events": sorted(API_V1_WEBHOOK_EVENTS)},
+        )
+    raw_is_active = data.get("is_active", True)
+    if not isinstance(raw_is_active, bool):
+        return _api_error("El campo 'is_active' debe ser booleano (true/false).", 400, "validation_error")
+    is_active = 1 if raw_is_active else 0
+
+    webhook_id = execute(
+        """
+        INSERT INTO api_webhooks (name, target_url, event_types, is_active, created_by)
+        VALUES (%s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (name, target_url, json.dumps(clean_events), is_active, g.user["id"]),
+    ).lastrowid
+    audit_event(
+        "create_webhook",
+        "api",
+        "api_webhooks",
+        webhook_id,
+        after={"name": name, "target_url": target_url, "event_types": clean_events, "is_active": is_active},
+    )
+    return _api_ok(
+        {"id": webhook_id, "name": name, "target_url": target_url, "event_types": clean_events, "is_active": bool(is_active)},
+        status=201,
+    )
+
+
+@bp.delete("/api/v1/integrations/webhooks/<int:webhook_id>")
+@login_required
+@roles_required("admin", "gerencia")
+def v1_webhooks_delete(webhook_id):
+    existing = fetch_one("SELECT id, name FROM api_webhooks WHERE id = %s", (webhook_id,))
+    if existing is None:
+        return _api_error("Webhook no encontrado.", 404, "not_found")
+    execute("DELETE FROM api_webhooks WHERE id = %s", (webhook_id,))
+    audit_event("delete_webhook", "api", "api_webhooks", webhook_id, before={"name": existing["name"]})
+    return _api_ok({"id": webhook_id, "deleted": True})
+
+
+@bp.post("/api/v1/integrations/webhooks/inbound")
+def v1_webhook_inbound():
+    """Recibe eventos firmados HMAC-SHA256 desde sistemas externos (ERP_WEBHOOK_SECRET)."""
+    secret = (current_app.config.get("ERP_WEBHOOK_SECRET") or os.getenv("ERP_WEBHOOK_SECRET", "")).strip()
+    if not secret:
+        return _api_error("El receptor de webhooks no está configurado (ERP_WEBHOOK_SECRET).", 503, "webhook_not_configured")
+    raw_sig = (request.headers.get("X-Webhook-Signature") or "").strip()
+    if raw_sig.startswith("sha256="):
+        raw_sig = raw_sig[7:]
+    raw_body = request.get_data(cache=True) or b""
+    expected_sig = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not raw_sig or not hmac.compare_digest(raw_sig.lower(), expected_sig.lower()):
+        try:
+            audit_event(
+                "webhook_auth_failed",
+                "security",
+                "api_webhooks",
+                result="rejected",
+                reason="Firma HMAC-SHA256 ausente o inválida",
+                metadata={"path": request.path},
+            )
+        except Exception:
+            pass
+        return _api_error("Firma de webhook inválida o ausente.", 401, "invalid_signature")
+
+    data, err = _parse_json_body(
+        required_fields=("event", "source", "payload"),
+        allowed_fields=("event", "source", "payload", "external_id"),
+    )
+    if err:
+        return err
+    if not isinstance(data["payload"], dict):
+        return _api_error("El campo 'payload' debe ser un objeto JSON.", 400, "validation_error")
+
+    event_name = str(data["event"]).strip()
+    source_name = str(data["source"]).strip()
+    external_id = str(data.get("external_id") or "").strip() or None
+    corr_id = audit_event(
+        "webhook_inbound_received",
+        "api",
+        "api_webhooks",
+        metadata={"event": event_name, "source": source_name, "external_id": external_id},
+    )
+    return _api_ok(
+        {
+            "accepted": True,
+            "event": event_name,
+            "source": source_name,
+            "correlation_id": corr_id,
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        },
+        status=202,
+    )
+
+
+@bp.get("/api/v1/integrations/accounting/entries")
+@login_required
+@roles_required("admin", "gerencia", "contabilidad")
+def v1_accounting_entries():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    desde, err = _parse_iso_date_arg("desde")
+    if err:
+        return err
+    hasta, err = _parse_iso_date_arg("hasta")
+    if err:
+        return err
+    status = request.args.get("status", "").strip().lower()
+    if status and status not in {"draft", "posted", "exported", "void"}:
+        return _api_error("Estado contable inválido.", 400, "validation_error")
+    source_module = request.args.get("source_module", "").strip().lower()
+    if source_module and source_module not in {"payroll", "inventory", "maintenance", "manual"}:
+        return _api_error("Módulo origen contable inválido.", 400, "validation_error")
+
+    where = ["1=1"]
+    args = []
+    if status:
+        where.append("status = %s")
+        args.append(status)
+    if source_module:
+        where.append("source_module = %s")
+        args.append(source_module)
+    if desde:
+        where.append("entry_date >= %s")
+        args.append(desde)
+    if hasta:
+        where.append("entry_date <= %s")
+        args.append(hasta)
+
+    where_sql = " AND ".join(where)
+    total = int(fetch_one(f"SELECT COUNT(*) AS c FROM accounting_entries WHERE {where_sql}", args)["c"])
+    rows = fetch_all(
+        f"""
+        SELECT id, entry_number, entry_date, source_module, source_id,
+               description, project_id, status, total_debit, total_credit
+        FROM accounting_entries
+        WHERE {where_sql}
+        ORDER BY entry_date DESC, id DESC
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    return _api_ok(
+        [dict(r) for r in rows],
+        pagination={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+@bp.get("/api/v1/integrations/payroll/periods")
+@login_required
+@roles_required("admin", "gerencia", "rrhh", "contabilidad")
+def v1_payroll_periods():
+    limit, offset, err = _parse_pagination()
+    if err:
+        return err
+    status = request.args.get("status", "").strip().lower()
+    if status and status not in {"draft", "calculated", "paid", "closed"}:
+        return _api_error("Estado de período de nómina inválido.", 400, "validation_error")
+    approval_status = request.args.get("approval_status", "").strip().lower()
+    if approval_status and approval_status not in {"pending", "reviewed", "approved", "rejected"}:
+        return _api_error("Estado de aprobación de nómina inválido.", 400, "validation_error")
+
+    where = ["1=1"]
+    args = []
+    if status:
+        where.append("status = %s")
+        args.append(status)
+    if approval_status:
+        where.append("approval_status = %s")
+        args.append(approval_status)
+
+    where_sql = " AND ".join(where)
+    total = int(fetch_one(f"SELECT COUNT(*) AS c FROM payroll_periods WHERE {where_sql}", args)["c"])
+    rows = fetch_all(
+        f"""
+        SELECT id, period_start, period_end, payment_date, status, approval_status, approved_at
+        FROM payroll_periods
+        WHERE {where_sql}
+        ORDER BY period_start DESC, id DESC
+        LIMIT %s OFFSET %s
+        """,
+        [*args, limit, offset],
+    )
+    return _api_ok(
+        [dict(r) for r in rows],
+        pagination={"limit": limit, "offset": offset, "total": total},
+    )
+
+
+@bp.get("/api/v1/integrations/reports/summary")
+@login_required
+@roles_required(*API_V1_READ_ROLES)
+def v1_reports_summary():
+    values = kpi_values()
+    return _api_ok(
+        {
+            "generated_at": values["generated_at"],
+            "kpis": {
+                "active_people": values["active_people"],
+                "active_projects": values["active_projects"],
+                "sst_compliance_percent": values["sst_compliance_percent"],
+                "open_incidents": values["open_incidents"],
+                "equipment_available": values["equipment_available"],
+            },
+            "sig_findings": values["sig_report"]["findings"],
+        }
+    )

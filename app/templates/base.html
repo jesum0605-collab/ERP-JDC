@@ -349,6 +349,13 @@
               <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_auds %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">policy</span>
               <span class="sidebar-label font-label text-label-lg truncate">Auditoría</span>
             </a>
+            {% if is_admin or has_role('gerencia') %}
+            {% set is_int = request.path.startswith('/admin/integraciones') %}
+            <a href="{{ url_for('admin.integrations_panel') }}" class="{{ nav_active if is_int else nav_idle }}">
+              <span class="material-symbols-outlined text-[20px] shrink-0" {% if is_int %}style="font-variation-settings: 'FILL' 1;"{% endif %} aria-hidden="true">api</span>
+              <span class="sidebar-label font-label text-label-lg truncate">API e integraciones</span>
+            </a>
+            {% endif %}
           </div>
           {% endif %}
 

@@ -37,7 +37,8 @@ Contexto compartido para agentes de código (Codex, Antigravity, etc.). **Lee es
   - **Formatos SIG (`builtin:*` + certificado):** `CER`, `CIT`, `ACT` (paginación fila por fila sin tope de P/R), `SUS`, `MEM`, `VAC`, `RET` (casillas vectoriales `ZapfDingbats`), `EPP` (sin tope de ítems, `repeatRows=1`), `REL` (4 tipos en `/documentos/relacion-personal`).
   - **Constructor/Editor visual de plantillas:** `/documentos/plantillas/nueva` y `/documentos/plantillas/<id>/editar` (`body_text`, `custom_fields_json`, `prefix_code`, `require_validity_notice`, `template_kind='builder'`, vista previa en vivo en `template_form.html`). La carga de archivo quedó como opción avanzada plegable.
   - **Módulo de Cotizaciones y Catálogo con Códigos (`JDC-COM-COT-001`):** `/documentos/cotizaciones` (`quotations_list.html`) + `/documentos/cotizacion` (`quotation_form.html`). Incluye tablas `quotation_catalog_items` (precargado con 8 ítems `MANT-01`..`ASEO-01`, creación múltiple con código o autogeneración `SRV-XX`/`INS-XX` + integración automática de `materials`), `quotations` y `quotation_items`. Soporta búsqueda, estados (`Borrador`, `Enviada`, `Aprobada`, `Rechazada`, `Vencida`), edición, duplicación en 1 clic, descuento por línea o global, desglose separado `IVA 5%` / `IVA 19%` o `AIU`, total en letras (`SON: ... PESOS M/CTE`), guardado opcional de cliente/ítem desde el formulario y **conversión en 1 clic de cotización aprobada en Proyecto + Contrato + documento PDF en expediente**.
-- `app/admin.py` — usuarios/roles, matriz de permisos, matriz de funciones, auditoría inmutable (con `actor_name` y `actor_username` en `metadata_json`).
+- `app/admin.py` — usuarios/roles, matriz de permisos, matriz de funciones, auditoría inmutable (con `actor_name` y `actor_username` en `metadata_json`) y panel **API e integraciones** (`/admin/integraciones`, solo `admin`/`gerencia`).
+- `app/api.py` — lookups internos, KPIs PDF/CSV y **API REST v1** (`/api/v1/*`) reutilizando autenticación, matriz de roles y alcance operativo del ERP: consultas (`employees`, `projects`, `crews`, `attendance`, `novelties`, `quotations`), mensajería (`POST /api/v1/messages/send` para `notification`, `email`, `whatsapp`, `sms` con credenciales desde env y soporte `dry_run`) e integraciones externas (`webhooks`, receptor firmado HMAC-SHA256 `webhooks/inbound`, `accounting/entries`, `payroll/periods`, `reports/summary`). Tablas aditivas: `api_webhooks` y `api_outbound_messages`.
 
 ## 4. Verificación rápida
 ```powershell
@@ -46,7 +47,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -m unittest discover -s tests -q
 & $py test_core.py
 ```
-Última auditoría completa de cierre y endurecimiento de seguridad: `compileall` OK, `57/57` plantillas Jinja2 OK, `50/50` tests + `6/6` core OK, `FLASK_DEBUG=0`, `SECRET_KEY` criptográfica de 64 caracteres en `.env`, proxy confiable restringido a loopback (`TRUSTED_PROXY_IPS`), revocación inmediata de sesión al cambiar/restablecer clave (`pwd_fp`), control de rol y alcance por proyecto/cuadrilla en descarga y carga de documentos de proyecto (`_check_project_scope_access` con auditoría de rechazos), descargas inline con lista blanca estricta de MIME, protección universal contra *CSV Formula Injection* (`csv_safe` / `csv_safe_row` en asistencia, KPIs, contabilidad, RRHH, SST y recursos) y `docker-compose.yml` endurecido (`POSTGRES_PASSWORD` obligatorio sin valor por defecto, PostgreSQL aislado en red interna y `erp` publicado solo en `127.0.0.1:5000`).
+Última auditoría completa de cierre y endurecimiento de seguridad: `compileall` OK, `59/59` plantillas Jinja2 OK, `57/57` tests + `6/6` core OK, `FLASK_DEBUG=0`, `SECRET_KEY` criptográfica de 64 caracteres en `.env`, proxy confiable restringido a loopback (`TRUSTED_PROXY_IPS`), revocación inmediata de sesión al cambiar/restablecer clave (`pwd_fp`), control de rol y alcance por proyecto/cuadrilla en descarga y carga de documentos de proyecto (`_check_project_scope_access` con auditoría de rechazos), descargas inline con lista blanca estricta de MIME, protección universal contra *CSV Formula Injection* (`csv_safe` / `csv_safe_row` en asistencia, KPIs, contabilidad, RRHH, SST y recursos), API REST v1 con validación estricta + errores JSON sin fuga de trazas (`app/api.py` + `/admin/integraciones`) y `docker-compose.yml` endurecido (`POSTGRES_PASSWORD` obligatorio sin valor por defecto, PostgreSQL aislado en red interna y `erp` publicado solo en `127.0.0.1:5000`).
 
 ## 5. Estado actual / pendientes solo para salida a la nube
 1. En producción con HTTPS, cambiar `SESSION_COOKIE_SECURE=0` → `1` en `.env`.
@@ -58,3 +59,10 @@ $py = ".\.venv\Scripts\python.exe"
 ## 6. Convención de trabajo entre agentes
 - Al iniciar una tarea, ejecuta `git status` y lee las secciones relevantes de este archivo.
 - Al terminar un bloque de cambios, actualiza la sección 3 o 5 si cambió la arquitectura o un pendiente, y haz commit claro en español.
+
+## 7. Protocolo de comunicación entre Antigravity y Codex
+Todo agente (Antigravity o Codex) que intervenga en este repositorio **debe** cumplir estrictamente estos tres pasos:
+
+1. **Antes de editar cualquier archivo:** leer `HANDOFF.md`, ejecutar `git status` y ejecutar `git log -1` para confirmar la rama activa, el último commit y el estado dejado por el agente anterior.
+2. **Archivos prohibidos / protegidos:** no modificar ni versionar `.env`, `instance/` ni `__pycache__/`.
+3. **Al terminar cada tarea:** ejecutar los tests del proyecto (ver sección 4), actualizar `HANDOFF.md` con todos sus campos fijos y hacer commit en la rama actual.

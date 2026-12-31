@@ -490,7 +490,6 @@ def user_status_update(user_id):
 def integrations_panel():
     providers = {
         "smtp": bool(os.getenv("SMTP_HOST", "").strip()),
-        "whatsapp": bool(os.getenv("WHATSAPP_API_URL", "").strip() and os.getenv("WHATSAPP_API_TOKEN", "").strip()),
         "sms": bool(
             os.getenv("TWILIO_ACCOUNT_SID", "").strip()
             and os.getenv("TWILIO_AUTH_TOKEN", "").strip()
@@ -518,11 +517,45 @@ def integrations_panel():
         ORDER BY m.id DESC LIMIT 20
         """
     )
-    roles = fetch_all("SELECT name, description FROM roles ORDER BY name")
+    active_employees = fetch_all(
+        """
+        SELECT id, identification_number, first_name, last_name, position, email, phone
+        FROM employees
+        WHERE status = 'active' AND deleted_at IS NULL
+        ORDER BY last_name, first_name
+        """
+    )
+    projects = fetch_all(
+        """
+        SELECT id, code, name
+        FROM projects
+        WHERE deleted_at IS NULL AND status IN ('planning', 'active')
+        ORDER BY code
+        """
+    )
+    crews = fetch_all(
+        """
+        SELECT c.id, c.name, COALESCE(p.code, '') AS project_code
+        FROM crews c
+        LEFT JOIN projects p ON p.id = c.project_id
+        WHERE c.deleted_at IS NULL AND c.status = 'active'
+        ORDER BY c.name
+        """
+    )
+    with_email = sum(1 for e in active_employees if (e["email"] or "").strip() and "@" in (e["email"] or ""))
+    with_phone = sum(1 for e in active_employees if len("".join(ch for ch in (e["phone"] or "") if ch.isdigit())) >= 7)
+    stats = {
+        "active_employees": len(active_employees),
+        "with_email": with_email,
+        "with_phone": with_phone,
+    }
     return render_template(
         "admin/integrations.html",
         providers=providers,
         webhooks=webhooks,
         recent_messages=recent_messages,
-        roles=roles,
+        active_employees=active_employees,
+        projects=projects,
+        crews=crews,
+        stats=stats,
     )

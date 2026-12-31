@@ -5,7 +5,7 @@
   <div class="flex flex-col gap-1">
     <span class="font-label text-label-sm uppercase text-primary">CONECTIVIDAD DEL ERP</span>
     <h1 class="font-headline text-headline-lg text-on-surface text-balance">API REST v1 e Integraciones</h1>
-    <p class="font-body text-body-md text-on-surface-muted">Consultas JSON en vivo, envío de notificaciones/mensajes y webhooks firmados usando los permisos del ERP.</p>
+    <p class="font-body text-body-md text-on-surface-muted">Envío masivo o individual de correos y SMS a tus colaboradores, consultas JSON en vivo y webhooks firmados.</p>
   </div>
   <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-container text-on-primary-container shrink-0 w-fit">
     <span class="material-symbols-outlined text-[16px]" aria-hidden="true">api</span>
@@ -14,14 +14,13 @@
 </section>
 
 <!-- Estado de proveedores externos (solo indicador booleano, nunca expone credenciales) -->
-<section aria-label="Estado de conectores externos" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+<section aria-label="Estado de conectores externos" class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
   {% set connector_cards = [
-    ('Correo SMTP', 'mail', providers.smtp, 'SMTP_HOST / SMTP_USER / SMTP_PASSWORD'),
-    ('WhatsApp API', 'chat', providers.whatsapp, 'WHATSAPP_API_URL / WHATSAPP_API_TOKEN'),
-    ('SMS (Twilio)', 'sms', providers.sms, 'TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN'),
-    ('Webhook HMAC', 'webhook', providers.webhook_hmac, 'ERP_WEBHOOK_SECRET')
+    ('Correo SMTP', 'mail', providers.smtp, 'SMTP_HOST / SMTP_USER / SMTP_PASSWORD', stats.with_email ~ ' de ' ~ stats.active_employees ~ ' con correo'),
+    ('SMS (Twilio)', 'sms', providers.sms, 'TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_SMS', stats.with_phone ~ ' de ' ~ stats.active_employees ~ ' con celular'),
+    ('Webhook HMAC', 'webhook', providers.webhook_hmac, 'ERP_WEBHOOK_SECRET', 'Firma SHA-256 entrante')
   ] %}
-  {% for label, icon, active, env_hint in connector_cards %}
+  {% for label, icon, active, env_hint, sublabel in connector_cards %}
   <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-start gap-3 h-full">
     <span class="inline-flex items-center justify-center w-10 h-10 rounded {{ 'bg-success-container text-success' if active else 'bg-surface-subtle text-on-surface-muted' }} shrink-0">
       <span class="material-symbols-outlined text-[20px]" aria-hidden="true">{{ icon }}</span>
@@ -33,15 +32,136 @@
           {{ 'Configurado' if active else 'Pendiente en .env' }}
         </span>
       </div>
-      <span class="font-mono text-mono-sm text-on-surface-subtle-text mt-1 truncate" title="{{ env_hint }}">{{ env_hint }}</span>
+      <span class="font-body text-body-sm text-on-surface-muted mt-0.5">{{ sublabel }}</span>
+      <span class="font-mono text-mono-sm text-on-surface-subtle-text mt-0.5 truncate" title="{{ env_hint }}">{{ env_hint }}</span>
     </div>
   </article>
   {% endfor %}
 </section>
 
-<!-- Explorador rápido de Consultas REST + Envío de Mensajes -->
+<!-- Centro de envíos masivos e individuales (Correo y SMS) + Explorador REST -->
 <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-  <!-- 1. Explorador de Consultas REST -->
+  <!-- 1. Centro de envíos: Correo y SMS (Masivo e Individual) -->
+  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-2">
+      <div>
+        <h2 class="font-headline text-headline-md text-on-surface">Envío masivo e individual (Correo / SMS)</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Llega a todos tus colaboradores, un proyecto, una cuadrilla o una selección manual.</p>
+      </div>
+    </div>
+    <form id="api-message-form" class="p-5 flex flex-col gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label for="msg-channel" class="block font-label text-label-md text-on-surface mb-1">Canal</label>
+          <select id="msg-channel" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
+            <option value="email">Correo electrónico (SMTP)</option>
+            <option value="sms">SMS (Twilio)</option>
+          </select>
+        </div>
+        <div>
+          <label for="msg-target" class="block font-label text-label-md text-on-surface mb-1">Destinatarios</label>
+          <select id="msg-target" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
+            <option value="all_active">Todos los colaboradores activos ({{ stats.active_employees }})</option>
+            <option value="project">Por proyecto</option>
+            <option value="crew">Por cuadrilla</option>
+            <option value="selected">Seleccionar colaboradores</option>
+            <option value="single">Envío individual (1 destinatario)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Selector por proyecto -->
+      <div id="target-project-wrap" hidden>
+        <label for="msg-project" class="block font-label text-label-md text-on-surface mb-1">Proyecto</label>
+        <select id="msg-project" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
+          {% for p in projects %}
+          <option value="{{ p.id }}">{{ p.code }} · {{ p.name }}</option>
+          {% else %}
+          <option value="">No hay proyectos activos</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <!-- Selector por cuadrilla -->
+      <div id="target-crew-wrap" hidden>
+        <label for="msg-crew" class="block font-label text-label-md text-on-surface mb-1">Cuadrilla</label>
+        <select id="msg-crew" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
+          {% for c in crews %}
+          <option value="{{ c.id }}">{{ c.name }}{% if c.project_code %} ({{ c.project_code }}){% endif %}</option>
+          {% else %}
+          <option value="">No hay cuadrillas activas</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <!-- Selección manual de colaboradores -->
+      <div id="target-selected-wrap" class="border border-outline-subtle rounded p-3 bg-surface-canvas" hidden>
+        <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+          <input id="emp-filter-input" type="search" placeholder="Buscar por nombre, cédula o cargo..." class="flex-1 min-w-[180px] rounded border border-outline-subtle bg-surface px-2.5 py-1.5 font-body text-body-sm text-on-surface">
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="emp-select-visible" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm text-on-surface">Marcar visibles</button>
+            <button type="button" id="emp-clear-all" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm text-on-surface-muted">Limpiar</button>
+          </div>
+        </div>
+        <div class="max-h-48 overflow-y-auto divide-y divide-outline-subtle/60 bg-surface rounded border border-outline-subtle">
+          {% for e in active_employees %}
+          {% set full_label = (e.first_name ~ ' ' ~ e.last_name) | trim %}
+          <label class="emp-option flex items-center justify-between gap-2 px-3 py-1.5 hover:bg-surface-subtle/60 cursor-pointer text-body-sm"
+                 data-search="{{ (full_label ~ ' ' ~ (e.identification_number or '') ~ ' ' ~ (e.position or '')) | lower }}">
+            <span class="flex items-center gap-2 min-w-0">
+              <input type="checkbox" name="broadcast_emp_ids" value="{{ e.id }}" class="rounded border-outline-subtle shrink-0">
+              <span class="truncate text-on-surface">{{ full_label }}</span>
+            </span>
+            <span class="font-mono text-mono-sm shrink-0">
+              {% if e.email and '@' in e.email %}<span class="text-success" title="{{ e.email }}">@</span>{% else %}<span class="text-on-surface-subtle-text/40" title="Sin correo">@</span>{% endif %}
+              {% if e.phone %}<span class="text-success ml-1" title="{{ e.phone }}">SMS</span>{% else %}<span class="text-on-surface-subtle-text/40 ml-1" title="Sin teléfono">SMS</span>{% endif %}
+            </span>
+          </label>
+          {% else %}
+          <p class="p-3 text-center text-body-sm text-on-surface-subtle-text">No hay colaboradores activos.</p>
+          {% endfor %}
+        </div>
+        <div id="emp-selected-count" class="font-body text-body-sm text-on-surface-muted mt-1.5">0 seleccionados</div>
+      </div>
+
+      <!-- Destinatario individual -->
+      <div id="target-single-wrap" hidden>
+        <label for="msg-recipient" class="block font-label text-label-md text-on-surface mb-1">Destinatario</label>
+        <input id="msg-recipient" type="text" placeholder="correo@empresa.com o 3001234567" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
+      </div>
+
+      <!-- Asunto (solo correo) -->
+      <div id="msg-subject-wrap">
+        <label for="msg-subject" class="block font-label text-label-md text-on-surface mb-1">Asunto</label>
+        <input id="msg-subject" type="text" maxlength="200" placeholder="Ej. Hola {nombre}, recordatorio de jornada" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
+      </div>
+
+      <!-- Mensaje -->
+      <div>
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <label for="msg-body" class="font-label text-label-md text-on-surface">Mensaje</label>
+          <div class="flex items-center gap-2">
+            <button type="button" id="insert-name-btn" class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle hover:bg-primary-container hover:text-on-primary-container font-mono text-mono-sm text-on-surface" title="Se reemplaza automáticamente por el primer nombre de cada colaborador">Insertar {nombre}</button>
+            <span id="msg-char-counter" class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums">0 / 2000</span>
+          </div>
+        </div>
+        <textarea id="msg-body" rows="4" maxlength="2000" required placeholder="Hola {nombre}, recuerda..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface"></textarea>
+      </div>
+
+      <div class="flex items-center justify-between gap-3 flex-wrap pt-1">
+        <label class="inline-flex items-center gap-2 font-body text-body-sm text-on-surface-muted">
+          <input id="msg-dryrun" type="checkbox" class="rounded border-outline-subtle" {% if not providers.smtp %}checked{% endif %}>
+          <span>Modo prueba (simula y guarda en cola sin enviar)</span>
+        </label>
+        <button id="msg-submit-btn" type="submit" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md ml-auto">
+          Enviar ahora
+        </button>
+      </div>
+      <div id="msg-feedback" class="hidden rounded p-3 font-body text-body-sm whitespace-pre-line"></div>
+    </form>
+  </div>
+
+  <!-- 2. Explorador de Consultas REST -->
   <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
     <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-2">
       <div>
@@ -77,60 +197,6 @@
       </div>
       <pre id="explorer-output" class="rounded bg-surface-canvas border border-outline-subtle p-3 font-mono text-mono-sm text-on-surface overflow-x-auto max-h-72">Haz clic en un botón o en "Consultar" para ver la respuesta JSON en vivo.</pre>
     </div>
-  </div>
-
-  <!-- 2. Envío de Notificaciones / Correo / WhatsApp / SMS -->
-  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-    <div class="px-5 py-4 border-b border-outline-subtle">
-      <h2 class="font-headline text-headline-md text-on-surface">Centro de mensajería (API)</h2>
-      <p class="font-body text-body-sm text-on-surface-muted">Envía notificaciones internas o prueba canales externos vía <code class="font-mono">POST /api/v1/messages/send</code>.</p>
-    </div>
-    <form id="api-message-form" class="p-5 flex flex-col gap-3">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label for="msg-channel" class="block font-label text-label-md text-on-surface mb-1">Canal</label>
-          <select id="msg-channel" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-            <option value="notification">Notificación interna del ERP</option>
-            <option value="email">Correo electrónico (SMTP)</option>
-            <option value="whatsapp">WhatsApp</option>
-            <option value="sms">SMS</option>
-          </select>
-        </div>
-        <div id="msg-role-wrap">
-          <label for="msg-role" class="block font-label text-label-md text-on-surface mb-1">Rol destino</label>
-          <select id="msg-role" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-            {% for r in roles %}
-            <option value="{{ r.name }}">{{ r.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div id="msg-recipient-wrap" hidden>
-          <label for="msg-recipient" class="block font-label text-label-md text-on-surface mb-1">Destinatario</label>
-          <input id="msg-recipient" type="text" placeholder="correo@empresa.com o +573001234567" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-        </div>
-      </div>
-
-      <div id="msg-subject-wrap">
-        <label for="msg-subject" class="block font-label text-label-md text-on-surface mb-1">Asunto</label>
-        <input id="msg-subject" type="text" maxlength="200" placeholder="Ej. Recordatorio de cierre de corte" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-      </div>
-
-      <div>
-        <label for="msg-body" class="block font-label text-label-md text-on-surface mb-1">Mensaje</label>
-        <textarea id="msg-body" rows="3" maxlength="2000" required placeholder="Escribe el contenido del mensaje..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface"></textarea>
-      </div>
-
-      <div class="flex items-center justify-between gap-3 flex-wrap">
-        <label id="msg-dryrun-wrap" class="inline-flex items-center gap-2 font-body text-body-sm text-on-surface-muted" hidden>
-          <input id="msg-dryrun" type="checkbox" checked class="rounded border-outline-subtle">
-          <span>Modo prueba (dry_run, guarda en cola sin enviar al proveedor)</span>
-        </label>
-        <button type="submit" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md ml-auto">
-          Enviar mensaje
-        </button>
-      </div>
-      <div id="msg-feedback" class="hidden rounded p-3 font-body text-body-sm"></div>
-    </form>
   </div>
 </section>
 
@@ -194,8 +260,8 @@
   <!-- Bitácora reciente de envíos -->
   <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
     <div class="px-5 py-4 border-b border-outline-subtle">
-      <h2 class="font-headline text-headline-md text-on-surface">Últimos envíos de mensajería</h2>
-      <p class="font-body text-body-sm text-on-surface-muted">Registro auditable de notificaciones y despachos ejecutados por la API.</p>
+      <h2 class="font-headline text-headline-md text-on-surface">Últimos envíos (Correo y SMS)</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Registro auditable de despachos individuales y masivos ejecutados por la API.</p>
     </div>
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse">
@@ -212,10 +278,10 @@
             <td class="px-4 py-2.5 font-mono text-mono-sm text-on-surface">{{ m.channel }}</td>
             <td class="px-3 py-2.5">
               <div class="font-body text-body-sm text-on-surface">{{ m.recipient }}</div>
-              <div class="font-body text-body-sm text-on-surface-subtle-text truncate max-w-xs">{{ m.subject or 'Sin asunto' }}</div>
+              <div class="font-body text-body-sm text-on-surface-subtle-text truncate max-w-xs">{{ m.subject or 'SMS' }}</div>
             </td>
             <td class="px-4 py-2.5 text-right">
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full font-label text-label-sm {{ 'bg-success-container text-on-success-container' if m.status == 'sent' else 'bg-info-container text-on-info-container' }}">{{ m.status }}</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full font-label text-label-sm {{ 'bg-success-container text-on-success-container' if m.status == 'sent' else ('bg-error-container text-on-error-container' if m.status == 'failed' else 'bg-info-container text-on-info-container') }}">{{ m.status }}</span>
             </td>
           </tr>
           {% else %}
@@ -232,10 +298,12 @@
   <summary class="cursor-pointer font-headline text-headline-md text-on-surface">Referencia técnica y variables de entorno (.env)</summary>
   <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 font-body text-body-sm text-on-surface-muted">
     <div>
-      <p class="font-label text-label-md text-on-surface mb-1">Autenticación y seguridad</p>
+      <p class="font-label text-label-md text-on-surface mb-1">Endpoints de mensajería y seguridad</p>
       <ul class="list-disc pl-5 space-y-1">
-        <li>Los endpoints <code class="font-mono">/api/v1/*</code> reutilizan la sesión autenticada del ERP y su matriz de roles/alcance.</li>
-        <li>Las solicitudes <code class="font-mono">POST / DELETE</code> de sesión requieren el encabezado <code class="font-mono">X-CSRF-Token</code>.</li>
+        <li><code class="font-mono">POST /api/v1/messages/send</code>: envío individual (<code class="font-mono">email</code> o <code class="font-mono">sms</code>).</li>
+        <li><code class="font-mono">POST /api/v1/messages/broadcast</code>: envío masivo (<code class="font-mono">all_active</code>, <code class="font-mono">project</code>, <code class="font-mono">crew</code> o <code class="font-mono">selected</code>; hasta 500 por lote).</li>
+        <li>Personalización segura con <code class="font-mono">{nombre}</code> y <code class="font-mono">{colaborador}</code>.</li>
+        <li>Las solicitudes <code class="font-mono">POST / DELETE</code> de sesión exigen el encabezado <code class="font-mono">X-CSRF-Token</code>.</li>
         <li>El receptor externo <code class="font-mono">POST /api/v1/integrations/webhooks/inbound</code> valida firma HMAC-SHA256 en <code class="font-mono">X-Webhook-Signature: sha256=&lt;hex&gt;</code>.</li>
       </ul>
     </div>
@@ -247,11 +315,10 @@ SMTP_PORT=587
 SMTP_USER=notificaciones@tudominio.com
 SMTP_PASSWORD=tu-clave-smtp
 SMTP_FROM=RAIZ ERP &lt;notificaciones@tudominio.com&gt;
-WHATSAPP_API_URL=https://...
-WHATSAPP_API_TOKEN=tu-token-whatsapp
 TWILIO_ACCOUNT_SID=AC...
 TWILIO_AUTH_TOKEN=tu-token-twilio
-TWILIO_FROM_SMS=+57...</pre>
+TWILIO_FROM_SMS=+1...
+DEFAULT_SMS_COUNTRY_CODE=+57</pre>
     </div>
   </div>
 </details>
@@ -259,6 +326,10 @@ TWILIO_FROM_SMS=+57...</pre>
 <script>
 (function () {
   const csrfToken = "{{ csrf_token() }}";
+  const providerReady = {
+    email: {{ 'true' if providers.smtp else 'false' }},
+    sms: {{ 'true' if providers.sms else 'false' }},
+  };
 
   // 1. Explorador REST
   const urlInput = document.getElementById("explorer-url");
@@ -287,52 +358,148 @@ TWILIO_FROM_SMS=+57...</pre>
     if (val.startsWith("/api/")) runQuery(val);
   });
 
-  // 2. Mensajería
+  // 2. Mensajería (Correo / SMS - Masivo e Individual)
   const channelEl = document.getElementById("msg-channel");
-  const roleWrap = document.getElementById("msg-role-wrap");
-  const recipientWrap = document.getElementById("msg-recipient-wrap");
+  const targetEl = document.getElementById("msg-target");
+  const projectWrap = document.getElementById("target-project-wrap");
+  const crewWrap = document.getElementById("target-crew-wrap");
+  const selectedWrap = document.getElementById("target-selected-wrap");
+  const singleWrap = document.getElementById("target-single-wrap");
   const subjectWrap = document.getElementById("msg-subject-wrap");
-  const dryrunWrap = document.getElementById("msg-dryrun-wrap");
+  const bodyEl = document.getElementById("msg-body");
+  const counterEl = document.getElementById("msg-char-counter");
+  const dryrunEl = document.getElementById("msg-dryrun");
   const msgFeedback = document.getElementById("msg-feedback");
+  const selectedCountEl = document.getElementById("emp-selected-count");
+  const filterInput = document.getElementById("emp-filter-input");
 
-  function syncChannelFields() {
-    const ch = channelEl.value;
-    const isNotif = ch === "notification";
-    roleWrap.hidden = !isNotif;
-    recipientWrap.hidden = isNotif;
-    subjectWrap.hidden = (ch === "whatsapp" || ch === "sms");
-    dryrunWrap.hidden = isNotif;
+  function updateCounter() {
+    const maxLen = channelEl.value === "sms" ? 480 : 2000;
+    bodyEl.maxLength = maxLen;
+    counterEl.textContent = bodyEl.value.length + " / " + maxLen;
   }
-  channelEl.addEventListener("change", syncChannelFields);
-  syncChannelFields();
+
+  function syncForm() {
+    const ch = channelEl.value;
+    const tgt = targetEl.value;
+    subjectWrap.hidden = ch === "sms";
+    projectWrap.hidden = tgt !== "project";
+    crewWrap.hidden = tgt !== "crew";
+    selectedWrap.hidden = tgt !== "selected";
+    singleWrap.hidden = tgt !== "single";
+    dryrunEl.checked = !providerReady[ch];
+    updateCounter();
+  }
+
+  function updateSelectedCount() {
+    const count = document.querySelectorAll('input[name="broadcast_emp_ids"]:checked').length;
+    selectedCountEl.textContent = count + (count === 1 ? " seleccionado" : " seleccionados");
+  }
+
+  channelEl.addEventListener("change", syncForm);
+  targetEl.addEventListener("change", syncForm);
+  bodyEl.addEventListener("input", updateCounter);
+  syncForm();
+
+  document.getElementById("insert-name-btn").addEventListener("click", () => {
+    const start = bodyEl.selectionStart || bodyEl.value.length;
+    const end = bodyEl.selectionEnd || bodyEl.value.length;
+    bodyEl.value = bodyEl.value.slice(0, start) + "{nombre}" + bodyEl.value.slice(end);
+    bodyEl.focus();
+    updateCounter();
+  });
+
+  filterInput.addEventListener("input", () => {
+    const q = filterInput.value.trim().toLowerCase();
+    document.querySelectorAll(".emp-option").forEach((row) => {
+      row.hidden = q && !row.dataset.search.includes(q);
+    });
+  });
+  document.querySelectorAll('input[name="broadcast_emp_ids"]').forEach((cb) => {
+    cb.addEventListener("change", updateSelectedCount);
+  });
+  document.getElementById("emp-select-visible").addEventListener("click", () => {
+    document.querySelectorAll(".emp-option").forEach((row) => {
+      if (!row.hidden) row.querySelector('input[type="checkbox"]').checked = true;
+    });
+    updateSelectedCount();
+  });
+  document.getElementById("emp-clear-all").addEventListener("click", () => {
+    document.querySelectorAll('input[name="broadcast_emp_ids"]').forEach((cb) => { cb.checked = false; });
+    updateSelectedCount();
+  });
+
+  function showFeedback(ok, text) {
+    msgFeedback.classList.remove("hidden", "bg-success-container", "text-on-success-container", "bg-error-container", "text-on-error-container");
+    msgFeedback.classList.add(ok ? "bg-success-container" : "bg-error-container", ok ? "text-on-success-container" : "text-on-error-container");
+    msgFeedback.textContent = text;
+  }
 
   document.getElementById("api-message-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const ch = channelEl.value;
-    const payload = { channel: ch, body: document.getElementById("msg-body").value.trim() };
-    if (ch === "notification") {
-      payload.subject = document.getElementById("msg-subject").value.trim();
-      payload.target_role = document.getElementById("msg-role").value;
+    const tgt = targetEl.value;
+    const bodyText = bodyEl.value.trim();
+    const subjectText = document.getElementById("msg-subject").value.trim();
+    const dryRun = dryrunEl.checked;
+
+    let endpoint = "/api/v1/messages/broadcast";
+    let payload;
+    if (tgt === "single") {
+      endpoint = "/api/v1/messages/send";
+      payload = {
+        channel: ch,
+        recipient: document.getElementById("msg-recipient").value.trim(),
+        body: bodyText,
+        dry_run: dryRun,
+      };
+      if (ch === "email") payload.subject = subjectText;
     } else {
-      payload.recipient = document.getElementById("msg-recipient").value.trim();
-      payload.dry_run = document.getElementById("msg-dryrun").checked;
-      if (ch === "email") payload.subject = document.getElementById("msg-subject").value.trim();
+      payload = {
+        channel: ch,
+        target: tgt,
+        body: bodyText,
+        dry_run: dryRun,
+      };
+      if (ch === "email") payload.subject = subjectText;
+      if (tgt === "project") payload.project_id = Number(document.getElementById("msg-project").value || 0);
+      if (tgt === "crew") payload.crew_id = Number(document.getElementById("msg-crew").value || 0);
+      if (tgt === "selected") {
+        payload.employee_ids = Array.from(document.querySelectorAll('input[name="broadcast_emp_ids"]:checked')).map((el) => Number(el.value));
+      }
     }
-    const resp = await fetch("/api/v1/messages/send", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      body: JSON.stringify(payload),
-    });
-    const result = await resp.json();
-    msgFeedback.classList.remove("hidden", "bg-success-container", "text-on-success-container", "bg-error-container", "text-on-error-container");
-    if (resp.ok) {
-      msgFeedback.classList.add("bg-success-container", "text-on-success-container");
-      msgFeedback.textContent = "Enviado correctamente (HTTP " + resp.status + " · estado: " + result.data.status + "). Recarga para ver en el historial.";
-      document.getElementById("msg-body").value = "";
-    } else {
-      msgFeedback.classList.add("bg-error-container", "text-on-error-container");
-      msgFeedback.textContent = "HTTP " + resp.status + ": " + (result.error || "Error al enviar.");
+
+    const submitBtn = document.getElementById("msg-submit-btn");
+    submitBtn.disabled = true;
+    try {
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        body: JSON.stringify(payload),
+      });
+      const result = await resp.json();
+      if (resp.ok) {
+        if (tgt === "single") {
+          showFeedback(true, "Mensaje procesado (HTTP " + resp.status + " · estado: " + result.data.status + ").");
+        } else {
+          const d = result.data;
+          let summary = "Lote " + d.batch_id + " procesado.\nEnviados: " + d.sent + " · En cola: " + d.queued + " · Fallidos: " + d.failed + " · Omitidos sin contacto válido: " + d.skipped_count;
+          if (d.skipped_count > 0 && Array.isArray(d.skipped)) {
+            const names = d.skipped.slice(0, 5).map((s) => s.name + " (" + s.reason + ")").join(", ");
+            summary += "\nOmitidos: " + names + (d.skipped_count > 5 ? "..." : "");
+          }
+          showFeedback(true, summary);
+        }
+        bodyEl.value = "";
+        updateCounter();
+      } else {
+        showFeedback(false, "HTTP " + resp.status + ": " + (result.error || "No se pudo completar el envío."));
+      }
+    } catch (err) {
+      showFeedback(false, "Error de red al procesar el envío.");
+    } finally {
+      submitBtn.disabled = false;
     }
   });
 

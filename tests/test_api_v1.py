@@ -157,11 +157,19 @@ class ApiV1TestCase(unittest.TestCase):
 
         resp_msg = jar_client.post(
             "/api/v1/messages/send",
-            json={"channel": "notification", "subject": "Hola", "body": "Prueba", "target_role": "admin"},
+            json={"channel": "email", "recipient": "x@jdc.local", "subject": "Hola", "body": "Prueba"},
             headers={"X-CSRF-Token": jar_csrf},
         )
         self.assertEqual(resp_msg.status_code, 403)
         self.assertEqual(resp_msg.get_json()["code"], "forbidden")
+
+        resp_bcast = jar_client.post(
+            "/api/v1/messages/broadcast",
+            json={"channel": "sms", "target": "all_active", "body": "Prueba"},
+            headers={"X-CSRF-Token": jar_csrf},
+        )
+        self.assertEqual(resp_bcast.status_code, 403)
+        self.assertEqual(resp_bcast.get_json()["code"], "forbidden")
 
         coord_client, _ = self._login("apicoord")
         self.assertEqual(coord_client.get("/api/v1/integrations/accounting/entries").status_code, 403)
@@ -208,22 +216,7 @@ class ApiV1TestCase(unittest.TestCase):
     def test_messages_send_flows_and_validation(self):
         admin_client, csrf = self._login("apiadmin")
 
-        # 1. Notificación interna exitosa
-        r_notif = admin_client.post(
-            "/api/v1/messages/send",
-            json={
-                "channel": "notification",
-                "subject": "Recordatorio de corte",
-                "body": "Validar novedades antes de las 5:00 PM.",
-                "target_role": "rrhh",
-                "severity": "warning",
-            },
-            headers={"X-CSRF-Token": csrf},
-        )
-        self.assertEqual(r_notif.status_code, 201)
-        self.assertEqual(r_notif.get_json()["data"]["status"], "sent")
-
-        # 2. Email y WhatsApp en dry_run -> 201 queued
+        # 1. Email y SMS en dry_run -> 201 queued (normaliza celular colombiano)
         r_email = admin_client.post(
             "/api/v1/messages/send",
             json={
@@ -238,46 +231,72 @@ class ApiV1TestCase(unittest.TestCase):
         self.assertEqual(r_email.status_code, 201)
         self.assertEqual(r_email.get_json()["data"]["status"], "queued")
 
-        r_wa = admin_client.post(
+        r_sms = admin_client.post(
             "/api/v1/messages/send",
             json={
-                "channel": "whatsapp",
-                "recipient": "+573001112233",
+                "channel": "sms",
+                "recipient": "300 111-2233",
                 "body": "Tu turno inicia a las 07:00.",
                 "dry_run": True,
             },
             headers={"X-CSRF-Token": csrf},
         )
-        self.assertEqual(r_wa.status_code, 201)
+        self.assertEqual(r_sms.status_code, 201)
+        self.assertEqual(r_sms.get_json()["data"]["recipient"], "+573001112233")
+        self.assertEqual(r_sms.get_json()["data"]["status"], "queued")
 
-        # 3. Sin proveedor SMTP configurado en env (dry_run=False) -> 503 controlado
-        with patch.dict(os.environ, {"SMTP_HOST": ""}, clear=False):
-            r_unconf = admin_client.post(
+        # 2. Envío real de SMS vía Twilio mockeado
+        class _FakeResp:
+            status = 201
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+
+        with patch.dict(
+            os.environ,
+            {"TWILIO_ACCOUNT_SID": "AC123", "TWILIO_AUTH_TOKEN": "tok", "TWILIO_FROM_SMS": "+15005550006"},
+            clear=False,
+        ), patch("app.api.urlopen", return_value=_FakeResp()):
+            r_sms_real = admin_client.post(
                 "/api/v1/messages/send",
-                json={
-                    "channel": "email",
-                    "recipient": "cliente@empresa.com",
-                    "subject": "Prueba",
-                    "body": "Sin SMTP",
-                },
+                json={"channel": "sms", "recipient": "3001112233", "body": "Aviso real"},
                 headers={"X-CSRF-Token": csrf},
             )
-            self.assertEqual(r_unconf.status_code, 503)
-            self.assertEqual(r_unconf.get_json()["code"], "provider_not_configured")
+        self.assertEqual(r_sms_real.status_code, 201)
+        self.assertEqual(r_sms_real.get_json()["data"]["status"], "sent")
 
-        # 4. Payloads inválidos -> 400
+        # 3. Sin proveedor configurado en env (dry_run=False) -> 503 controlado
+        with patch.dict(os.environ, {"SMTP_HOST": "", "TWILIO_ACCOUNT_SID": ""}, clear=False):
+            r_unconf_email = admin_client.post(
+                "/api/v1/messages/send",
+                json={"channel": "email", "recipient": "cliente@empresa.com", "subject": "Prueba", "body": "Sin SMTP"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_unconf_email.status_code, 503)
+            self.assertEqual(r_unconf_email.get_json()["code"], "provider_not_configured")
+
+            r_unconf_sms = admin_client.post(
+                "/api/v1/messages/send",
+                json={"channel": "sms", "recipient": "+573001112233", "body": "Sin Twilio"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_unconf_sms.status_code, 503)
+            self.assertEqual(r_unconf_sms.get_json()["code"], "provider_not_configured")
+
+        # 4. Canales eliminados y payloads inválidos -> 400
         self.assertEqual(
             admin_client.post("/api/v1/messages/send", data="no-json", headers={"X-CSRF-Token": csrf}).status_code,
             400,
         )
-        self.assertEqual(
-            admin_client.post(
-                "/api/v1/messages/send",
-                json={"channel": "telegram", "body": "x"},
-                headers={"X-CSRF-Token": csrf},
-            ).status_code,
-            400,
-        )
+        for bad_channel in ("whatsapp", "notification", "telegram"):
+            self.assertEqual(
+                admin_client.post(
+                    "/api/v1/messages/send",
+                    json={"channel": bad_channel, "recipient": "3001112233", "body": "x"},
+                    headers={"X-CSRF-Token": csrf},
+                ).status_code,
+                400,
+                bad_channel,
+            )
         self.assertEqual(
             admin_client.post(
                 "/api/v1/messages/send",
@@ -297,7 +316,7 @@ class ApiV1TestCase(unittest.TestCase):
         self.assertEqual(
             admin_client.post(
                 "/api/v1/messages/send",
-                json={"channel": "email", "recipient": "cliente@empresa.com", "subject": "S", "body": "B", "dry_run": "false"},
+                json={"channel": "sms", "recipient": "3001112233", "body": "x" * 481, "dry_run": True},
                 headers={"X-CSRF-Token": csrf},
             ).status_code,
             400,
@@ -305,17 +324,93 @@ class ApiV1TestCase(unittest.TestCase):
         self.assertEqual(
             admin_client.post(
                 "/api/v1/messages/send",
-                json={"channel": "notification", "subject": "S", "body": "B", "user_id": 999999},
+                json={"channel": "email", "recipient": "cliente@empresa.com", "subject": "S", "body": "B", "dry_run": "false"},
+                headers={"X-CSRF-Token": csrf},
+            ).status_code,
+            400,
+        )
+
+    def test_messages_broadcast_email_and_sms(self):
+        admin_client, csrf = self._login("apiadmin")
+
+        # 1. Masivo email a todos los activos (solo Luis tiene correo -> 1 queued, 2 skipped)
+        r_email = admin_client.post(
+            "/api/v1/messages/broadcast",
+            json={
+                "channel": "email",
+                "target": "all_active",
+                "subject": "Hola {nombre}",
+                "body": "Estimado {colaborador}, recordatorio general.",
+                "dry_run": True,
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(r_email.status_code, 201)
+        data_e = r_email.get_json()["data"]
+        self.assertEqual(data_e["queued"], 1)
+        self.assertEqual(data_e["skipped_count"], 2)
+        with self.app.app_context():
+            row = fetch_one("SELECT * FROM api_outbound_messages WHERE channel='email' ORDER BY id DESC LIMIT 1")
+            self.assertEqual(row["subject"], "Hola Luis")
+            self.assertIn("Estimado Luis Campo", row["body"])
+
+        # 2. Masivo SMS por cuadrilla
+        r_sms = admin_client.post(
+            "/api/v1/messages/broadcast",
+            json={
+                "channel": "sms",
+                "target": "crew",
+                "crew_id": self.crew_a_id,
+                "body": "Hola {nombre}, salida 6:00 AM.",
+                "dry_run": True,
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(r_sms.status_code, 201)
+        data_s = r_sms.get_json()["data"]
+        self.assertEqual(data_s["queued"], 1)
+        self.assertEqual(data_s["skipped_count"], 0)
+        with self.app.app_context():
+            aud = fetch_one("SELECT * FROM audit_log WHERE action='api_message_broadcast' ORDER BY id DESC LIMIT 1")
+            self.assertIsNotNone(aud)
+
+        # 3. Proyecto inexistente -> 404
+        self.assertEqual(
+            admin_client.post(
+                "/api/v1/messages/broadcast",
+                json={"channel": "email", "target": "project", "project_id": 999999, "subject": "S", "body": "B", "dry_run": True},
                 headers={"X-CSRF-Token": csrf},
             ).status_code,
             404,
         )
 
+        # 4. Selección sin contactos válidos -> 400 no_valid_recipients
+        r_none = admin_client.post(
+            "/api/v1/messages/broadcast",
+            json={"channel": "email", "target": "selected", "employee_ids": [self.emp_other_id], "subject": "S", "body": "B", "dry_run": True},
+            headers={"X-CSRF-Token": csrf},
+        )
+        self.assertEqual(r_none.status_code, 400)
+        self.assertEqual(r_none.get_json()["code"], "no_valid_recipients")
+
+        # 5. dry_run=False sin proveedor configurado -> 503
+        with patch.dict(os.environ, {"SMTP_HOST": ""}, clear=False):
+            r_unconf = admin_client.post(
+                "/api/v1/messages/broadcast",
+                json={"channel": "email", "target": "all_active", "subject": "S", "body": "B"},
+                headers={"X-CSRF-Token": csrf},
+            )
+            self.assertEqual(r_unconf.status_code, 503)
+            self.assertEqual(r_unconf.get_json()["code"], "provider_not_configured")
+
     def test_integrations_admin_panel_access_control(self):
         admin_client, _ = self._login("apiadmin")
         resp = admin_client.get("/admin/integraciones")
         self.assertEqual(resp.status_code, 200)
-        self.assertIn("API REST v1 e Integraciones", resp.get_data(as_text=True))
+        html = resp.get_data(as_text=True)
+        self.assertIn("Envío masivo e individual (Correo / SMS)", html)
+        self.assertIn("Todos los colaboradores activos", html)
+        self.assertNotIn("WhatsApp", html)
 
         jar_client, _ = self._login("apijar")
         self.assertEqual(jar_client.get("/admin/integraciones").status_code, 403)

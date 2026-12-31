@@ -1,3 +1,4 @@
+import base64
 import csv
 import hashlib
 import hmac
@@ -6,15 +7,17 @@ import json
 import os
 import re
 import smtplib
+import uuid
 from datetime import date, datetime, timezone
 from email.message import EmailMessage
 from io import BytesIO, StringIO
-from urllib.parse import urlparse
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlparse
+from urllib.request import Request, urlopen
 
 from flask import Blueprint, current_app, g, jsonify, make_response, request, send_file
 
 from .db import execute, fetch_all, fetch_one
-from .notifications import create_notification
 from .utils import DELETE_TARGETS, audit_event, csv_safe, delete_confirmation, login_required, permission_required, roles_required, soft_delete_entity
 from .reporting import build_sig_report
 
@@ -445,8 +448,10 @@ def _csv_export_value(value):
 
 API_V1_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 API_V1_PHONE_RE = re.compile(r"^\+?[0-9]{7,15}$")
-API_V1_MESSAGE_CHANNELS = {"notification", "email", "whatsapp", "sms"}
-API_V1_MESSAGE_SEVERITIES = {"info", "warning", "danger"}
+API_V1_MESSAGE_CHANNELS = {"email", "sms"}
+API_V1_BROADCAST_TARGETS = {"all_active", "project", "crew", "selected"}
+API_V1_BROADCAST_MAX_RECIPIENTS = 500
+API_V1_SMS_MAX_LENGTH = 480
 API_V1_WEBHOOK_EVENTS = {
     "payroll.approved",
     "quotation.approved",
@@ -1017,29 +1022,74 @@ def v1_quotations_list():
     )
 
 
-# ── B. Envío de notificaciones / correos / WhatsApp / SMS ────────────────────
+# ── B. Envío de Correos (SMTP) y SMS (Twilio) — Individual y Masivo ─────────
 
-def _dispatch_smtp_email(recipient, subject, body):
+def _normalize_sms_phone(raw_phone):
+    cleaned = re.sub(r"[\s\-()]+", "", str(raw_phone or "").strip())
+    if not cleaned:
+        return None
+    if len(cleaned) == 10 and cleaned.isdigit() and cleaned.startswith("3"):
+        prefix = os.getenv("DEFAULT_SMS_COUNTRY_CODE", "+57").strip() or "+57"
+        cleaned = f"{prefix}{cleaned}"
+    if not API_V1_PHONE_RE.match(cleaned):
+        return None
+    return cleaned
+
+
+def _render_personal_template(text, full_name, first_name):
+    return (
+        str(text or "")
+        .replace("{nombre}", first_name or full_name or "")
+        .replace("{colaborador}", full_name or first_name or "")
+    )
+
+
+def _smtp_config():
     host = os.getenv("SMTP_HOST", "").strip()
     if not host:
-        return False, "provider_not_configured", "El servidor SMTP no está configurado en variables de entorno (SMTP_HOST)."
-    port = int(os.getenv("SMTP_PORT", "587"))
+        return None
+    try:
+        port = int(os.getenv("SMTP_PORT", "587"))
+    except ValueError:
+        port = 587
     smtp_user = os.getenv("SMTP_USER", "").strip()
     smtp_password = os.getenv("SMTP_PASSWORD", "")
     sender = os.getenv("SMTP_FROM", smtp_user or "no-reply@jardinesdelacosta.local").strip()
     use_tls = os.getenv("SMTP_USE_TLS", "1").strip() != "0"
+    return {
+        "host": host,
+        "port": port,
+        "user": smtp_user,
+        "password": smtp_password,
+        "sender": sender,
+        "use_tls": use_tls,
+    }
 
+
+def _twilio_config():
+    sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+    token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    from_num = os.getenv("TWILIO_FROM_SMS", "").strip()
+    if not sid or not token or not from_num:
+        return None
+    return {"sid": sid, "token": token, "from_num": from_num}
+
+
+def _dispatch_smtp_email(recipient, subject, body):
+    cfg = _smtp_config()
+    if cfg is None:
+        return False, "provider_not_configured", "El servidor SMTP no está configurado en variables de entorno (SMTP_HOST)."
     msg = EmailMessage()
-    msg["From"] = sender
+    msg["From"] = cfg["sender"]
     msg["To"] = recipient
     msg["Subject"] = subject
     msg.set_content(body)
     try:
-        with smtplib.SMTP(host, port, timeout=10) as client:
-            if use_tls:
+        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=10) as client:
+            if cfg["use_tls"]:
                 client.starttls()
-            if smtp_user and smtp_password:
-                client.login(smtp_user, smtp_password)
+            if cfg["user"] and cfg["password"]:
+                client.login(cfg["user"], cfg["password"])
             client.send_message(msg)
         return True, "sent", None
     except Exception:
@@ -1047,20 +1097,66 @@ def _dispatch_smtp_email(recipient, subject, body):
         return False, "delivery_failed", "No se pudo completar el envío por correo electrónico."
 
 
-def _dispatch_external_messaging(channel, recipient, body):
-    if channel == "whatsapp":
-        api_url = os.getenv("WHATSAPP_API_URL", "").strip()
-        api_token = os.getenv("WHATSAPP_API_TOKEN", "").strip()
-        if not api_url or not api_token:
-            return False, "provider_not_configured", "El proveedor de WhatsApp no está configurado en variables de entorno (WHATSAPP_API_URL / WHATSAPP_API_TOKEN)."
-    else:
-        sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
-        token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
-        from_num = os.getenv("TWILIO_FROM_SMS", "").strip()
-        if not sid or not token or not from_num:
-            return False, "provider_not_configured", "El proveedor de SMS no está configurado en variables de entorno (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_SMS)."
-    # Cuando las credenciales existen, se registra en cola lista para el conector externo sin exponer llaves.
-    return True, "queued", None
+def _dispatch_smtp_batch(items):
+    """Envía un lote de correos (recipient, subject, body) reutilizando una sola conexión SMTP."""
+    cfg = _smtp_config()
+    if cfg is None:
+        return None, "provider_not_configured", "El servidor SMTP no está configurado en variables de entorno (SMTP_HOST)."
+    results = []
+    try:
+        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=15) as client:
+            if cfg["use_tls"]:
+                client.starttls()
+            if cfg["user"] and cfg["password"]:
+                client.login(cfg["user"], cfg["password"])
+            for recipient, subject, body in items:
+                msg = EmailMessage()
+                msg["From"] = cfg["sender"]
+                msg["To"] = recipient
+                msg["Subject"] = subject
+                msg.set_content(body)
+                try:
+                    client.send_message(msg)
+                    results.append(("sent", None))
+                except Exception:
+                    current_app.logger.exception("Error enviando correo individual dentro del lote SMTP")
+                    results.append(("failed", "delivery_failed"))
+        return results, None, None
+    except Exception:
+        current_app.logger.exception("Error abriendo sesión SMTP para envío masivo")
+        return None, "delivery_failed", "No se pudo conectar al servidor SMTP para el envío masivo."
+
+
+def _dispatch_twilio_sms(recipient, body):
+    cfg = _twilio_config()
+    if cfg is None:
+        return (
+            False,
+            "provider_not_configured",
+            "El proveedor de SMS no está configurado en variables de entorno (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_SMS).",
+        )
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{cfg['sid']}/Messages.json"
+    form_data = urlencode({"To": recipient, "From": cfg["from_num"], "Body": body}).encode("utf-8")
+    auth_raw = f"{cfg['sid']}:{cfg['token']}".encode("utf-8")
+    auth_header = "Basic " + base64.b64encode(auth_raw).decode("ascii")
+    req = Request(
+        url,
+        data=form_data,
+        method="POST",
+        headers={
+            "Authorization": auth_header,
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+    )
+    try:
+        with urlopen(req, timeout=10) as resp:
+            status_code = getattr(resp, "status", 200)
+            if 200 <= status_code < 300:
+                return True, "sent", None
+            return False, "delivery_failed", "No se pudo completar el envío por SMS."
+    except (HTTPError, URLError, Exception):
+        current_app.logger.exception("Error enviando SMS por Twilio")
+        return False, "delivery_failed", "No se pudo completar el envío por SMS."
 
 
 @bp.post("/api/v1/messages/send")
@@ -1068,83 +1164,33 @@ def _dispatch_external_messaging(channel, recipient, body):
 @roles_required(*API_V1_MESSAGING_ROLES)
 def v1_messages_send():
     data, err = _parse_json_body(
-        required_fields=("channel", "body"),
-        allowed_fields=("channel", "recipient", "subject", "body", "user_id", "target_role", "severity", "dry_run"),
+        required_fields=("channel", "recipient", "body"),
+        allowed_fields=("channel", "recipient", "subject", "body", "dry_run"),
     )
     if err:
         return err
 
     channel = str(data["channel"]).strip().lower()
     if channel not in API_V1_MESSAGE_CHANNELS:
+        return _api_error("Canal no soportado. Usa: email o sms.", 400, "validation_error")
+
+    body = str(data["body"]).strip()
+    max_body = API_V1_SMS_MAX_LENGTH if channel == "sms" else 2000
+    if not body or len(body) > max_body:
         return _api_error(
-            "Canal no soportado. Usa: notification, email, whatsapp o sms.",
+            f"El mensaje ('body') debe tener entre 1 y {max_body} caracteres para {channel}.",
             400,
             "validation_error",
         )
-    body = str(data["body"]).strip()
-    if not body or len(body) > 2000:
-        return _api_error("El mensaje ('body') debe tener entre 1 y 2000 caracteres.", 400, "validation_error")
 
     subject = str(data.get("subject") or "").strip()
     if len(subject) > 200:
         return _api_error("El asunto ('subject') no puede superar 200 caracteres.", 400, "validation_error")
 
-    severity = str(data.get("severity") or "info").strip().lower()
-    if severity not in API_V1_MESSAGE_SEVERITIES:
-        return _api_error("Severidad inválida. Usa: info, warning o danger.", 400, "validation_error")
-
     raw_dry_run = data.get("dry_run", False)
     if not isinstance(raw_dry_run, bool):
         return _api_error("El campo 'dry_run' debe ser booleano (true/false).", 400, "validation_error")
     dry_run = raw_dry_run
-
-    if channel == "notification":
-        if not subject:
-            return _api_error("El campo 'subject' es obligatorio para notificaciones internas.", 400, "validation_error")
-        target_user_id = data.get("user_id")
-        target_role = str(data.get("target_role") or "").strip().lower() or None
-        if target_user_id is None and not target_role:
-            return _api_error("Indica 'user_id' o 'target_role' para enviar una notificación.", 400, "validation_error")
-        if target_user_id is not None:
-            if not isinstance(target_user_id, int) or isinstance(target_user_id, bool) or target_user_id <= 0:
-                return _api_error("El campo 'user_id' debe ser un entero positivo.", 400, "validation_error")
-            user_row = fetch_one("SELECT id, email FROM users WHERE id=%s AND is_active=1", (target_user_id,))
-            if user_row is None:
-                return _api_error("Usuario destino no encontrado o inactivo.", 404, "not_found")
-            recipient_label = f"user:{target_user_id}"
-        else:
-            role_row = fetch_one("SELECT name FROM roles WHERE name=%s", (target_role,))
-            if role_row is None:
-                return _api_error("Rol destino no encontrado.", 404, "not_found")
-            recipient_label = f"role:{target_role}"
-
-        notif_id, _created = create_notification(
-            "system",
-            subject,
-            body,
-            severity=severity,
-            user_id=target_user_id,
-            target_role=target_role,
-        )
-        msg_id = execute(
-            """
-            INSERT INTO api_outbound_messages (channel, recipient, subject, body, provider, status, metadata_json, created_by)
-            VALUES ('notification', %s, %s, %s, 'erp_internal', 'sent', %s, %s)
-            RETURNING id
-            """,
-            (recipient_label, subject, body, json.dumps({"notification_id": notif_id, "severity": severity}), g.user["id"]),
-        ).lastrowid
-        audit_event(
-            "api_message_dispatch",
-            "api",
-            "api_outbound_messages",
-            msg_id,
-            after={"channel": channel, "recipient": recipient_label, "status": "sent"},
-        )
-        return _api_ok(
-            {"id": msg_id, "channel": channel, "status": "sent", "notification_id": notif_id},
-            status=201,
-        )
 
     recipient = str(data.get("recipient") or "").strip()
     if channel == "email":
@@ -1161,17 +1207,22 @@ def v1_messages_send():
                 return _api_error(err_msg, http_code, code_or_status)
             status_val, provider = code_or_status, "smtp"
     else:
-        normalized_phone = re.sub(r"[\s\-()]+", "", recipient)
-        if not API_V1_PHONE_RE.match(normalized_phone):
-            return _api_error("El campo 'recipient' debe ser un número telefónico válido (ej. +573001234567).", 400, "validation_error")
+        normalized_phone = _normalize_sms_phone(recipient)
+        if not normalized_phone:
+            return _api_error(
+                "El campo 'recipient' debe ser un número telefónico válido (ej. +573001234567 o 3001234567).",
+                400,
+                "validation_error",
+            )
         recipient = normalized_phone
         if dry_run:
-            status_val, provider = "queued", f"{channel}_dry_run"
+            status_val, provider = "queued", "sms_dry_run"
         else:
-            ok, code_or_status, err_msg = _dispatch_external_messaging(channel, recipient, body)
+            ok, code_or_status, err_msg = _dispatch_twilio_sms(recipient, body)
             if not ok:
-                return _api_error(err_msg, 503, code_or_status)
-            status_val, provider = code_or_status, channel
+                http_code = 503 if code_or_status == "provider_not_configured" else 502
+                return _api_error(err_msg, http_code, code_or_status)
+            status_val, provider = code_or_status, "twilio_sms"
 
     msg_id = execute(
         """
@@ -1190,6 +1241,262 @@ def v1_messages_send():
     )
     return _api_ok(
         {"id": msg_id, "channel": channel, "recipient": recipient, "status": status_val, "dry_run": dry_run},
+        status=201,
+    )
+
+
+@bp.post("/api/v1/messages/broadcast")
+@login_required
+@roles_required(*API_V1_MESSAGING_ROLES)
+def v1_messages_broadcast():
+    """Envío masivo de Correo (SMTP) o SMS (Twilio) a colaboradores del ERP."""
+    data, err = _parse_json_body(
+        required_fields=("channel", "target", "body"),
+        allowed_fields=("channel", "target", "project_id", "crew_id", "employee_ids", "subject", "body", "dry_run"),
+    )
+    if err:
+        return err
+
+    channel = str(data["channel"]).strip().lower()
+    if channel not in API_V1_MESSAGE_CHANNELS:
+        return _api_error("Canal no soportado. Usa: email o sms.", 400, "validation_error")
+
+    target = str(data["target"]).strip().lower()
+    if target not in API_V1_BROADCAST_TARGETS:
+        return _api_error(
+            "Audiencia inválida. Usa: all_active, project, crew o selected.",
+            400,
+            "validation_error",
+        )
+
+    raw_dry_run = data.get("dry_run", False)
+    if not isinstance(raw_dry_run, bool):
+        return _api_error("El campo 'dry_run' debe ser booleano (true/false).", 400, "validation_error")
+    dry_run = raw_dry_run
+
+    body = str(data["body"]).strip()
+    max_body = API_V1_SMS_MAX_LENGTH if channel == "sms" else 2000
+    if not body or len(body) > max_body:
+        return _api_error(
+            f"El mensaje ('body') debe tener entre 1 y {max_body} caracteres para {channel}.",
+            400,
+            "validation_error",
+        )
+
+    subject = str(data.get("subject") or "").strip()
+    if channel == "email" and not subject:
+        return _api_error("El campo 'subject' es obligatorio para correos electrónicos.", 400, "validation_error")
+    if len(subject) > 200:
+        return _api_error("El asunto ('subject') no puede superar 200 caracteres.", 400, "validation_error")
+
+    # Verificar proveedor antes de resolver/ejecutar si no es modo prueba
+    if not dry_run:
+        if channel == "email" and _smtp_config() is None:
+            return _api_error(
+                "El servidor SMTP no está configurado en variables de entorno (SMTP_HOST).",
+                503,
+                "provider_not_configured",
+            )
+        if channel == "sms" and _twilio_config() is None:
+            return _api_error(
+                "El proveedor de SMS no está configurado en variables de entorno (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_SMS).",
+                503,
+                "provider_not_configured",
+            )
+
+    if target == "all_active":
+        rows = fetch_all(
+            """
+            SELECT id, first_name, last_name, email, phone
+            FROM employees
+            WHERE status = 'active' AND deleted_at IS NULL
+            ORDER BY last_name, first_name
+            """
+        )
+    elif target == "project":
+        project_id = data.get("project_id")
+        if not isinstance(project_id, int) or isinstance(project_id, bool) or project_id <= 0:
+            return _api_error("El campo 'project_id' debe ser un entero positivo.", 400, "validation_error")
+        if fetch_one("SELECT id FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,)) is None:
+            return _api_error("Proyecto no encontrado.", 404, "not_found")
+        rows = fetch_all(
+            """
+            SELECT DISTINCT e.id, e.first_name, e.last_name, e.email, e.phone
+            FROM employees e
+            WHERE e.status = 'active' AND e.deleted_at IS NULL
+              AND (
+                  EXISTS (SELECT 1 FROM project_assignments pa WHERE pa.project_id = %s AND pa.employee_id = e.id)
+                  OR EXISTS (
+                      SELECT 1 FROM crews c
+                      JOIN crew_members cm ON cm.crew_id = c.id
+                      WHERE c.project_id = %s AND cm.employee_id = e.id AND c.deleted_at IS NULL
+                  )
+              )
+            ORDER BY e.last_name, e.first_name
+            """,
+            (project_id, project_id),
+        )
+    elif target == "crew":
+        crew_id = data.get("crew_id")
+        if not isinstance(crew_id, int) or isinstance(crew_id, bool) or crew_id <= 0:
+            return _api_error("El campo 'crew_id' debe ser un entero positivo.", 400, "validation_error")
+        if fetch_one("SELECT id FROM crews WHERE id = %s AND deleted_at IS NULL", (crew_id,)) is None:
+            return _api_error("Cuadrilla no encontrada.", 404, "not_found")
+        rows = fetch_all(
+            """
+            SELECT e.id, e.first_name, e.last_name, e.email, e.phone
+            FROM employees e
+            JOIN crew_members cm ON cm.employee_id = e.id
+            WHERE cm.crew_id = %s AND e.status = 'active' AND e.deleted_at IS NULL
+            ORDER BY e.last_name, e.first_name
+            """,
+            (crew_id,),
+        )
+    else:
+        raw_ids = data.get("employee_ids")
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return _api_error(
+                "El campo 'employee_ids' debe ser una lista no vacía de IDs de colaboradores.",
+                400,
+                "validation_error",
+            )
+        if any(not isinstance(x, int) or isinstance(x, bool) or x <= 0 for x in raw_ids):
+            return _api_error(
+                "Todos los elementos de 'employee_ids' deben ser enteros positivos.",
+                400,
+                "validation_error",
+            )
+        unique_ids = sorted(set(raw_ids))
+        if len(unique_ids) > API_V1_BROADCAST_MAX_RECIPIENTS:
+            return _api_error(
+                f"Máximo {API_V1_BROADCAST_MAX_RECIPIENTS} colaboradores por envío masivo.",
+                400,
+                "validation_error",
+            )
+        placeholders = ", ".join("%s" for _ in unique_ids)
+        rows = fetch_all(
+            f"""
+            SELECT id, first_name, last_name, email, phone
+            FROM employees
+            WHERE id IN ({placeholders}) AND status = 'active' AND deleted_at IS NULL
+            ORDER BY last_name, first_name
+            """,
+            unique_ids,
+        )
+
+    recipients = []
+    skipped = []
+    seen_contacts = set()
+    for row in rows:
+        first_name = (row["first_name"] or "").strip()
+        last_name = (row["last_name"] or "").strip()
+        full_name = f"{first_name} {last_name}".strip()
+        if channel == "email":
+            contact = (row["email"] or "").strip().lower()
+            if not contact or not API_V1_EMAIL_RE.match(contact):
+                skipped.append({"employee_id": row["id"], "name": full_name, "reason": "Sin correo válido"})
+                continue
+        else:
+            contact = _normalize_sms_phone(row["phone"])
+            if not contact:
+                skipped.append({"employee_id": row["id"], "name": full_name, "reason": "Sin teléfono válido"})
+                continue
+        if contact in seen_contacts:
+            continue
+        seen_contacts.add(contact)
+        p_subject = _render_personal_template(subject, full_name, first_name) if channel == "email" else None
+        p_body = _render_personal_template(body, full_name, first_name)
+        recipients.append({
+            "employee_id": row["id"],
+            "name": full_name,
+            "contact": contact,
+            "subject": p_subject,
+            "body": p_body,
+        })
+
+    if not recipients:
+        return _api_error(
+            "Ningún colaborador seleccionado tiene un contacto válido para este canal.",
+            400,
+            "no_valid_recipients",
+            {"skipped": skipped},
+        )
+    if len(recipients) > API_V1_BROADCAST_MAX_RECIPIENTS:
+        return _api_error(
+            f"El envío supera el límite de {API_V1_BROADCAST_MAX_RECIPIENTS} destinatarios por lote.",
+            400,
+            "validation_error",
+        )
+
+    batch_id = f"bch_{uuid.uuid4().hex[:12]}"
+    sent_count = 0
+    queued_count = 0
+    failed_count = 0
+
+    if dry_run:
+        provider = "smtp_dry_run" if channel == "email" else "sms_dry_run"
+        dispatch_outcomes = [("queued", None) for _ in recipients]
+    elif channel == "email":
+        provider = "smtp"
+        batch_items = [(r["contact"], r["subject"], r["body"]) for r in recipients]
+        dispatch_outcomes, err_code, err_msg = _dispatch_smtp_batch(batch_items)
+        if dispatch_outcomes is None:
+            http_code = 503 if err_code == "provider_not_configured" else 502
+            return _api_error(err_msg, http_code, err_code)
+    else:
+        provider = "twilio_sms"
+        dispatch_outcomes = []
+        for r in recipients:
+            ok, st_or_err, _ = _dispatch_twilio_sms(r["contact"], r["body"])
+            dispatch_outcomes.append(("sent", None) if ok else ("failed", st_or_err))
+
+    for rec, (status_val, err_tag) in zip(recipients, dispatch_outcomes):
+        if status_val == "sent":
+            sent_count += 1
+        elif status_val == "queued":
+            queued_count += 1
+        else:
+            failed_count += 1
+        meta = {"batch_id": batch_id, "employee_id": rec["employee_id"], "dry_run": dry_run}
+        if err_tag:
+            meta["error"] = err_tag
+        execute(
+            """
+            INSERT INTO api_outbound_messages (channel, recipient, subject, body, provider, status, metadata_json, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (channel, rec["contact"], rec["subject"], rec["body"], provider, status_val, json.dumps(meta), g.user["id"]),
+        )
+
+    audit_event(
+        "api_message_broadcast",
+        "api",
+        "api_outbound_messages",
+        metadata={
+            "batch_id": batch_id,
+            "channel": channel,
+            "target": target,
+            "dry_run": dry_run,
+            "total_recipients": len(recipients),
+            "sent": sent_count,
+            "queued": queued_count,
+            "failed": failed_count,
+            "skipped": len(skipped),
+        },
+    )
+    return _api_ok(
+        {
+            "batch_id": batch_id,
+            "channel": channel,
+            "target": target,
+            "dry_run": dry_run,
+            "total_matched": len(rows),
+            "sent": sent_count,
+            "queued": queued_count,
+            "failed": failed_count,
+            "skipped_count": len(skipped),
+            "skipped": skipped,
+        },
         status=201,
     )
 

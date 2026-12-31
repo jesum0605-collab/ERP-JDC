@@ -297,11 +297,28 @@ class ApiV1TestCase(unittest.TestCase):
         self.assertEqual(
             admin_client.post(
                 "/api/v1/messages/send",
+                json={"channel": "email", "recipient": "cliente@empresa.com", "subject": "S", "body": "B", "dry_run": "false"},
+                headers={"X-CSRF-Token": csrf},
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            admin_client.post(
+                "/api/v1/messages/send",
                 json={"channel": "notification", "subject": "S", "body": "B", "user_id": 999999},
                 headers={"X-CSRF-Token": csrf},
             ).status_code,
             404,
         )
+
+    def test_integrations_admin_panel_access_control(self):
+        admin_client, _ = self._login("apiadmin")
+        resp = admin_client.get("/admin/integraciones")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("API REST v1 e Integraciones", resp.get_data(as_text=True))
+
+        jar_client, _ = self._login("apijar")
+        self.assertEqual(jar_client.get("/admin/integraciones").status_code, 403)
 
     def test_integrations_webhooks_accounting_payroll_and_reports(self):
         admin_client, csrf = self._login("apiadmin")
@@ -336,6 +353,14 @@ class ApiV1TestCase(unittest.TestCase):
             admin_client.post(
                 "/api/v1/integrations/webhooks",
                 json={"name": "Malo", "target_url": "https://hooks.example.com/x", "event_types": ["evento.falso"]},
+                headers={"X-CSRF-Token": csrf},
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            admin_client.post(
+                "/api/v1/integrations/webhooks",
+                json={"name": "Malo", "target_url": "https://hooks.example.com/x", "event_types": ["payroll.approved"], "is_active": "false"},
                 headers={"X-CSRF-Token": csrf},
             ).status_code,
             400,

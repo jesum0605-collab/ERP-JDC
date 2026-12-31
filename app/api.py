@@ -1093,7 +1093,10 @@ def v1_messages_send():
     if severity not in API_V1_MESSAGE_SEVERITIES:
         return _api_error("Severidad inválida. Usa: info, warning o danger.", 400, "validation_error")
 
-    dry_run = bool(data.get("dry_run", False))
+    raw_dry_run = data.get("dry_run", False)
+    if not isinstance(raw_dry_run, bool):
+        return _api_error("El campo 'dry_run' debe ser booleano (true/false).", 400, "validation_error")
+    dry_run = raw_dry_run
 
     if channel == "notification":
         if not subject:
@@ -1240,7 +1243,10 @@ def v1_webhooks_create():
             "validation_error",
             {"allowed_events": sorted(API_V1_WEBHOOK_EVENTS)},
         )
-    is_active = 1 if data.get("is_active", True) else 0
+    raw_is_active = data.get("is_active", True)
+    if not isinstance(raw_is_active, bool):
+        return _api_error("El campo 'is_active' debe ser booleano (true/false).", 400, "validation_error")
+    is_active = 1 if raw_is_active else 0
 
     webhook_id = execute(
         """

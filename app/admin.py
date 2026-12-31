@@ -1,4 +1,7 @@
-from flask import Blueprint, flash, g, redirect, render_template, request, url_for
+import json
+import os
+
+from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 from werkzeug.security import generate_password_hash
 
 from .db import IntegrityError, execute, fetch_all, fetch_one, transaction
@@ -479,3 +482,47 @@ def user_status_update(user_id):
         audit_event("change_status", "users", "users", user_id, before={"is_active": user["is_active"]}, after={"is_active": new_status})
         flash("Estado del usuario actualizado.", "success")
     return redirect(url_for("admin.users_list"))
+
+
+@bp.get("/integraciones")
+@login_required
+@roles_required("admin", "gerencia")
+def integrations_panel():
+    providers = {
+        "smtp": bool(os.getenv("SMTP_HOST", "").strip()),
+        "whatsapp": bool(os.getenv("WHATSAPP_API_URL", "").strip() and os.getenv("WHATSAPP_API_TOKEN", "").strip()),
+        "sms": bool(
+            os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+            and os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+            and os.getenv("TWILIO_FROM_SMS", "").strip()
+        ),
+        "webhook_hmac": bool((current_app.config.get("ERP_WEBHOOK_SECRET") or os.getenv("ERP_WEBHOOK_SECRET", "")).strip()),
+    }
+    raw_webhooks = fetch_all(
+        "SELECT id, name, target_url, event_types, is_active, created_at FROM api_webhooks ORDER BY id DESC"
+    )
+    webhooks = []
+    for row in raw_webhooks:
+        item = dict(row)
+        try:
+            item["event_types"] = json.loads(item["event_types"] or "[]")
+        except Exception:
+            item["event_types"] = []
+        webhooks.append(item)
+    recent_messages = fetch_all(
+        """
+        SELECT m.id, m.channel, m.recipient, m.subject, m.provider, m.status, m.created_at,
+               u.full_name AS actor_name
+        FROM api_outbound_messages m
+        LEFT JOIN users u ON u.id = m.created_by
+        ORDER BY m.id DESC LIMIT 20
+        """
+    )
+    roles = fetch_all("SELECT name, description FROM roles ORDER BY name")
+    return render_template(
+        "admin/integrations.html",
+        providers=providers,
+        webhooks=webhooks,
+        recent_messages=recent_messages,
+        roles=roles,
+    )

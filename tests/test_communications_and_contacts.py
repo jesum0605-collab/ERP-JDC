@@ -231,6 +231,55 @@ class CommunicationsAndContactsTestCase(unittest.TestCase):
         jar_client, _ = self._login("cjar")
         self.assertEqual(jar_client.get("/comunicaciones").status_code, 403)
 
+    def test_collaborator_self_contact_update_and_extra_recipients(self):
+        # Vincular usuario cjar con emp_1
+        with self.app.app_context():
+            execute("UPDATE users SET employee_id=%s, username='101010' WHERE id=%s", (self.emp_1, self.jar_id))
+            get_db().commit()
+
+        jar_client, jar_csrf = self._login("101010")
+        # 1. El colaborador registra su propio correo y celular
+        r_self = jar_client.post(
+            f"/rrhh/empleados/{self.emp_1}/mi-contacto",
+            data={"csrf_token": jar_csrf, "email": "carlos.nuevo@correo.com", "phone": "3209998877"},
+            follow_redirects=True,
+        )
+        self.assertEqual(r_self.status_code, 200)
+        self.assertIn("carlos.nuevo@correo.com", r_self.get_data(as_text=True))
+
+        # 2. No puede editar el contacto de otro colaborador (403)
+        r_other = jar_client.post(
+            f"/rrhh/empleados/{self.emp_2}/mi-contacto",
+            data={"csrf_token": jar_csrf, "email": "hack@correo.com", "phone": "3000000000"},
+        )
+        self.assertEqual(r_other.status_code, 403)
+
+        # 3. Se refleja al instante en Comunicaciones y también permite extra_recipients al vuelo
+        admin_client, admin_csrf = self._login("cadmin")
+        comm_html = admin_client.get("/comunicaciones").get_data(as_text=True)
+        self.assertIn("carlos.nuevo@correo.com", comm_html)
+
+        r_extra = admin_client.post(
+            "/comunicaciones/enviar",
+            data={
+                "csrf_token": admin_csrf,
+                "channel": "email",
+                "audience": "selected_employees",
+                "employee_ids": str(self.emp_1),
+                "extra_recipients": "invitado@externo.com",
+                "subject": "Aviso {nombre}",
+                "body": "Hola {nombre}, prueba con correo extra.",
+                "dry_run": "1",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(r_extra.status_code, 200)
+        with self.app.app_context():
+            m1 = fetch_one("SELECT * FROM api_outbound_messages WHERE recipient='carlos.nuevo@correo.com'")
+            m2 = fetch_one("SELECT * FROM api_outbound_messages WHERE recipient='invitado@externo.com'")
+            self.assertIsNotNone(m1)
+            self.assertIsNotNone(m2)
+
     def test_upgraded_pdf_epp_multipage_and_long_signatures(self):
         from pathlib import Path
         from pypdf import PdfReader

@@ -1061,6 +1061,50 @@ def employee_contacts_bulk():
     return render_template("employees/contacts.html", employees=employees, stats=stats)
 
 
+@bp.post("/empleados/<int:employee_id>/mi-contacto")
+@login_required
+def employee_self_contact_update(employee_id):
+    """Permite al colaborador registrar/actualizar su propio correo y celular (o a RR.HH./admin)."""
+    employee = fetch_one(
+        "SELECT id, identification_number, first_name, last_name, email, phone FROM employees WHERE id=%s AND deleted_at IS NULL",
+        (employee_id,),
+    )
+    if employee is None:
+        return render_template("error.html", code=404, message="Colaborador no encontrado."), 404
+    is_own = employee["identification_number"] == g.user["username"] or (
+        g.user["employee_id"] and int(g.user["employee_id"]) == int(employee["id"])
+    )
+    if not is_own and not can_manage_people():
+        return render_template("error.html", code=403, message="Solo puedes actualizar tus propios datos de contacto."), 403
+
+    raw_email = request.form.get("email", "")
+    raw_phone = request.form.get("phone", "")
+    new_email = _clean_contact_email(raw_email)
+    new_phone = _clean_contact_phone(raw_phone)
+    if new_email == "__invalid__":
+        flash("Escribe un correo electrónico válido (ejemplo: nombre@correo.com).", "danger")
+        return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+    if new_phone == "__invalid__":
+        flash("Escribe un número de celular válido (solo dígitos, entre 7 y 15).", "danger")
+        return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+
+    with transaction():
+        execute(
+            "UPDATE employees SET email=%s, phone=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
+            (new_email, new_phone, employee_id),
+        )
+        audit_event(
+            "update_contact",
+            "rrhh",
+            "employees",
+            employee_id,
+            before={"email": employee["email"], "phone": employee["phone"]},
+            after={"email": new_email, "phone": new_phone, "self_service": bool(is_own)},
+        )
+    flash("Tu correo y número de celular fueron actualizados. Ya aparecen reflejados en Comunicaciones.", "success")
+    return redirect(url_for("employees.employee_profile", employee_id=employee_id))
+
+
 @bp.get("/empleados/contactos.csv")
 @login_required
 @roles_required("admin", "gerencia", "rrhh", "asistente_administrativa")

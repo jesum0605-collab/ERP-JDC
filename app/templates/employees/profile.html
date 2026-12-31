@@ -35,15 +35,50 @@
 <section class="grid grid-cols-1 {{ 'lg:grid-cols-12' if can_view_salary|default(false) else '' }} gap-6 items-start">
   <div class="{{ 'lg:col-span-5' if can_view_salary|default(false) else 'max-w-3xl w-full' }} flex flex-col gap-6">
     <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-      <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-2">
+      <div class="px-5 py-4 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-2">
         <h2 class="font-headline text-headline-md text-on-surface">Datos del colaborador</h2>
-        {% if can_edit_photo|default(false) %}
-        <button type="button" onclick="var b=document.getElementById('photo-upload-box');b.classList.toggle('hidden');" class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-subtle bg-surface-subtle text-on-surface hover:bg-outline-subtle/50 font-label text-label-sm">
-          <span class="material-symbols-outlined text-[15px]" aria-hidden="true">photo_camera</span>
-          <span>Cambiar foto</span>
-        </button>
-        {% endif %}
+        <div class="flex flex-wrap items-center gap-1.5">
+          {% if is_own_profile|default(false) or can_manage|default(false) %}
+          <button type="button" onclick="var c=document.getElementById('contact-update-box');c.classList.toggle('hidden');" class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-primary/35 bg-primary-container/50 text-on-primary-container hover:bg-primary-container font-label text-label-sm">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">mail</span>
+            <span>{{ 'Registrar correo / celular' if (not employee.email or not employee.phone) else 'Actualizar contacto' }}</span>
+          </button>
+          {% endif %}
+          {% if can_edit_photo|default(false) %}
+          <button type="button" onclick="var b=document.getElementById('photo-upload-box');b.classList.toggle('hidden');" class="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-outline-subtle bg-surface-subtle text-on-surface hover:bg-outline-subtle/50 font-label text-label-sm">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">photo_camera</span>
+            <span>Cambiar foto</span>
+          </button>
+          {% endif %}
+        </div>
       </div>
+      {% if is_own_profile|default(false) or can_manage|default(false) %}
+      <div id="contact-update-box" class="{% if is_own_profile|default(false) and (not employee.email or not employee.phone) %}{% else %}hidden {% endif %}px-5 py-4 bg-primary-container/20 border-b border-outline-subtle">
+        <form method="post" action="{{ url_for('employees.employee_self_contact_update', employee_id=employee.id) }}" class="flex flex-col gap-2.5">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="font-label text-label-md text-on-surface">
+            {% if is_own_profile|default(false) %}Registra o actualiza tu correo y celular{% else %}Actualizar correo y celular{% endif %}
+          </div>
+          <p class="font-body text-body-sm text-on-surface-muted">Estos datos se reflejan de inmediato en el módulo de Comunicaciones para enviarte avisos y documentos.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-[11px] text-on-surface-muted">Correo electrónico</span>
+              <input type="email" name="email" value="{{ employee.email or '' }}" placeholder="tu.correo@ejemplo.com" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-[11px] text-on-surface-muted">Número de celular</span>
+              <input type="tel" name="phone" value="{{ employee.phone or '' }}" placeholder="3001234567" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+            </label>
+          </div>
+          <div class="flex justify-end">
+            <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">save</span>
+              <span>Guardar contacto</span>
+            </button>
+          </div>
+        </form>
+      </div>
+      {% endif %}
       {% if can_edit_photo|default(false) %}
       <div id="photo-upload-box" class="hidden px-5 py-4 bg-surface-subtle/60 border-b border-outline-subtle">
         <form method="post" enctype="multipart/form-data" action="{{ url_for('employees.employee_photo_upload', employee_id=employee.id) }}" class="flex flex-col gap-2.5">
@@ -68,8 +103,12 @@
           <dd class="sm:col-span-2 font-body text-body-md text-on-surface">{{ employee.position or '—' }}</dd>
         </div>
         <div class="px-5 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
-          <dt class="font-label text-label-md text-on-surface-muted">Teléfono</dt>
-          <dd class="sm:col-span-2 font-body text-body-md text-on-surface">{{ employee.phone or '—' }}</dd>
+          <dt class="font-label text-label-md text-on-surface-muted">Correo</dt>
+          <dd class="sm:col-span-2 font-body text-body-md text-on-surface break-all">{{ employee.email or 'Sin registrar' }}</dd>
+        </div>
+        <div class="px-5 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
+          <dt class="font-label text-label-md text-on-surface-muted">Teléfono / Celular</dt>
+          <dd class="sm:col-span-2 font-mono text-mono-sm text-on-surface">{{ employee.phone or 'Sin registrar' }}</dd>
         </div>
         {% if can_view_salary|default(false) %}
         <div class="px-5 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">

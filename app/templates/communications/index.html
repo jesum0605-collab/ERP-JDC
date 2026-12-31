@@ -185,6 +185,14 @@
         </label>
       </div>
 
+      <!-- Campo siempre visible para escribir correo/celular al vuelo sin cambiar de audiencia -->
+      <div id="extra-recipients-wrap">
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-sm text-on-surface-muted">También enviar a otro(s) correo(s) o celular(es) al momento (opcional)</span>
+          <input type="text" name="extra_recipients" placeholder="correo1@dominio.com, correo2@dominio.com (o 3001234567 para SMS)" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+      </div>
+
       <!-- Asunto (solo correo) -->
       <div id="subject-wrap" class="flex flex-col gap-1">
         <label for="comm-subject" class="font-label text-label-md text-on-surface">Asunto del correo *</label>
@@ -404,6 +412,7 @@
     document.getElementById("aud-clients").classList.toggle("hidden", aud !== "clients");
     document.getElementById("aud-contractors").classList.toggle("hidden", aud !== "contractors");
     document.getElementById("aud-free").classList.toggle("hidden", aud !== "free");
+    document.getElementById("extra-recipients-wrap").classList.toggle("hidden", aud === "free");
 
     dryrunEl.checked = !providerReady[ch];
     updatePreview();

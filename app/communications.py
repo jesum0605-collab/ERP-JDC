@@ -753,6 +753,26 @@ def send_communication():
         flash("Audiencia seleccionada no válida.", "danger")
         return redirect(url_for("communications.index"))
 
+    # Permitir además escribir correo(s) o celular(es) destino directamente al momento de enviar
+    raw_extra = (request.form.get("extra_recipients") or "").strip()
+    if raw_extra and audience != "free":
+        for tok in [t.strip() for t in re.split(r"[,;\n]+", raw_extra) if t.strip()]:
+            fallback_name = tok.split("@")[0].replace(".", " ").title() if "@" in tok else "Destinatario"
+            ctx = {
+                **base_ctx,
+                "nombre": fallback_name.split()[0] if fallback_name else "Estimado(a)",
+                "nombre_completo": fallback_name,
+                "colaborador": fallback_name,
+                "correo": tok.lower() if "@" in tok else "",
+                "celular": tok if "@" not in tok else "",
+            }
+            candidates.append({
+                "label": tok,
+                "email": tok if channel == "email" else None,
+                "phone": tok if channel == "sms" else None,
+                "ctx": ctx,
+            })
+
     prepared = []
     skipped = []
     seen = set()

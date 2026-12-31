@@ -4,18 +4,13 @@
 - **Estado:** Listo en `main` (carga masiva de contactos, consola de configuración `/admin/integraciones`, módulo `/comunicaciones` y mejoras de PDFs verificados).
 - **Rama y commit:** `main` (sobre `a99f6e2`; ver último commit en `git log -1 --oneline`).
 - **Qué se cambió:**
-  - `app/db.py`: tablas aditivas `system_settings` (con soporte de secretos cifrados) y `communication_templates` (9 plantillas base sembradas).
-  - `app/settings_store.py`: almacén de configuración SMTP / Twilio SMS / Webhook HMAC en BD cifrada con respaldo automático a `.env`.
-  - `app/employees.py` + `app/templates/employees/contacts.html` + `list.html`: nueva vista `/rrhh/empleados/contactos` y plantilla `/rrhh/empleados/contactos.csv` para editar en tabla o importar desde Excel/CSV correos y celulares de colaboradores (más filtro rápido *Sin correo o celular* en `/rrhh/empleados`).
-  - `app/admin.py` + `app/templates/admin/integrations.html`: `/admin/integraciones` refactorizado para ser **solo consola de configuración** (SMTP con botón *Probar conexión*, Twilio SMS, secreto HMAC de webhooks, webhooks salientes y diagnóstico técnico GET); los envíos operativos pasaron a `/comunicaciones`.
-  - `app/communications.py` + `app/templates/communications/index.html` + `app/__init__.py` + `app/templates/base.html`: nuevo módulo **Comunicaciones** (`/comunicaciones`) para enviar todo tipo de correos (HTML institucional, CC/CCO, Reply-To, adjuntos subidos hasta 15 MB, documentos oficiales/cotizaciones PDF del ERP) y SMS a colaboradores (todos, por proyecto, por cuadrilla o selección manual), clientes, contratistas o destinatarios externos, con **18 campos de relleno automático**, vista previa en vivo y guardado de plantillas propias.
-  - `app/api.py`: reutiliza `settings_store` y `communications` (soporta `cc`, `bcc`, `reply_to`, `use_html` y añade `POST /api/v1/integrations/test-smtp`).
-  - `app/documents.py` + `app/templates/documents/index.html`: paginación real multipágina en tabla de dotación/EPP (`JDC-SST-EPP-001`), auto-ajuste de texto (`stringWidth`) en líneas de firma de documentos SIG y cotizaciones para evitar solapamientos, mayor separación visual en cabecera de `Relación de Personal`, tokens `{correo}`/`{celular}` y soporte de llaves simples `{campo}` en plantillas personalizadas, más botón **Enviar** directo en el historial de documentos hacia `/comunicaciones?attach_doc=<id>`.
-  - `tests/test_communications_and_contacts.py` + `tests/test_api_v1.py`: 4 pruebas nuevas cubriendo carga masiva de contactos, cifrado de configuración en `/admin/integraciones`, módulo `/comunicaciones` (auto-relleno, adjuntos, plantillas, RBAC) y paginación multipágina de EPP; mock actualizado en `test_api_v1.py`.
+  - `app/employees.py` + `app/templates/employees/profile.html`: nuevo endpoint `POST /rrhh/empleados/<id>/mi-contacto` para que el propio colaborador (o RR.HH./admin) registre o actualice su correo y celular desde **Mi perfil** (bloque visible automáticamente cuando falta alguno), reflejándose al instante en Comunicaciones y auditado en `audit_log`.
+  - `app/communications.py` + `app/templates/communications/index.html`: campo siempre visible **También enviar a otro(s) correo(s) o celular(es) al momento** (`extra_recipients`) para añadir destinos libres sin cambiar de audiencia.
+  - `tests/test_communications_and_contacts.py`: nueva prueba `test_collaborator_self_contact_update_and_extra_recipients` (auto-registro, bloqueo `403` para terceros, reflejo en `/comunicaciones` y envío con `extra_recipients`).
+  - (Sobre `e14e2e5`: carga masiva de contactos, consola de configuración `/admin/integraciones`, módulo `/comunicaciones` y mejoras PDF).
 - **Tests ejecutados:**
   - `compileall -q app`: OK (`exit=0`)
   - Compilación de plantillas Jinja2: **61/61 OK** (`exit=0`)
-  - `unittest discover -s tests -v`: **62/62 OK** (61 OK en corrida global + `test_api_v1` 8/8 OK tras ajustar el target del mock a `app.communications.urlopen`)
-  - `test_core.py`: **6/6 OK** (`exit=0`)
+  - `unittest tests.test_communications_and_contacts -v`: **5/5 OK** (`exit=0`)
 - **Siguiente paso:** Reiniciar Waitress (`Ctrl + C` → `N` en `start_erp.cmd`), cargar correos/celulares en **Personal → Correos y celulares** y configurar SMTP/SMS directamente desde **Administración → API e integraciones**.
 - **No tocar:** `.env`, `instance/`, `__pycache__/`, ni contaminar la base de datos PostgreSQL 16 en vivo (`jardines`).

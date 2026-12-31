@@ -18,6 +18,8 @@ import mimetypes
 from pathlib import Path
 import re
 import smtplib
+import socket
+import ssl
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -333,23 +335,53 @@ def build_mime_email(
     return msg
 
 
+def _open_smtp_client(cfg: dict, timeout: int = 12):
+    """Abre conexión SMTP soportando tanto SSL implícito (puerto 465) como STARTTLS (587/25)."""
+    host = cfg["host"]
+    port = int(cfg["port"])
+    if port == 465:
+        client = smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl.create_default_context())
+        client.ehlo()
+    else:
+        client = smtplib.SMTP(host, port, timeout=timeout)
+        client.ehlo()
+        if cfg["use_tls"]:
+            client.starttls(context=ssl.create_default_context())
+            client.ehlo()
+    if cfg["user"] and cfg["password"]:
+        client.login(cfg["user"], cfg["password"])
+    return client
+
+
+def _friendly_smtp_error(exc: Exception, cfg: dict) -> str:
+    host, port = cfg.get("host"), cfg.get("port")
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return (
+            "El servidor SMTP rechazó el usuario o contraseña. "
+            "Si usas Gmail, Outlook o Zoho, genera y pega una 'Contraseña de aplicación' (no tu clave normal)."
+        )
+    if isinstance(exc, socket.gaierror):
+        return f"No se encontró el servidor SMTP '{host}'. Verifica que el host esté bien escrito."
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return f"Tiempo de espera agotado al conectar con {host}:{port}. Verifica tu internet o prueba con puerto 587 (STARTTLS) o 465 (SSL)."
+    if isinstance(exc, ConnectionRefusedError):
+        return f"El servidor {host}:{port} rechazó la conexión. Verifica el puerto (587 o 465)."
+    if isinstance(exc, ssl.SSLError):
+        return f"Error de cifrado SSL/TLS con {host}:{port}. Usa puerto 465 (SSL) o 587 con STARTTLS activado."
+    return f"No se pudo conectar con el servidor SMTP ({host}:{port}). Verifica host, puerto, cifrado y credenciales."
+
+
 def test_smtp_connection() -> tuple[bool, str]:
     cfg = get_smtp_config()
     if cfg is None:
         return False, "Configura primero el servidor SMTP (SMTP_HOST)."
     try:
-        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=10) as client:
-            client.ehlo()
-            if cfg["use_tls"]:
-                client.starttls()
-                client.ehlo()
-            if cfg["user"] and cfg["password"]:
-                client.login(cfg["user"], cfg["password"])
+        with _open_smtp_client(cfg, timeout=12) as client:
             client.noop()
         return True, f"Conexión SMTP verificada correctamente con {cfg['host']}:{cfg['port']}."
-    except Exception:
+    except Exception as exc:
         current_app.logger.exception("Fallo en prueba de conexión SMTP")
-        return False, "No se pudo autenticar o conectar con el servidor SMTP. Verifica host, puerto, TLS y credenciales."
+        return False, _friendly_smtp_error(exc, cfg)
 
 
 def dispatch_smtp_batch(
@@ -367,11 +399,7 @@ def dispatch_smtp_batch(
         return None, "provider_not_configured", "El servidor SMTP no está configurado. Configúralo en Administración → API e integraciones."
     results = []
     try:
-        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=20) as client:
-            if cfg["use_tls"]:
-                client.starttls()
-            if cfg["user"] and cfg["password"]:
-                client.login(cfg["user"], cfg["password"])
+        with _open_smtp_client(cfg, timeout=20) as client:
             for idx, item in enumerate(items):
                 msg = build_mime_email(
                     cfg,
@@ -392,9 +420,9 @@ def dispatch_smtp_batch(
                     current_app.logger.exception("Error enviando correo individual en lote SMTP")
                     results.append(("failed", "delivery_failed"))
         return results, None, None
-    except Exception:
+    except Exception as exc:
         current_app.logger.exception("Error abriendo sesión SMTP")
-        return None, "delivery_failed", "No se pudo conectar con el servidor SMTP configurado."
+        return None, "delivery_failed", _friendly_smtp_error(exc, cfg)
 
 
 def dispatch_twilio_sms(recipient: str, body: str) -> tuple[bool, str, str | None]:

@@ -200,6 +200,7 @@ def create_app(test_config=None):
     from .accounting import bp as accounting_bp
     from .notifications import bp as notifications_bp
     from .attendance import bp as attendance_bp
+    from .communications import bp as communications_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
@@ -214,6 +215,7 @@ def create_app(test_config=None):
     app.register_blueprint(accounting_bp)
     app.register_blueprint(notifications_bp)
     app.register_blueprint(attendance_bp)
+    app.register_blueprint(communications_bp)
     register_cli(app)
 
     @app.after_request

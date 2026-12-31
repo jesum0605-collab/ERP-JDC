@@ -1050,7 +1050,20 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         for r_i in range(2, len(epp_rows), 2):
             epp_style.append(("BACKGROUND", (0, r_i), (-1, r_i), colors.HexColor("#F8FAFC")))
         et.setStyle(TableStyle(epp_style))
-        draw_block(et, gap=8)
+        avail_epp_h = max(90, cursor_y - 98)
+        epp_parts = et.split(text_width, avail_epp_h)
+        for p_idx, part in enumerate(epp_parts):
+            if p_idx > 0:
+                c.showPage()
+                _draw_official_letterhead(c, width, height)
+                c.setFillColorRGB(0.35, 0.40, 0.45)
+                c.setFont("Helvetica", 7.5)
+                c.drawRightString(width - margin_x, 616, f"{spec['template_code']}  ·  Radicado: {doc_code}  ·  (cont.)")
+                cursor_y = 594
+            _, eh = part.wrap(text_width, 520)
+            cursor_y -= eh
+            part.drawOn(c, margin_x, cursor_y)
+        cursor_y -= 8
         draw_block(Paragraph(
             "El(la) colaborador(a) se compromete a utilizar permanentemente los EPP durante su jornada laboral, cuidarlos y reportar oportunamente su deterioro.",
             body_st))
@@ -1071,24 +1084,32 @@ def _build_builtin_template_pdf(output_path, spec: dict, employee, form_data: di
         cursor_y = 560
 
     sig_count = len(signers)
-    gap_x = 18
+    gap_x = 16
     sig_w = (text_width - gap_x * (sig_count - 1)) / sig_count
     sig_line_y = max(min_sig_y, min(cursor_y - 58, 235 if cursor_y < 360 else cursor_y - 68))
+
+    def _fit_text(text: str, font_name: str, base_size: float, max_w: float) -> tuple[str, float]:
+        txt = (text or "").strip()
+        size = base_size
+        while size > 6.2 and c.stringWidth(txt, font_name, size) > max_w:
+            size -= 0.3
+        while len(txt) > 3 and c.stringWidth(txt, font_name, size) > max_w:
+            txt = txt[:-4].rstrip() + "…"
+        return txt, size
+
     for idx, sg in enumerate(signers):
         sx = margin_x + idx * (sig_w + gap_x)
         c.setStrokeColorRGB(0.15, 0.19, 0.25)
         c.setLineWidth(0.8)
         c.line(sx, sig_line_y, sx + sig_w, sig_line_y)
         c.setFillColorRGB(0.06, 0.09, 0.14)
-        title_txt = sg["title"]
-        t_size = 7.6 if len(title_txt) > 32 else 8.2
+        title_txt, t_size = _fit_text(sg["title"], "Helvetica-Bold", 8.2, sig_w - 2)
         c.setFont("Helvetica-Bold", t_size)
-        c.drawString(sx, sig_line_y - 12, title_txt[:42])
+        c.drawString(sx, sig_line_y - 12, title_txt)
         c.setFillColorRGB(0.35, 0.40, 0.45)
-        sub_txt = sg["subtitle"]
-        s_size = 7.0 if len(sub_txt) > 38 else 7.6
+        sub_txt, s_size = _fit_text(sg["subtitle"], "Helvetica", 7.6, sig_w - 2)
         c.setFont("Helvetica", s_size)
-        c.drawString(sx, sig_line_y - 23, sub_txt[:48])
+        c.drawString(sx, sig_line_y - 23, sub_txt)
 
     if needs_validity:
         verif_hash = hashlib.sha256(f"{doc_code}|{employee['identification_number']}|{today_iso}".encode("utf-8")).hexdigest()[:12].upper()
@@ -1262,6 +1283,8 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
         "eps": emp_ctx.get("eps_display") or emp_ctx.get("eps") or "N/A",
         "arl": emp_ctx.get("arl_display") or emp_ctx.get("arl") or "N/A",
         "pension": emp_ctx.get("pension_display") or emp_ctx.get("pension_fund") or "N/A",
+        "correo": emp_ctx.get("email") or "",
+        "celular": emp_ctx.get("phone") or "",
         "radicado": doc_code,
     }
     for cf in custom_fields:
@@ -1285,6 +1308,7 @@ def _build_custom_template_pdf(output_path, template, employee, form_data, doc_c
                 return html.escape(str(replacements.get(k, "")))
 
             safe_ln = re.sub(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", _sub, safe_ln)
+            safe_ln = re.sub(r"\{\s*([a-zA-Z0-9_]+)\s*\}", _sub, safe_ln)
             safe_ln = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe_ln)
             lines.append(bullet_prefix + safe_ln)
         return "<br/>".join(lines)
@@ -1940,11 +1964,14 @@ def _build_personnel_relation_pdf(
         c.restoreState()
 
     draw_landscape_chrome(is_continuation=False)
-    y = height - 39
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.setLineWidth(0.5)
+    c.line(margin_x, height - 27, width - margin_x, height - 27)
+    y = height - 43
     c.setFillColor(colors.HexColor("#065F46"))
     c.setFont("Helvetica-Bold", 11.8)
     c.drawCentredString(width / 2, y, spec["title"])
-    y -= 10
+    y -= 11
 
     meta_rows = []
     if do_contract and contract_number:
@@ -2701,15 +2728,32 @@ def _build_quotation_pdf(output_path, data: dict):
     c.line(lx, sig_line_y, lx + half_w, sig_line_y)
     c.line(rx, sig_line_y, rx + half_w, sig_line_y)
 
+    def _fit_q(txt, fname, fsize, maxw):
+        s = (txt or "").strip()
+        sz = fsize
+        while sz > 6.2 and c.stringWidth(s, fname, sz) > maxw:
+            sz -= 0.3
+        while len(s) > 3 and c.stringWidth(s, fname, sz) > maxw:
+            s = s[:-4].rstrip() + "…"
+        return s, sz
+
+    adv_name, adv_ns = _fit_q((data.get("advisor_name") or "FIRMA COMERCIAL").upper(), "Helvetica-Bold", 8.0, half_w - 2)
+    adv_role, adv_rs = _fit_q(data.get("advisor_role") or "Dirección Comercial", "Helvetica", 7.3, half_w - 2)
+    adv_cont, adv_cs = _fit_q(data.get("advisor_contact") or f"{COMPANY_NAME} · {COMPANY_NIT}", "Helvetica", 7.3, half_w - 2)
+
     c.setFillColorRGB(0.06, 0.09, 0.14)
+    c.setFont("Helvetica-Bold", adv_ns)
+    c.drawString(lx, sig_line_y - 11, adv_name)
     c.setFont("Helvetica-Bold", 8.0)
-    c.drawString(lx, sig_line_y - 11, (data.get("advisor_name") or "FIRMA COMERCIAL").upper()[:40])
     c.drawString(rx, sig_line_y - 11, "ACEPTACIÓN DEL CLIENTE")
     c.setFillColorRGB(0.30, 0.35, 0.42)
+    c.setFont("Helvetica", adv_rs)
+    c.drawString(lx, sig_line_y - 21, adv_role)
     c.setFont("Helvetica", 7.3)
-    c.drawString(lx, sig_line_y - 21, (data.get("advisor_role") or "Dirección Comercial")[:48])
     c.drawString(rx, sig_line_y - 21, "Nombre / Firma: _____________________________________")
-    c.drawString(lx, sig_line_y - 31, (data.get("advisor_contact") or f"{COMPANY_NAME} · {COMPANY_NIT}")[:52])
+    c.setFont("Helvetica", adv_cs)
+    c.drawString(lx, sig_line_y - 31, adv_cont)
+    c.setFont("Helvetica", 7.3)
     c.drawString(rx, sig_line_y - 31, "C.C. / NIT: ___________________   Fecha: ____/____/______")
 
     verif_hash = hashlib.sha256(f"{doc_code}|{data['client_name']}|{data['total']}|{data['issue_date']}".encode("utf-8")).hexdigest()[:12].upper()

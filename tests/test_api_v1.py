@@ -255,7 +255,7 @@ class ApiV1TestCase(unittest.TestCase):
             os.environ,
             {"TWILIO_ACCOUNT_SID": "AC123", "TWILIO_AUTH_TOKEN": "tok", "TWILIO_FROM_SMS": "+15005550006"},
             clear=False,
-        ), patch("app.api.urlopen", return_value=_FakeResp()):
+        ), patch("app.communications.urlopen", return_value=_FakeResp()):
             r_sms_real = admin_client.post(
                 "/api/v1/messages/send",
                 json={"channel": "sms", "recipient": "3001112233", "body": "Aviso real"},
@@ -408,8 +408,9 @@ class ApiV1TestCase(unittest.TestCase):
         resp = admin_client.get("/admin/integraciones")
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn("Envío masivo e individual (Correo / SMS)", html)
-        self.assertIn("Todos los colaboradores activos", html)
+        self.assertIn("Configuración de API e Integraciones", html)
+        self.assertIn("Servidor de Correo (SMTP)", html)
+        self.assertIn("Pasarela SMS (Twilio)", html)
         self.assertNotIn("WhatsApp", html)
 
         jar_client, _ = self._login("apijar")

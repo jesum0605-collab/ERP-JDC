@@ -179,11 +179,17 @@
           <td class="px-4 py-3.5 whitespace-nowrap">
             <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ (document.created_at or '')[:16]|replace('T',' ') }}</span>
           </td>
-          <td class="px-5 py-3.5 text-right">
-            <a target="_blank" href="{{ url_for('documents.download_generated', document_id=document.id) }}" class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-surface text-primary border border-primary/30 hover:bg-primary-container transition-colors font-label text-label-md">
-              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">picture_as_pdf</span>
-              <span>Abrir PDF</span>
-            </a>
+          <td class="px-5 py-3.5 text-right whitespace-nowrap">
+            <div class="inline-flex items-center justify-end gap-1.5">
+              <a href="{{ url_for('communications.index', attach_doc=document.id) }}" class="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-surface text-on-surface-muted border border-outline-subtle hover:bg-primary-container hover:text-on-primary-container transition-colors font-label text-label-sm" title="Enviar este documento por correo">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">mail</span>
+                <span>Enviar</span>
+              </a>
+              <a target="_blank" href="{{ url_for('documents.download_generated', document_id=document.id) }}" class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-surface text-primary border border-primary/30 hover:bg-primary-container transition-colors font-label text-label-md">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">picture_as_pdf</span>
+                <span>Abrir PDF</span>
+              </a>
+            </div>
           </td>
         </tr>
         {% else %}

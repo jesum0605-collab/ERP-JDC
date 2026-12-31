@@ -1,554 +1,309 @@
 {% extends 'base.html' %}
-{% block title %}API e Integraciones{% endblock %}
+{% block title %}Configuración de API e Integraciones{% endblock %}
 {% block content %}
 <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
   <div class="flex flex-col gap-1">
-    <span class="font-label text-label-sm uppercase text-primary">CONECTIVIDAD DEL ERP</span>
-    <h1 class="font-headline text-headline-lg text-on-surface text-balance">API REST v1 e Integraciones</h1>
-    <p class="font-body text-body-md text-on-surface-muted">Envío masivo o individual de correos y SMS a tus colaboradores, consultas JSON en vivo y webhooks firmados.</p>
+    <span class="font-label text-label-sm uppercase text-primary">ADMINISTRACIÓN · CONECTIVIDAD Y PARÁMETROS</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Configuración de API e Integraciones</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Configura aquí credenciales SMTP, pasarela SMS, webhooks y diagnósticos técnicos. Para redactar y enviar comunicados usa el módulo de Comunicaciones.</p>
   </div>
-  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-container text-on-primary-container shrink-0 w-fit">
-    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">api</span>
-    <span class="font-label text-label-sm">API v1 activa</span>
-  </span>
+  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+    <a href="{{ url_for('communications.index') }}" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg shadow-xs">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">forward_to_inbox</span>
+      <span>Ir a Comunicaciones</span>
+    </a>
+  </div>
 </section>
 
-<!-- Estado de proveedores externos (solo indicador booleano, nunca expone credenciales) -->
-<section aria-label="Estado de conectores externos" class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
-  {% set connector_cards = [
-    ('Correo SMTP', 'mail', providers.smtp, 'SMTP_HOST / SMTP_USER / SMTP_PASSWORD', stats.with_email ~ ' de ' ~ stats.active_employees ~ ' con correo'),
-    ('SMS (Twilio)', 'sms', providers.sms, 'TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_FROM_SMS', stats.with_phone ~ ' de ' ~ stats.active_employees ~ ' con celular'),
-    ('Webhook HMAC', 'webhook', providers.webhook_hmac, 'ERP_WEBHOOK_SECRET', 'Firma SHA-256 entrante')
+<!-- Tarjetas de estado de conectores -->
+<section aria-label="Estado de conectores" class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
+  {% set cards = [
+    ('Servidor de Correo (SMTP)', 'mail', providers.smtp, settings.SMTP_HOST or 'Sin servidor configurado'),
+    ('Pasarela SMS (Twilio)', 'sms', providers.sms, settings.TWILIO_FROM_SMS or 'Sin remitente SMS configurado'),
+    ('Firma HMAC de Webhooks', 'webhook', providers.webhook_hmac, 'Autenticación SHA-256 entrante')
   ] %}
-  {% for label, icon, active, env_hint, sublabel in connector_cards %}
-  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-start gap-3 h-full">
+  {% for label, icon, active, detail in cards %}
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-start gap-3">
     <span class="inline-flex items-center justify-center w-10 h-10 rounded {{ 'bg-success-container text-success' if active else 'bg-surface-subtle text-on-surface-muted' }} shrink-0">
-      <span class="material-symbols-outlined text-[20px]" aria-hidden="true">{{ icon }}</span>
+      <span class="material-symbols-outlined text-[20px]">{{ icon }}</span>
     </span>
     <div class="flex flex-col min-w-0">
       <div class="flex items-center gap-2 flex-wrap">
         <span class="font-label text-label-lg text-on-surface">{{ label }}</span>
         <span class="inline-flex items-center px-2 py-0.5 rounded-full text-label-sm font-label {{ 'bg-success-container text-on-success-container' if active else 'bg-warning-container text-on-warning-container' }}">
-          {{ 'Configurado' if active else 'Pendiente en .env' }}
+          {{ 'Activo' if active else 'Sin configurar' }}
         </span>
       </div>
-      <span class="font-body text-body-sm text-on-surface-muted mt-0.5">{{ sublabel }}</span>
-      <span class="font-mono text-mono-sm text-on-surface-subtle-text mt-0.5 truncate" title="{{ env_hint }}">{{ env_hint }}</span>
+      <span class="font-mono text-mono-sm text-on-surface-subtle-text mt-1 truncate">{{ detail }}</span>
     </div>
   </article>
   {% endfor %}
 </section>
 
-<!-- Centro de envíos masivos e individuales (Correo y SMS) + Explorador REST -->
+<!-- Formularios de Configuración: SMTP y SMS -->
 <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-  <!-- 1. Centro de envíos: Correo y SMS (Masivo e Individual) -->
-  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <!-- 1. Configuración SMTP -->
+  <form method="post" action="{{ url_for('admin.integrations_save') }}" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="section" value="smtp">
     <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-2">
       <div>
-        <h2 class="font-headline text-headline-md text-on-surface">Envío masivo e individual (Correo / SMS)</h2>
-        <p class="font-body text-body-sm text-on-surface-muted">Llega a todos tus colaboradores, un proyecto, una cuadrilla o una selección manual.</p>
+        <h2 class="font-headline text-headline-md text-on-surface">1. Servidor de Correo (SMTP)</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Usado por el módulo de Comunicaciones y por <code class="font-mono">/api/v1/messages/*</code>.</p>
       </div>
+      <button type="button" id="test-smtp-btn" class="px-3 py-1.5 rounded border border-primary/40 bg-primary-container/50 hover:bg-primary-container text-on-primary-container font-label text-label-sm shrink-0">
+        Probar conexión
+      </button>
     </div>
-    <form id="api-message-form" class="p-5 flex flex-col gap-3">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label for="msg-channel" class="block font-label text-label-md text-on-surface mb-1">Canal</label>
-          <select id="msg-channel" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-            <option value="email">Correo electrónico (SMTP)</option>
-            <option value="sms">SMS (Twilio)</option>
-          </select>
-        </div>
-        <div>
-          <label for="msg-target" class="block font-label text-label-md text-on-surface mb-1">Destinatarios</label>
-          <select id="msg-target" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-            <option value="all_active">Todos los colaboradores activos ({{ stats.active_employees }})</option>
-            <option value="project">Por proyecto</option>
-            <option value="crew">Por cuadrilla</option>
-            <option value="selected">Seleccionar colaboradores</option>
-            <option value="single">Envío individual (1 destinatario)</option>
-          </select>
-        </div>
+
+    <div class="p-5 grid grid-cols-1 sm:grid-cols-12 gap-4">
+      <label class="sm:col-span-8 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Host SMTP</span>
+        <input type="text" name="SMTP_HOST" value="{{ settings.SMTP_HOST }}" placeholder="smtp.gmail.com" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+      </label>
+      <label class="sm:col-span-4 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Puerto</span>
+        <input type="number" name="SMTP_PORT" value="{{ settings.SMTP_PORT }}" placeholder="587" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+      </label>
+
+      <label class="sm:col-span-6 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Usuario SMTP</span>
+        <input type="text" name="SMTP_USER" value="{{ settings.SMTP_USER }}" placeholder="notificaciones@jardinesdelacosta.com" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+      </label>
+      <label class="sm:col-span-6 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">
+          Contraseña / Clave de aplicación
+          {% if settings.has_smtp_password %}<span class="text-success font-normal">(guardada · cifrada)</span>{% endif %}
+        </span>
+        <input type="password" name="SMTP_PASSWORD" autocomplete="new-password" placeholder="{{ '•••••••• (dejar vacío para conservar)' if settings.has_smtp_password else 'Pegar clave SMTP' }}" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+      </label>
+
+      <label class="sm:col-span-6 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Remitente visible (From)</span>
+        <input type="text" name="SMTP_FROM" value="{{ settings.SMTP_FROM }}" placeholder="Jardines de la Costa <notificaciones@dominio.com>" class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+      </label>
+      <label class="sm:col-span-6 flex flex-col gap-1">
+        <span class="font-label text-label-md text-on-surface">Responder a (Reply-To opcional)</span>
+        <input type="email" name="SMTP_REPLY_TO" value="{{ settings.SMTP_REPLY_TO }}" placeholder="gerencia@jardinesdelacosta.com" class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+      </label>
+
+      <div class="sm:col-span-12 flex flex-wrap items-center justify-between gap-3 pt-1">
+        <label class="inline-flex items-center gap-2 text-body-sm text-on-surface cursor-pointer">
+          <input type="checkbox" name="SMTP_USE_TLS" value="1" {% if settings.SMTP_USE_TLS != '0' %}checked{% endif %} class="rounded border-outline-subtle text-primary">
+          <span>Usar cifrado STARTTLS (recomendado en puerto 587)</span>
+        </label>
+        {% if settings.source_smtp_password == 'db' %}
+        <label class="inline-flex items-center gap-1.5 text-body-sm text-error cursor-pointer">
+          <input type="checkbox" name="clear_smtp_password" value="1" class="rounded border-outline-subtle text-error">
+          <span>Borrar clave guardada</span>
+        </label>
+        {% endif %}
       </div>
 
-      <!-- Selector por proyecto -->
-      <div id="target-project-wrap" hidden>
-        <label for="msg-project" class="block font-label text-label-md text-on-surface mb-1">Proyecto</label>
-        <select id="msg-project" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-          {% for p in projects %}
-          <option value="{{ p.id }}">{{ p.code }} · {{ p.name }}</option>
-          {% else %}
-          <option value="">No hay proyectos activos</option>
-          {% endfor %}
-        </select>
-      </div>
+      <div id="smtp-test-feedback" class="sm:col-span-12 hidden rounded p-2.5 text-body-sm"></div>
+    </div>
 
-      <!-- Selector por cuadrilla -->
-      <div id="target-crew-wrap" hidden>
-        <label for="msg-crew" class="block font-label text-label-md text-on-surface mb-1">Cuadrilla</label>
-        <select id="msg-crew" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-          {% for c in crews %}
-          <option value="{{ c.id }}">{{ c.name }}{% if c.project_code %} ({{ c.project_code }}){% endif %}</option>
-          {% else %}
-          <option value="">No hay cuadrillas activas</option>
-          {% endfor %}
-        </select>
-      </div>
+    <div class="px-5 py-3 border-t border-outline-subtle bg-surface-subtle/40 flex justify-end">
+      <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shadow-xs">
+        <span class="material-symbols-outlined text-[17px]">save</span>
+        <span>Guardar configuración SMTP</span>
+      </button>
+    </div>
+  </form>
 
-      <!-- Selección manual de colaboradores -->
-      <div id="target-selected-wrap" class="border border-outline-subtle rounded p-3 bg-surface-canvas" hidden>
-        <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
-          <input id="emp-filter-input" type="search" placeholder="Buscar por nombre, cédula o cargo..." class="flex-1 min-w-[180px] rounded border border-outline-subtle bg-surface px-2.5 py-1.5 font-body text-body-sm text-on-surface">
-          <div class="flex items-center gap-1.5">
-            <button type="button" id="emp-select-visible" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm text-on-surface">Marcar visibles</button>
-            <button type="button" id="emp-clear-all" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm text-on-surface-muted">Limpiar</button>
-          </div>
-        </div>
-        <div class="max-h-48 overflow-y-auto divide-y divide-outline-subtle/60 bg-surface rounded border border-outline-subtle">
-          {% for e in active_employees %}
-          {% set full_label = (e.first_name ~ ' ' ~ e.last_name) | trim %}
-          <label class="emp-option flex items-center justify-between gap-2 px-3 py-1.5 hover:bg-surface-subtle/60 cursor-pointer text-body-sm"
-                 data-search="{{ (full_label ~ ' ' ~ (e.identification_number or '') ~ ' ' ~ (e.position or '')) | lower }}">
-            <span class="flex items-center gap-2 min-w-0">
-              <input type="checkbox" name="broadcast_emp_ids" value="{{ e.id }}" class="rounded border-outline-subtle shrink-0">
-              <span class="truncate text-on-surface">{{ full_label }}</span>
-            </span>
-            <span class="font-mono text-mono-sm shrink-0">
-              {% if e.email and '@' in e.email %}<span class="text-success" title="{{ e.email }}">@</span>{% else %}<span class="text-on-surface-subtle-text/40" title="Sin correo">@</span>{% endif %}
-              {% if e.phone %}<span class="text-success ml-1" title="{{ e.phone }}">SMS</span>{% else %}<span class="text-on-surface-subtle-text/40 ml-1" title="Sin teléfono">SMS</span>{% endif %}
-            </span>
+  <!-- 2. Configuración SMS (Twilio) + Webhook HMAC -->
+  <div class="flex flex-col gap-6">
+    <form method="post" action="{{ url_for('admin.integrations_save') }}" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="section" value="sms">
+      <div class="px-5 py-4 border-b border-outline-subtle">
+        <h2 class="font-headline text-headline-md text-on-surface">2. Pasarela SMS (Twilio)</h2>
+        <p class="font-body text-body-sm text-on-surface-muted">Credenciales para envío de SMS individuales y masivos a celulares de colaboradores.</p>
+      </div>
+      <div class="p-5 grid grid-cols-1 sm:grid-cols-12 gap-4">
+        <label class="sm:col-span-6 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Account SID</span>
+          <input type="text" name="TWILIO_ACCOUNT_SID" value="{{ settings.TWILIO_ACCOUNT_SID }}" placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+        <label class="sm:col-span-6 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">
+            Auth Token
+            {% if settings.has_twilio_auth_token %}<span class="text-success font-normal">(guardado · cifrado)</span>{% endif %}
+          </span>
+          <input type="password" name="TWILIO_AUTH_TOKEN" autocomplete="new-password" placeholder="{{ '•••••••• (dejar vacío para conservar)' if settings.has_twilio_auth_token else 'Pegar Auth Token' }}" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+        <label class="sm:col-span-7 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Número remitente SMS (From)</span>
+          <input type="text" name="TWILIO_FROM_SMS" value="{{ settings.TWILIO_FROM_SMS }}" placeholder="+15005550006" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+        <label class="sm:col-span-5 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Prefijo país por defecto</span>
+          <input type="text" name="DEFAULT_SMS_COUNTRY_CODE" value="{{ settings.DEFAULT_SMS_COUNTRY_CODE }}" placeholder="+57" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+      </div>
+      <div class="px-5 py-3 border-t border-outline-subtle bg-surface-subtle/40 flex justify-end">
+        <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shadow-xs">
+          <span class="material-symbols-outlined text-[17px]">save</span>
+          <span>Guardar configuración SMS</span>
+        </button>
+      </div>
+    </form>
+
+    <!-- 3. Secreto HMAC para Webhooks entrantes -->
+    <form method="post" action="{{ url_for('admin.integrations_save') }}" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="section" value="webhook_hmac">
+      <div class="px-5 py-3.5 border-b border-outline-subtle">
+        <h2 class="font-headline text-title-md text-on-surface">3. Seguridad de Webhook Entrante (HMAC-SHA256)</h2>
+      </div>
+      <div class="p-5 flex flex-col gap-3">
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">
+            Secreto compartido (<code class="font-mono">ERP_WEBHOOK_SECRET</code>)
+            {% if settings.has_erp_webhook_secret %}<span class="text-success font-normal">(configurado · cifrado)</span>{% endif %}
+          </span>
+          <input type="password" name="ERP_WEBHOOK_SECRET" autocomplete="new-password" placeholder="{{ '•••••••• (dejar vacío para conservar)' if settings.has_erp_webhook_secret else 'Define un secreto para validar X-Webhook-Signature' }}" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label class="inline-flex items-center gap-2 text-body-sm text-on-surface cursor-pointer">
+            <input type="checkbox" name="generate_webhook_secret" value="1" class="rounded border-outline-subtle text-primary">
+            <span>Generar automáticamente un secreto criptográfico nuevo</span>
           </label>
-          {% else %}
-          <p class="p-3 text-center text-body-sm text-on-surface-subtle-text">No hay colaboradores activos.</p>
-          {% endfor %}
+          <button type="submit" class="px-3.5 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">Guardar secreto</button>
         </div>
-        <div id="emp-selected-count" class="font-body text-body-sm text-on-surface-muted mt-1.5">0 seleccionados</div>
       </div>
-
-      <!-- Destinatario individual -->
-      <div id="target-single-wrap" hidden>
-        <label for="msg-recipient" class="block font-label text-label-md text-on-surface mb-1">Destinatario</label>
-        <input id="msg-recipient" type="text" placeholder="correo@empresa.com o 3001234567" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-      </div>
-
-      <!-- Asunto (solo correo) -->
-      <div id="msg-subject-wrap">
-        <label for="msg-subject" class="block font-label text-label-md text-on-surface mb-1">Asunto</label>
-        <input id="msg-subject" type="text" maxlength="200" placeholder="Ej. Hola {nombre}, recordatorio de jornada" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-      </div>
-
-      <!-- Mensaje -->
-      <div>
-        <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
-          <label for="msg-body" class="font-label text-label-md text-on-surface">Mensaje</label>
-          <div class="flex items-center gap-2">
-            <button type="button" id="insert-name-btn" class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle hover:bg-primary-container hover:text-on-primary-container font-mono text-mono-sm text-on-surface" title="Se reemplaza automáticamente por el primer nombre de cada colaborador">Insertar {nombre}</button>
-            <span id="msg-char-counter" class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums">0 / 2000</span>
-          </div>
-        </div>
-        <div class="flex flex-wrap gap-1.5 mb-2" aria-label="Plantillas rápidas de mensaje">
-          <span class="font-label text-label-sm text-on-surface-subtle-text self-center mr-1">Plantillas:</span>
-          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="turno">Turno</button>
-          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="corte">Corte / Nómina</button>
-          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="sst">Jornada SST</button>
-          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="epp">Dotación / EPP</button>
-          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="reunion">Reunión</button>
-        </div>
-        <textarea id="msg-body" rows="4" maxlength="2000" required placeholder="Hola {nombre}, recuerda..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface"></textarea>
-      </div>
-
-      <div class="flex items-center justify-between gap-3 flex-wrap pt-1">
-        <label class="inline-flex items-center gap-2 font-body text-body-sm text-on-surface-muted">
-          <input id="msg-dryrun" type="checkbox" class="rounded border-outline-subtle" {% if not providers.smtp %}checked{% endif %}>
-          <span>Modo prueba (simula y guarda en cola sin enviar)</span>
-        </label>
-        <button id="msg-submit-btn" type="submit" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md ml-auto">
-          Enviar ahora
-        </button>
-      </div>
-      <div id="msg-feedback" class="hidden rounded p-3 font-body text-body-sm whitespace-pre-line"></div>
     </form>
-  </div>
-
-  <!-- 2. Explorador de Consultas REST -->
-  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-    <div class="px-5 py-4 border-b border-outline-subtle flex items-center justify-between gap-2">
-      <div>
-        <h2 class="font-headline text-headline-md text-on-surface">Explorador de consultas REST</h2>
-        <p class="font-body text-body-sm text-on-surface-muted">Prueba cualquier endpoint de lectura con tu sesión actual.</p>
-      </div>
-      <span id="explorer-status" class="font-mono text-mono-sm px-2.5 py-0.5 rounded bg-surface-subtle text-on-surface-muted">Listo</span>
-    </div>
-    <div class="p-5 flex flex-col gap-4">
-      <div class="flex flex-wrap gap-2">
-        {% set quick_endpoints = [
-          ('Colaboradores', '/api/v1/employees?limit=10'),
-          ('Proyectos', '/api/v1/projects?limit=10'),
-          ('Cuadrillas', '/api/v1/crews?limit=10'),
-          ('Asistencia', '/api/v1/attendance?limit=10'),
-          ('Novedades', '/api/v1/novelties?limit=10'),
-          ('Cotizaciones', '/api/v1/quotations?limit=10'),
-          ('Contabilidad', '/api/v1/integrations/accounting/entries?limit=10'),
-          ('Nómina', '/api/v1/integrations/payroll/periods?limit=10'),
-          ('Resumen SIG', '/api/v1/integrations/reports/summary')
-        ] %}
-        {% for label, path in quick_endpoints %}
-        <button type="button" data-api-url="{{ path }}" class="api-quick-btn px-3 py-1.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-md text-on-surface transition-colors">
-          {{ label }}
-        </button>
-        {% endfor %}
-      </div>
-      <div class="flex gap-2">
-        <input id="explorer-url" type="text" value="/api/v1/integrations/reports/summary" class="flex-1 rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface" aria-label="Ruta del endpoint API">
-        <button id="explorer-run-btn" type="button" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md shrink-0">
-          Consultar
-        </button>
-      </div>
-      <pre id="explorer-output" class="rounded bg-surface-canvas border border-outline-subtle p-3 font-mono text-mono-sm text-on-surface overflow-x-auto max-h-72">Haz clic en un botón o en "Consultar" para ver la respuesta JSON en vivo.</pre>
-    </div>
   </div>
 </section>
 
-<!-- Gestión de Webhooks y Bitácora de Mensajes -->
-<section class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-  <!-- Webhooks salientes -->
-  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-    <div class="px-5 py-4 border-b border-outline-subtle">
-      <h2 class="font-headline text-headline-md text-on-surface">Webhooks registrados</h2>
-      <p class="font-body text-body-sm text-on-surface-muted">Destinos HTTPS para conectar facturación, contabilidad o automatizaciones externas.</p>
-    </div>
-    <form id="webhook-form" class="p-5 border-b border-outline-subtle flex flex-col gap-3">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <input id="wh-name" type="text" required maxlength="120" placeholder="Nombre (ej. ERP Contable)" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
-        <input id="wh-url" type="url" required maxlength="500" placeholder="https://sistema.externo.com/webhook" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface">
-      </div>
-      <div class="flex flex-wrap gap-3 text-body-sm text-on-surface">
-        {% for ev in ['payroll.approved', 'quotation.approved', 'project.created', 'attendance.alert', 'novelty.validated', 'accounting.posted'] %}
-        <label class="inline-flex items-center gap-1.5">
-          <input type="checkbox" name="wh_events" value="{{ ev }}" class="rounded border-outline-subtle">
-          <span class="font-mono text-mono-sm">{{ ev }}</span>
-        </label>
-        {% endfor %}
-      </div>
-      <div class="flex items-center justify-between gap-3">
-        <div id="wh-feedback" class="hidden font-body text-body-sm"></div>
-        <button type="submit" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md ml-auto">
-          Registrar webhook
-        </button>
-      </div>
-    </form>
-    <div class="overflow-x-auto">
-      <table class="w-full text-left border-collapse">
-        <thead class="bg-surface-subtle border-b border-outline-subtle">
-          <tr>
-            <th class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">NOMBRE</th>
-            <th class="px-3 py-2.5 font-label text-label-md text-on-surface-muted">EVENTOS</th>
-            <th class="px-4 py-2.5 font-label text-label-md text-on-surface-muted text-right">ACCIÓN</th>
-          </tr>
-        </thead>
-        <tbody id="webhooks-tbody" class="divide-y divide-outline-subtle">
-          {% for wh in webhooks %}
-          <tr data-wh-id="{{ wh.id }}">
-            <td class="px-4 py-2.5">
-              <div class="font-label text-label-md text-on-surface">{{ wh.name }}</div>
-              <div class="font-mono text-mono-sm text-on-surface-subtle-text truncate max-w-xs">{{ wh.target_url }}</div>
-            </td>
-            <td class="px-3 py-2.5 font-mono text-mono-sm text-on-surface-muted">{{ wh.event_types | join(', ') }}</td>
-            <td class="px-4 py-2.5 text-right">
-              <button type="button" data-delete-wh="{{ wh.id }}" class="wh-delete-btn px-2.5 py-1 rounded bg-error-container text-on-error-container font-label text-label-sm">Eliminar</button>
-            </td>
-          </tr>
-          {% else %}
-          <tr><td colspan="3" class="px-4 py-6 text-center font-body text-body-sm text-on-surface-subtle-text">Aún no hay webhooks registrados.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+<!-- 4. Suscripciones de Webhooks Salientes -->
+<section class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <div class="px-5 py-4 border-b border-outline-subtle">
+    <h2 class="font-headline text-headline-md text-on-surface">4. Webhooks salientes registrados</h2>
+    <p class="font-body text-body-sm text-on-surface-muted">Destinos HTTPS externos suscritos a eventos automáticos del ERP.</p>
   </div>
-
-  <!-- Bitácora reciente de envíos -->
-  <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
-    <div class="px-5 py-4 border-b border-outline-subtle">
-      <h2 class="font-headline text-headline-md text-on-surface">Últimos envíos (Correo y SMS)</h2>
-      <p class="font-body text-body-sm text-on-surface-muted">Registro auditable de despachos individuales y masivos ejecutados por la API.</p>
+  <form id="webhook-form" class="p-5 border-b border-outline-subtle flex flex-col gap-3 bg-surface-canvas/40">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <input id="wh-name" type="text" required maxlength="120" placeholder="Nombre del sistema destino (ej. Software Contable)" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface">
+      <input id="wh-url" type="url" required maxlength="500" placeholder="https://sistema.externo.com/webhook" class="rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface">
     </div>
-    <div class="overflow-x-auto">
-      <table class="w-full text-left border-collapse">
-        <thead class="bg-surface-subtle border-b border-outline-subtle">
-          <tr>
-            <th class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">CANAL</th>
-            <th class="px-3 py-2.5 font-label text-label-md text-on-surface-muted">DESTINO / ASUNTO</th>
-            <th class="px-4 py-2.5 font-label text-label-md text-on-surface-muted text-right">ESTADO</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-outline-subtle">
-          {% for m in recent_messages %}
-          <tr>
-            <td class="px-4 py-2.5 font-mono text-mono-sm text-on-surface">{{ m.channel }}</td>
-            <td class="px-3 py-2.5">
-              <div class="font-body text-body-sm text-on-surface">{{ m.recipient }}</div>
-              <div class="font-body text-body-sm text-on-surface-subtle-text truncate max-w-xs">{{ m.subject or 'SMS' }}</div>
-            </td>
-            <td class="px-4 py-2.5 text-right">
-              <span class="inline-flex items-center px-2 py-0.5 rounded-full font-label text-label-sm {{ 'bg-success-container text-on-success-container' if m.status == 'sent' else ('bg-error-container text-on-error-container' if m.status == 'failed' else 'bg-info-container text-on-info-container') }}">{{ m.status }}</span>
-            </td>
-          </tr>
-          {% else %}
-          <tr><td colspan="3" class="px-4 py-6 text-center font-body text-body-sm text-on-surface-subtle-text">Sin envíos registrados todavía.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+    <div class="flex flex-wrap gap-3 text-body-sm text-on-surface">
+      {% for ev in ['payroll.approved', 'quotation.approved', 'project.created', 'attendance.alert', 'novelty.validated', 'accounting.posted'] %}
+      <label class="inline-flex items-center gap-1.5 cursor-pointer">
+        <input type="checkbox" name="wh_events" value="{{ ev }}" class="rounded border-outline-subtle text-primary">
+        <span class="font-mono text-mono-sm">{{ ev }}</span>
+      </label>
+      {% endfor %}
     </div>
+    <div class="flex items-center justify-between gap-3">
+      <div id="wh-feedback" class="hidden font-body text-body-sm"></div>
+      <button type="submit" class="px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md ml-auto">
+        Registrar webhook
+      </button>
+    </div>
+  </form>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle">
+        <tr>
+          <th class="px-4 py-2.5 font-label text-label-md text-on-surface-muted">SISTEMA / URL</th>
+          <th class="px-3 py-2.5 font-label text-label-md text-on-surface-muted">EVENTOS SUSCRITOS</th>
+          <th class="px-4 py-2.5 font-label text-label-md text-on-surface-muted text-right">ACCIÓN</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for wh in webhooks %}
+        <tr>
+          <td class="px-4 py-2.5">
+            <div class="font-label text-label-md text-on-surface">{{ wh.name }}</div>
+            <div class="font-mono text-mono-sm text-on-surface-subtle-text">{{ wh.target_url }}</div>
+          </td>
+          <td class="px-3 py-2.5 font-mono text-mono-sm text-on-surface-muted">{{ wh.event_types | join(', ') }}</td>
+          <td class="px-4 py-2.5 text-right">
+            <button type="button" data-delete-wh="{{ wh.id }}" class="wh-delete-btn px-2.5 py-1 rounded bg-error-container text-on-error-container font-label text-label-sm">Eliminar</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="px-4 py-6 text-center font-body text-body-sm text-on-surface-subtle-text">No hay webhooks externos configurados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </section>
 
-<!-- Guía rápida plegable para desarrolladores -->
-<details class="bg-surface border border-outline-subtle rounded-lg shadow-xs p-5">
-  <summary class="cursor-pointer font-headline text-headline-md text-on-surface">Referencia técnica y variables de entorno (.env)</summary>
-  <div class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 font-body text-body-sm text-on-surface-muted">
+<!-- 5. Diagnóstico técnico de endpoints REST (solo para validación de TI) -->
+<details class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-5 py-4 cursor-pointer flex items-center justify-between gap-2 hover:bg-surface-subtle/50">
     <div>
-      <p class="font-label text-label-md text-on-surface mb-1">Endpoints de mensajería y seguridad</p>
-      <ul class="list-disc pl-5 space-y-1">
-        <li><code class="font-mono">POST /api/v1/messages/send</code>: envío individual (<code class="font-mono">email</code> o <code class="font-mono">sms</code>).</li>
-        <li><code class="font-mono">POST /api/v1/messages/broadcast</code>: envío masivo (<code class="font-mono">all_active</code>, <code class="font-mono">project</code>, <code class="font-mono">crew</code> o <code class="font-mono">selected</code>; hasta 500 por lote).</li>
-        <li>Personalización segura con <code class="font-mono">{nombre}</code> y <code class="font-mono">{colaborador}</code>.</li>
-        <li>Las solicitudes <code class="font-mono">POST / DELETE</code> de sesión exigen el encabezado <code class="font-mono">X-CSRF-Token</code>.</li>
-        <li>El receptor externo <code class="font-mono">POST /api/v1/integrations/webhooks/inbound</code> valida firma HMAC-SHA256 en <code class="font-mono">X-Webhook-Signature: sha256=&lt;hex&gt;</code>.</li>
-      </ul>
+      <h2 class="font-headline text-title-md text-on-surface">5. Catálogo técnico y diagnóstico de endpoints REST v1</h2>
+      <p class="font-body text-body-sm text-on-surface-muted">Verificación de respuestas JSON para integradores y soporte técnico.</p>
     </div>
-    <div>
-      <p class="font-label text-label-md text-on-surface mb-1">Variables opcionales en <code class="font-mono">.env</code></p>
-      <pre class="rounded bg-surface-canvas border border-outline-subtle p-3 font-mono text-mono-sm overflow-x-auto">ERP_WEBHOOK_SECRET=tu-secreto-hmac
-SMTP_HOST=smtp.tuproveedor.com
-SMTP_PORT=587
-SMTP_USER=notificaciones@tudominio.com
-SMTP_PASSWORD=tu-clave-smtp
-SMTP_FROM=RAIZ ERP &lt;notificaciones@tudominio.com&gt;
-TWILIO_ACCOUNT_SID=AC...
-TWILIO_AUTH_TOKEN=tu-token-twilio
-TWILIO_FROM_SMS=+1...
-DEFAULT_SMS_COUNTRY_CODE=+57</pre>
+    <span id="explorer-status" class="font-mono text-mono-sm px-2.5 py-0.5 rounded bg-surface-subtle text-on-surface-muted">Diagnóstico</span>
+  </summary>
+  <div class="p-5 border-t border-outline-subtle flex flex-col gap-4 bg-surface-canvas/40">
+    <div class="flex flex-wrap gap-2">
+      {% for label, path in [
+        ('Colaboradores', '/api/v1/employees?limit=5'),
+        ('Proyectos', '/api/v1/projects?limit=5'),
+        ('Cuadrillas', '/api/v1/crews?limit=5'),
+        ('Asistencia', '/api/v1/attendance?limit=5'),
+        ('Novedades', '/api/v1/novelties?limit=5'),
+        ('Cotizaciones', '/api/v1/quotations?limit=5'),
+        ('Contabilidad', '/api/v1/integrations/accounting/entries?limit=5'),
+        ('Nómina', '/api/v1/integrations/payroll/periods?limit=5'),
+        ('Resumen SIG', '/api/v1/integrations/reports/summary')
+      ] %}
+      <button type="button" data-api-url="{{ path }}" class="api-quick-btn px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface">
+        {{ label }}
+      </button>
+      {% endfor %}
     </div>
+    <div class="flex gap-2">
+      <input id="explorer-url" type="text" value="/api/v1/integrations/reports/summary" class="flex-1 rounded border border-outline-subtle bg-surface px-3 py-1.5 font-mono text-mono-sm text-on-surface">
+      <button id="explorer-run-btn" type="button" class="px-4 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md">Probar GET</button>
+    </div>
+    <pre id="explorer-output" class="rounded bg-surface border border-outline-subtle p-3 font-mono text-mono-sm text-on-surface overflow-x-auto max-h-64">Selecciona un endpoint para inspeccionar su estructura JSON.</pre>
   </div>
 </details>
 
 <script>
 (function () {
   const csrfToken = "{{ csrf_token() }}";
-  const providerReady = {
-    email: {{ 'true' if providers.smtp else 'false' }},
-    sms: {{ 'true' if providers.sms else 'false' }},
-  };
 
-  // 1. Explorador REST
-  const urlInput = document.getElementById("explorer-url");
-  const statusEl = document.getElementById("explorer-status");
-  const outputEl = document.getElementById("explorer-output");
-
-  async function runQuery(url) {
-    urlInput.value = url;
-    statusEl.textContent = "Consultando...";
+  // Prueba en vivo de conexión SMTP
+  const testSmtpBtn = document.getElementById("test-smtp-btn");
+  const smtpFeedback = document.getElementById("smtp-test-feedback");
+  testSmtpBtn?.addEventListener("click", async () => {
+    testSmtpBtn.disabled = true;
+    smtpFeedback.classList.remove("hidden", "bg-success-container", "text-on-success-container", "bg-error-container", "text-on-error-container");
+    smtpFeedback.classList.add("bg-surface-subtle");
+    smtpFeedback.textContent = "Verificando conexión con el servidor SMTP guardado...";
     try {
-      const resp = await fetch(url, { credentials: "same-origin" });
-      const data = await resp.json();
-      statusEl.textContent = "HTTP " + resp.status;
-      outputEl.textContent = JSON.stringify(data, null, 2);
-    } catch (err) {
-      statusEl.textContent = "Error";
-      outputEl.textContent = "No se pudo completar la consulta.";
-    }
-  }
-
-  document.querySelectorAll(".api-quick-btn").forEach((btn) => {
-    btn.addEventListener("click", () => runQuery(btn.dataset.apiUrl));
-  });
-  document.getElementById("explorer-run-btn").addEventListener("click", () => {
-    const val = (urlInput.value || "").trim();
-    if (val.startsWith("/api/")) runQuery(val);
-  });
-
-  // 2. Mensajería (Correo / SMS - Masivo e Individual)
-  const channelEl = document.getElementById("msg-channel");
-  const targetEl = document.getElementById("msg-target");
-  const projectWrap = document.getElementById("target-project-wrap");
-  const crewWrap = document.getElementById("target-crew-wrap");
-  const selectedWrap = document.getElementById("target-selected-wrap");
-  const singleWrap = document.getElementById("target-single-wrap");
-  const subjectWrap = document.getElementById("msg-subject-wrap");
-  const bodyEl = document.getElementById("msg-body");
-  const counterEl = document.getElementById("msg-char-counter");
-  const dryrunEl = document.getElementById("msg-dryrun");
-  const msgFeedback = document.getElementById("msg-feedback");
-  const selectedCountEl = document.getElementById("emp-selected-count");
-  const filterInput = document.getElementById("emp-filter-input");
-
-  function updateCounter() {
-    const maxLen = channelEl.value === "sms" ? 480 : 2000;
-    bodyEl.maxLength = maxLen;
-    counterEl.textContent = bodyEl.value.length + " / " + maxLen;
-  }
-
-  function syncForm() {
-    const ch = channelEl.value;
-    const tgt = targetEl.value;
-    subjectWrap.hidden = ch === "sms";
-    projectWrap.hidden = tgt !== "project";
-    crewWrap.hidden = tgt !== "crew";
-    selectedWrap.hidden = tgt !== "selected";
-    singleWrap.hidden = tgt !== "single";
-    dryrunEl.checked = !providerReady[ch];
-    updateCounter();
-  }
-
-  function updateSelectedCount() {
-    const count = document.querySelectorAll('input[name="broadcast_emp_ids"]:checked').length;
-    selectedCountEl.textContent = count + (count === 1 ? " seleccionado" : " seleccionados");
-  }
-
-  channelEl.addEventListener("change", syncForm);
-  targetEl.addEventListener("change", syncForm);
-  bodyEl.addEventListener("input", updateCounter);
-  syncForm();
-
-  document.getElementById("insert-name-btn").addEventListener("click", () => {
-    const start = bodyEl.selectionStart || bodyEl.value.length;
-    const end = bodyEl.selectionEnd || bodyEl.value.length;
-    bodyEl.value = bodyEl.value.slice(0, start) + "{nombre}" + bodyEl.value.slice(end);
-    bodyEl.focus();
-    updateCounter();
-  });
-
-  const msgPresets = {
-    turno: {
-      subject: "Programación de turno — [PROYECTO]",
-      body: "Hola {nombre}, mañana tu cuadrilla inicia a las [HORA] en [LUGAR/PROYECTO]. Por favor llegar 10 min antes con tu dotación completa. Jardines de la Costa.",
-    },
-    corte: {
-      subject: "Cierre de corte de nómina — [FECHA]",
-      body: "Hola {nombre}, recuerda que hoy [FECHA] cierra el corte de nómina. Si tienes soportes de incapacidad o permisos pendientes, entrégalos antes de las [HORA].",
-    },
-    sst: {
-      subject: "Citación obligatoria: Jornada SST — [FECHA]",
-      body: "Hola {nombre}, te esperamos el [FECHA] a las [HORA] en [LUGAR] para la jornada de SST. Asistencia obligatoria.",
-    },
-    epp: {
-      subject: "Entrega de dotación y EPP — Jardines de la Costa",
-      body: "Hola {nombre}, ya está lista tu dotación/EPP. Puedes reclamarla el [FECHA] entre [HORA_INICIO] y [HORA_FIN] en [LUGAR].",
-    },
-    reunion: {
-      subject: "Citación: [TEMA] — [FECHA]",
-      body: "Hola {nombre}, te citamos a reunión el [FECHA] a las [HORA] en [LUGAR] para tratar [TEMA]. Por favor confirmar asistencia.",
-    },
-  };
-  document.querySelectorAll(".msg-preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const preset = msgPresets[btn.dataset.preset];
-      if (!preset) return;
-      if (channelEl.value === "email") {
-        document.getElementById("msg-subject").value = preset.subject;
-      }
-      bodyEl.value = preset.body;
-      bodyEl.focus();
-      updateCounter();
-    });
-  });
-
-  filterInput.addEventListener("input", () => {
-    const q = filterInput.value.trim().toLowerCase();
-    document.querySelectorAll(".emp-option").forEach((row) => {
-      row.hidden = q && !row.dataset.search.includes(q);
-    });
-  });
-  document.querySelectorAll('input[name="broadcast_emp_ids"]').forEach((cb) => {
-    cb.addEventListener("change", updateSelectedCount);
-  });
-  document.getElementById("emp-select-visible").addEventListener("click", () => {
-    document.querySelectorAll(".emp-option").forEach((row) => {
-      if (!row.hidden) row.querySelector('input[type="checkbox"]').checked = true;
-    });
-    updateSelectedCount();
-  });
-  document.getElementById("emp-clear-all").addEventListener("click", () => {
-    document.querySelectorAll('input[name="broadcast_emp_ids"]').forEach((cb) => { cb.checked = false; });
-    updateSelectedCount();
-  });
-
-  function showFeedback(ok, text) {
-    msgFeedback.classList.remove("hidden", "bg-success-container", "text-on-success-container", "bg-error-container", "text-on-error-container");
-    msgFeedback.classList.add(ok ? "bg-success-container" : "bg-error-container", ok ? "text-on-success-container" : "text-on-error-container");
-    msgFeedback.textContent = text;
-  }
-
-  document.getElementById("api-message-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const ch = channelEl.value;
-    const tgt = targetEl.value;
-    const bodyText = bodyEl.value.trim();
-    const subjectText = document.getElementById("msg-subject").value.trim();
-    const dryRun = dryrunEl.checked;
-
-    let endpoint = "/api/v1/messages/broadcast";
-    let payload;
-    if (tgt === "single") {
-      endpoint = "/api/v1/messages/send";
-      payload = {
-        channel: ch,
-        recipient: document.getElementById("msg-recipient").value.trim(),
-        body: bodyText,
-        dry_run: dryRun,
-      };
-      if (ch === "email") payload.subject = subjectText;
-    } else {
-      payload = {
-        channel: ch,
-        target: tgt,
-        body: bodyText,
-        dry_run: dryRun,
-      };
-      if (ch === "email") payload.subject = subjectText;
-      if (tgt === "project") payload.project_id = Number(document.getElementById("msg-project").value || 0);
-      if (tgt === "crew") payload.crew_id = Number(document.getElementById("msg-crew").value || 0);
-      if (tgt === "selected") {
-        payload.employee_ids = Array.from(document.querySelectorAll('input[name="broadcast_emp_ids"]:checked')).map((el) => Number(el.value));
-      }
-    }
-
-    const submitBtn = document.getElementById("msg-submit-btn");
-    submitBtn.disabled = true;
-    try {
-      const resp = await fetch(endpoint, {
+      const resp = await fetch("/api/v1/integrations/test-smtp", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-        body: JSON.stringify(payload),
+        body: "{}",
       });
-      const result = await resp.json();
+      const data = await resp.json();
+      smtpFeedback.classList.remove("bg-surface-subtle");
       if (resp.ok) {
-        if (tgt === "single") {
-          showFeedback(true, "Mensaje procesado (HTTP " + resp.status + " · estado: " + result.data.status + ").");
-        } else {
-          const d = result.data;
-          let summary = "Lote " + d.batch_id + " procesado.\nEnviados: " + d.sent + " · En cola: " + d.queued + " · Fallidos: " + d.failed + " · Omitidos sin contacto válido: " + d.skipped_count;
-          if (d.skipped_count > 0 && Array.isArray(d.skipped)) {
-            const names = d.skipped.slice(0, 5).map((s) => s.name + " (" + s.reason + ")").join(", ");
-            summary += "\nOmitidos: " + names + (d.skipped_count > 5 ? "..." : "");
-          }
-          showFeedback(true, summary);
-        }
-        bodyEl.value = "";
-        updateCounter();
+        smtpFeedback.classList.add("bg-success-container", "text-on-success-container");
+        smtpFeedback.textContent = data.data.message;
       } else {
-        showFeedback(false, "HTTP " + resp.status + ": " + (result.error || "No se pudo completar el envío."));
+        smtpFeedback.classList.add("bg-error-container", "text-on-error-container");
+        smtpFeedback.textContent = data.error || "Fallo al probar la conexión SMTP.";
       }
-    } catch (err) {
-      showFeedback(false, "Error de red al procesar el envío.");
+    } catch (e) {
+      smtpFeedback.textContent = "Error de red al verificar SMTP.";
     } finally {
-      submitBtn.disabled = false;
+      testSmtpBtn.disabled = false;
     }
   });
 
-  // 3. Webhooks
+  // Webhooks CRUD
   const whFeedback = document.getElementById("wh-feedback");
-  document.getElementById("webhook-form").addEventListener("submit", async (e) => {
+  document.getElementById("webhook-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const events = Array.from(document.querySelectorAll('input[name="wh_events"]:checked')).map((el) => el.value);
     const resp = await fetch("/api/v1/integrations/webhooks", {
@@ -562,10 +317,10 @@ DEFAULT_SMS_COUNTRY_CODE=+57</pre>
       }),
     });
     const result = await resp.json();
-    whFeedback.classList.remove("hidden", "text-success", "text-error");
     if (resp.ok) {
       window.location.reload();
     } else {
+      whFeedback.classList.remove("hidden");
       whFeedback.classList.add("text-error");
       whFeedback.textContent = result.error || "No se pudo registrar el webhook.";
     }
@@ -573,14 +328,31 @@ DEFAULT_SMS_COUNTRY_CODE=+57</pre>
 
   document.querySelectorAll(".wh-delete-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const id = btn.dataset.deleteWh;
-      const resp = await fetch("/api/v1/integrations/webhooks/" + id, {
+      const resp = await fetch("/api/v1/integrations/webhooks/" + btn.dataset.deleteWh, {
         method: "DELETE",
         credentials: "same-origin",
         headers: { "X-CSRF-Token": csrfToken },
       });
       if (resp.ok) window.location.reload();
     });
+  });
+
+  // Diagnóstico GET
+  const urlInput = document.getElementById("explorer-url");
+  const statusEl = document.getElementById("explorer-status");
+  const outputEl = document.getElementById("explorer-output");
+  async function runQuery(url) {
+    urlInput.value = url;
+    statusEl.textContent = "Consultando...";
+    const resp = await fetch(url, { credentials: "same-origin" });
+    const data = await resp.json();
+    statusEl.textContent = "HTTP " + resp.status;
+    outputEl.textContent = JSON.stringify(data, null, 2);
+  }
+  document.querySelectorAll(".api-quick-btn").forEach((b) => b.addEventListener("click", () => runQuery(b.dataset.apiUrl)));
+  document.getElementById("explorer-run-btn")?.addEventListener("click", () => {
+    const val = (urlInput.value || "").trim();
+    if (val.startsWith("/api/")) runQuery(val);
   });
 })();
 </script>

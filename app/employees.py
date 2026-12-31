@@ -1,11 +1,14 @@
+import csv
+from io import StringIO
+import re
 from pathlib import Path
 import uuid
 
-from flask import Blueprint, current_app, flash, g, jsonify, redirect, render_template, request, send_from_directory, url_for
+from flask import Blueprint, Response, current_app, flash, g, jsonify, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.utils import secure_filename
 
 from .db import IntegrityError, execute, fetch_all, fetch_one, transaction
-from .utils import access_required, audit_event, delete_confirmation, has_permission, login_required, roles_required, soft_delete_entity
+from .utils import access_required, audit_event, csv_safe_row, delete_confirmation, has_permission, login_required, roles_required, soft_delete_entity
 
 bp = Blueprint("employees", __name__, url_prefix="/rrhh")
 
@@ -902,3 +905,184 @@ def crew_delete(crew_id):
     else:
         flash("Confirma la eliminación o verifica que la cuadrilla exista.", "warning")
     return redirect(url_for("employees.crew_list"))
+
+
+_CONTACT_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+_CONTACT_PHONE_RE = re.compile(r"^\+?[0-9]{7,15}$")
+
+
+def _clean_contact_phone(raw: str) -> str | None:
+    cleaned = re.sub(r"[\s\-().]+", "", (raw or "").strip())
+    if not cleaned:
+        return None
+    if not _CONTACT_PHONE_RE.match(cleaned):
+        return "__invalid__"
+    return cleaned
+
+
+def _clean_contact_email(raw: str) -> str | None:
+    cleaned = (raw or "").strip().lower()
+    if not cleaned:
+        return None
+    if not _CONTACT_EMAIL_RE.match(cleaned):
+        return "__invalid__"
+    return cleaned
+
+
+@bp.route("/empleados/contactos", methods=("GET", "POST"))
+@login_required
+@roles_required("admin", "gerencia", "rrhh", "asistente_administrativa")
+def employee_contacts_bulk():
+    """Directorio rápido y carga masiva (tabla o CSV/Excel) de correos y celulares de colaboradores."""
+    employees = fetch_all(
+        """
+        SELECT id, identification_number, first_name, last_name, position, status, email, phone
+        FROM employees
+        WHERE deleted_at IS NULL
+        ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, last_name, first_name
+        """
+    )
+
+    if request.method == "POST":
+        action_mode = (request.form.get("mode") or "table").strip()
+        updated_count = 0
+        errors = []
+
+        if action_mode == "import":
+            raw_text = (request.form.get("paste_rows") or "").strip()
+            upload = request.files.get("contacts_csv")
+            if upload and upload.filename:
+                raw_bytes = upload.read()
+                try:
+                    file_text = raw_bytes.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    file_text = raw_bytes.decode("latin-1", errors="ignore")
+                raw_text = (file_text + "\n" + raw_text).strip()
+
+            if not raw_text:
+                flash("Pega filas desde Excel o selecciona un archivo CSV para importar.", "warning")
+                return redirect(url_for("employees.employee_contacts_bulk"))
+
+            by_doc = {
+                re.sub(r"[.\s\-]", "", str(e["identification_number"] or "")): dict(e)
+                for e in employees
+            }
+            with transaction():
+                for line_no, raw_line in enumerate(raw_text.splitlines(), 1):
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    delimiter = "\t" if "\t" in line else (";" if ";" in line else ",")
+                    parts = [p.strip().strip('"').strip("'").lstrip("'") for p in next(csv.reader([line], delimiter=delimiter))]
+                    if not parts:
+                        continue
+                    doc_clean = re.sub(r"[.\s\-]", "", parts[0])
+                    if line_no == 1 and doc_clean.lower() in {"cedula", "cédula", "documento", "identificacion", "identificación", "cc"}:
+                        continue
+                    emp = by_doc.get(doc_clean)
+                    if not emp:
+                        errors.append(f"Línea {line_no}: documento '{parts[0]}' no coincide con ningún colaborador.")
+                        continue
+                    raw_email = parts[1] if len(parts) > 1 else ""
+                    raw_phone = parts[2] if len(parts) > 2 else ""
+                    # Si la línea trae Nombre en col 2 (plantilla exportada: Cédula, Nombre, Cargo, Correo, Celular)
+                    if len(parts) >= 5 and "@" not in raw_email and not raw_email.isdigit():
+                        raw_email = parts[3]
+                        raw_phone = parts[4]
+                    new_email = _clean_contact_email(raw_email) if raw_email != "" else (emp["email"] or None)
+                    new_phone = _clean_contact_phone(raw_phone) if raw_phone != "" else (emp["phone"] or None)
+                    if new_email == "__invalid__":
+                        errors.append(f"Línea {line_no} ({emp['first_name']} {emp['last_name']}): correo inválido '{raw_email}'.")
+                        continue
+                    if new_phone == "__invalid__":
+                        errors.append(f"Línea {line_no} ({emp['first_name']} {emp['last_name']}): celular inválido '{raw_phone}'.")
+                        continue
+                    if (new_email or None) != (emp["email"] or None) or (new_phone or None) != (emp["phone"] or None):
+                        execute(
+                            "UPDATE employees SET email=%s, phone=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
+                            (new_email, new_phone, emp["id"]),
+                        )
+                        emp["email"] = new_email
+                        emp["phone"] = new_phone
+                        updated_count += 1
+                if updated_count:
+                    audit_event(
+                        "bulk_import_employee_contacts",
+                        "rrhh",
+                        "employees",
+                        metadata={"updated": updated_count, "errors": len(errors)},
+                    )
+        else:
+            with transaction():
+                for emp in employees:
+                    eid = emp["id"]
+                    if f"email_{eid}" not in request.form and f"phone_{eid}" not in request.form:
+                        continue
+                    raw_email = request.form.get(f"email_{eid}", "")
+                    raw_phone = request.form.get(f"phone_{eid}", "")
+                    new_email = _clean_contact_email(raw_email)
+                    new_phone = _clean_contact_phone(raw_phone)
+                    if new_email == "__invalid__":
+                        errors.append(f"{emp['first_name']} {emp['last_name']}: correo inválido '{raw_email}'.")
+                        continue
+                    if new_phone == "__invalid__":
+                        errors.append(f"{emp['first_name']} {emp['last_name']}: celular inválido '{raw_phone}'.")
+                        continue
+                    if (new_email or None) != (emp["email"] or None) or (new_phone or None) != (emp["phone"] or None):
+                        execute(
+                            "UPDATE employees SET email=%s, phone=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s",
+                            (new_email, new_phone, eid),
+                        )
+                        updated_count += 1
+                if updated_count:
+                    audit_event(
+                        "bulk_update_employee_contacts",
+                        "rrhh",
+                        "employees",
+                        metadata={"updated": updated_count, "errors": len(errors)},
+                    )
+
+        if updated_count:
+            flash(f"Se actualizaron los datos de contacto de {updated_count} colaborador(es). Ya están disponibles en Comunicaciones.", "success")
+        elif not errors:
+            flash("No hubo cambios nuevos que guardar.", "info")
+        if errors:
+            preview = " · ".join(errors[:4]) + (f" (+{len(errors) - 4} más)" if len(errors) > 4 else "")
+            flash(f"Revisa {len(errors)} fila(s): {preview}", "warning")
+        return redirect(url_for("employees.employee_contacts_bulk"))
+
+    active_emps = [e for e in employees if e["status"] == "active"]
+    stats = {
+        "total": len(employees),
+        "active": len(active_emps),
+        "with_email": sum(1 for e in active_emps if (e["email"] or "").strip() and "@" in (e["email"] or "")),
+        "with_phone": sum(1 for e in active_emps if (e["phone"] or "").strip()),
+    }
+    return render_template("employees/contacts.html", employees=employees, stats=stats)
+
+
+@bp.get("/empleados/contactos.csv")
+@login_required
+@roles_required("admin", "gerencia", "rrhh", "asistente_administrativa")
+def employee_contacts_csv():
+    """Descarga plantilla CSV con los colaboradores actuales para completar correos y celulares en Excel."""
+    rows = fetch_all(
+        """
+        SELECT identification_number, first_name || ' ' || last_name AS full_name,
+               COALESCE(position, '') AS position, COALESCE(email, '') AS email, COALESCE(phone, '') AS phone
+        FROM employees
+        WHERE deleted_at IS NULL
+        ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, last_name, first_name
+        """
+    )
+    buf = StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(["Cedula", "Colaborador", "Cargo", "Correo", "Celular"])
+    for r in rows:
+        writer.writerow(csv_safe_row([r["identification_number"], r["full_name"], r["position"], r["email"], r["phone"]]))
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=plantilla_contactos_colaboradores.csv"},
+    )

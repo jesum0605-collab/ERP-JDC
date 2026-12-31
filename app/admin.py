@@ -488,14 +488,13 @@ def user_status_update(user_id):
 @login_required
 @roles_required("admin", "gerencia")
 def integrations_panel():
+    from .settings_store import get_all_public_settings, get_smtp_config, get_twilio_config, get_webhook_secret
+
+    settings = get_all_public_settings()
     providers = {
-        "smtp": bool(os.getenv("SMTP_HOST", "").strip()),
-        "sms": bool(
-            os.getenv("TWILIO_ACCOUNT_SID", "").strip()
-            and os.getenv("TWILIO_AUTH_TOKEN", "").strip()
-            and os.getenv("TWILIO_FROM_SMS", "").strip()
-        ),
-        "webhook_hmac": bool((current_app.config.get("ERP_WEBHOOK_SECRET") or os.getenv("ERP_WEBHOOK_SECRET", "")).strip()),
+        "smtp": get_smtp_config() is not None,
+        "sms": get_twilio_config() is not None,
+        "webhook_hmac": bool(get_webhook_secret()),
     }
     raw_webhooks = fetch_all(
         "SELECT id, name, target_url, event_types, is_active, created_at FROM api_webhooks ORDER BY id DESC"
@@ -508,54 +507,43 @@ def integrations_panel():
         except Exception:
             item["event_types"] = []
         webhooks.append(item)
-    recent_messages = fetch_all(
-        """
-        SELECT m.id, m.channel, m.recipient, m.subject, m.provider, m.status, m.created_at,
-               u.full_name AS actor_name
-        FROM api_outbound_messages m
-        LEFT JOIN users u ON u.id = m.created_by
-        ORDER BY m.id DESC LIMIT 20
-        """
-    )
-    active_employees = fetch_all(
-        """
-        SELECT id, identification_number, first_name, last_name, position, email, phone
-        FROM employees
-        WHERE status = 'active' AND deleted_at IS NULL
-        ORDER BY last_name, first_name
-        """
-    )
-    projects = fetch_all(
-        """
-        SELECT id, code, name
-        FROM projects
-        WHERE deleted_at IS NULL AND status IN ('planning', 'active')
-        ORDER BY code
-        """
-    )
-    crews = fetch_all(
-        """
-        SELECT c.id, c.name, COALESCE(p.code, '') AS project_code
-        FROM crews c
-        LEFT JOIN projects p ON p.id = c.project_id
-        WHERE c.deleted_at IS NULL AND c.status = 'active'
-        ORDER BY c.name
-        """
-    )
-    with_email = sum(1 for e in active_employees if (e["email"] or "").strip() and "@" in (e["email"] or ""))
-    with_phone = sum(1 for e in active_employees if len("".join(ch for ch in (e["phone"] or "") if ch.isdigit())) >= 7)
-    stats = {
-        "active_employees": len(active_employees),
-        "with_email": with_email,
-        "with_phone": with_phone,
-    }
     return render_template(
         "admin/integrations.html",
+        settings=settings,
         providers=providers,
         webhooks=webhooks,
-        recent_messages=recent_messages,
-        active_employees=active_employees,
-        projects=projects,
-        crews=crews,
-        stats=stats,
     )
+
+
+@bp.post("/integraciones/guardar")
+@login_required
+@roles_required("admin", "gerencia")
+def integrations_save():
+    import secrets as _secrets
+    from .settings_store import ALLOWED_SETTING_KEYS, SECRET_SETTING_KEYS, clear_setting, save_settings
+
+    section = (request.form.get("section") or "all").strip()
+    updates = {}
+    for key in ALLOWED_SETTING_KEYS:
+        if key in request.form:
+            updates[key] = request.form.get(key, "")
+    if "SMTP_HOST" in request.form and "SMTP_USE_TLS" not in request.form:
+        updates["SMTP_USE_TLS"] = "0"
+    if request.form.get("generate_webhook_secret") == "1":
+        updates["ERP_WEBHOOK_SECRET"] = _secrets.token_urlsafe(36)
+
+    with transaction():
+        changed = save_settings(updates, user_id=g.user["id"])
+        cleared = []
+        for skey in SECRET_SETTING_KEYS:
+            if request.form.get(f"clear_{skey.lower()}") == "1":
+                clear_setting(skey)
+                cleared.append(skey)
+        audit_event(
+            "update_integration_settings",
+            "security",
+            "system_settings",
+            metadata={"section": section, "updated_keys": changed, "cleared_keys": cleared},
+        )
+    flash("Configuración de integraciones guardada de forma segura.", "success")
+    return redirect(url_for("admin.integrations_panel"))

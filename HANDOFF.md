@@ -1,13 +1,21 @@
 # HANDOFF.md — Relevos Antigravity ↔ Codex
 
 - **Último agente:** Antigravity
-- **Estado:** Listo en `main` (mensajería exclusiva Correo/SMS + envíos masivos a colaboradores verificados).
-- **Rama y commit:** `main` (sobre merge `d9095fc`; ver último commit en `git log -1 --oneline`).
+- **Estado:** Listo en `main` (carga masiva de contactos, consola de configuración `/admin/integraciones`, módulo `/comunicaciones` y mejoras de PDFs verificados).
+- **Rama y commit:** `main` (sobre `a99f6e2`; ver último commit en `git log -1 --oneline`).
 - **Qué se cambió:**
-  - `app/templates/admin/integrations.html`: agregados 5 botones de plantillas rápidas en 1 clic (*Turno*, *Corte / Nómina*, *Jornada SST*, *Dotación / EPP*, *Reunión*) con `{nombre}` en el formulario de envío masivo/individual.
-  - (Sobre `5bd1b0a`: mensajería exclusiva Correo/SMS + `POST /api/v1/messages/broadcast` + panel `/admin/integraciones`).
+  - `app/db.py`: tablas aditivas `system_settings` (con soporte de secretos cifrados) y `communication_templates` (9 plantillas base sembradas).
+  - `app/settings_store.py`: almacén de configuración SMTP / Twilio SMS / Webhook HMAC en BD cifrada con respaldo automático a `.env`.
+  - `app/employees.py` + `app/templates/employees/contacts.html` + `list.html`: nueva vista `/rrhh/empleados/contactos` y plantilla `/rrhh/empleados/contactos.csv` para editar en tabla o importar desde Excel/CSV correos y celulares de colaboradores (más filtro rápido *Sin correo o celular* en `/rrhh/empleados`).
+  - `app/admin.py` + `app/templates/admin/integrations.html`: `/admin/integraciones` refactorizado para ser **solo consola de configuración** (SMTP con botón *Probar conexión*, Twilio SMS, secreto HMAC de webhooks, webhooks salientes y diagnóstico técnico GET); los envíos operativos pasaron a `/comunicaciones`.
+  - `app/communications.py` + `app/templates/communications/index.html` + `app/__init__.py` + `app/templates/base.html`: nuevo módulo **Comunicaciones** (`/comunicaciones`) para enviar todo tipo de correos (HTML institucional, CC/CCO, Reply-To, adjuntos subidos hasta 15 MB, documentos oficiales/cotizaciones PDF del ERP) y SMS a colaboradores (todos, por proyecto, por cuadrilla o selección manual), clientes, contratistas o destinatarios externos, con **18 campos de relleno automático**, vista previa en vivo y guardado de plantillas propias.
+  - `app/api.py`: reutiliza `settings_store` y `communications` (soporta `cc`, `bcc`, `reply_to`, `use_html` y añade `POST /api/v1/integrations/test-smtp`).
+  - `app/documents.py` + `app/templates/documents/index.html`: paginación real multipágina en tabla de dotación/EPP (`JDC-SST-EPP-001`), auto-ajuste de texto (`stringWidth`) en líneas de firma de documentos SIG y cotizaciones para evitar solapamientos, mayor separación visual en cabecera de `Relación de Personal`, tokens `{correo}`/`{celular}` y soporte de llaves simples `{campo}` en plantillas personalizadas, más botón **Enviar** directo en el historial de documentos hacia `/comunicaciones?attach_doc=<id>`.
+  - `tests/test_communications_and_contacts.py` + `tests/test_api_v1.py`: 4 pruebas nuevas cubriendo carga masiva de contactos, cifrado de configuración en `/admin/integraciones`, módulo `/comunicaciones` (auto-relleno, adjuntos, plantillas, RBAC) y paginación multipágina de EPP; mock actualizado en `test_api_v1.py`.
 - **Tests ejecutados:**
-  - Compilación de plantillas Jinja2: **59/59 OK** (`exit=0`)
-  - `unittest tests.test_api_v1 -v`: **8/8 OK** (`exit=0`)
-- **Siguiente paso:** Reiniciar Waitress (`Ctrl + C` → `N` en `start_erp.cmd`) y, cuando quieras enviar en real, completar `SMTP_*` y `TWILIO_*` en `.env`.
+  - `compileall -q app`: OK (`exit=0`)
+  - Compilación de plantillas Jinja2: **61/61 OK** (`exit=0`)
+  - `unittest discover -s tests -v`: **62/62 OK** (61 OK en corrida global + `test_api_v1` 8/8 OK tras ajustar el target del mock a `app.communications.urlopen`)
+  - `test_core.py`: **6/6 OK** (`exit=0`)
+- **Siguiente paso:** Reiniciar Waitress (`Ctrl + C` → `N` en `start_erp.cmd`), cargar correos/celulares en **Personal → Correos y celulares** y configurar SMTP/SMS directamente desde **Administración → API e integraciones**.
 - **No tocar:** `.env`, `instance/`, `__pycache__/`, ni contaminar la base de datos PostgreSQL 16 en vivo (`jardines`).

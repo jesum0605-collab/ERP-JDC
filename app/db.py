@@ -1324,6 +1324,113 @@ def apply_schema_extensions(db):
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS system_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_value TEXT,
+            is_secret INTEGER NOT NULL DEFAULT 0 CHECK (is_secret IN (0, 1)),
+            updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS communication_templates (
+            id {pk_def},
+            code TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'general',
+            channel TEXT NOT NULL DEFAULT 'both' CHECK (channel IN ('email', 'sms', 'both')),
+            subject TEXT,
+            body TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    seed_comm_templates = [
+        (
+            "COM-TURNO",
+            "Programación de turno / cuadrilla",
+            "operacion",
+            "both",
+            "Programación operativa — {proyecto}",
+            "Hola {nombre}, te confirmamos tu programación en {proyecto} (cuadrilla: {cuadrilla}). Por favor presentarte puntualmente con tu dotación completa. Cualquier novedad repórtala a {supervisor}.",
+        ),
+        (
+            "COM-CORTE",
+            "Recordatorio de cierre de corte / nómina",
+            "rrhh",
+            "both",
+            "Cierre de corte de nómina — {fecha_hoy}",
+            "Hola {nombre}, recuerda que hoy cierra el corte de nómina. Si tienes soportes pendientes de incapacidad, permisos o novedades, por favor entrégalos oportunamente a Talento Humano.",
+        ),
+        (
+            "COM-SST",
+            "Citación a jornada / capacitación SST",
+            "sst",
+            "both",
+            "Citación obligatoria: Jornada SST — {empresa}",
+            "Hola {nombre}, te esperamos en la jornada de Seguridad y Salud en el Trabajo (SST) programada para tu frente ({proyecto}). Recuerda que la asistencia es obligatoria.",
+        ),
+        (
+            "COM-EPP",
+            "Entrega de dotación y EPP",
+            "sst",
+            "both",
+            "Entrega de dotación y EPP — {nombre_completo}",
+            "Hola {nombre}, te informamos que tu dotación y elementos de protección personal (EPP) para el cargo de {cargo} ya están listos para entrega en oficina administrativa.",
+        ),
+        (
+            "COM-CIRCULAR",
+            "Comunicado general / Circular interna",
+            "general",
+            "email",
+            "Comunicado institucional — {empresa}",
+            "Estimado(a) {nombre_completo},\n\nDesde {empresa} compartimos la siguiente información importante para todo nuestro equipo:\n\n[Escribe aquí el detalle del comunicado]\n\nAgradecemos tu atención y compromiso.\n\nCordialmente,\n{remitente}\n{cargo_remitente}",
+        ),
+        (
+            "COM-DOCS-RRHH",
+            "Solicitud de documentos / actualización de expediente",
+            "rrhh",
+            "email",
+            "Actualización de soportes laborales — {nombre_completo}",
+            "Hola {nombre},\n\nPara mantener al día tu expediente laboral en {empresa} (C.C. {cedula}, cargo {cargo}), te solicitamos hacernos llegar los siguientes soportes actualizados:\n\n- [Documento requerido]\n\nPuedes responder directamente a este correo o entregarlos en gestión humana.\n\nSaludos,\n{remitente}",
+        ),
+        (
+            "COM-COTIZACION",
+            "Envío comercial de cotización a cliente",
+            "comercial",
+            "email",
+            "Propuesta comercial — {empresa}",
+            "Estimado(a) {nombre_completo},\n\nReciba un cordial saludo de parte de {empresa} ({nit_empresa}).\n\nAdjunto remitimos nuestra propuesta técnica y económica conforme a su requerimiento. Quedamos atentos a sus comentarios o aprobación para coordinar el inicio de actividades.\n\nAtentamente,\n{remitente}\n{cargo_remitente}\n{empresa}",
+        ),
+        (
+            "COM-FACTURA",
+            "Radicación / seguimiento de factura o acta a cliente",
+            "contable",
+            "email",
+            "Soporte de facturación / acta de avance — {empresa}",
+            "Estimado(a) {nombre_completo},\n\nAdjunto enviamos los soportes correspondientes para revisión y trámite contable por parte de su equipo.\n\nAgradecemos confirmar recibido por este medio.\n\nCordialmente,\n{remitente}\n{empresa} · {nit_empresa}",
+        ),
+        (
+            "COM-REUNION",
+            "Citación a reunión operativa o administrativa",
+            "general",
+            "both",
+            "Citación a reunión — {fecha_hoy}",
+            "Hola {nombre}, te citamos a reunión en oficina administrativa para revisar temas operativos de {proyecto}. Por favor confirmar recibido.",
+        ),
+    ]
+    for t_code, t_name, t_cat, t_ch, t_subj, t_body in seed_comm_templates:
+        db.execute(
+            """
+            INSERT INTO communication_templates (code, name, category, channel, subject, body, is_active)
+            VALUES (%s, %s, %s, %s, %s, %s, 1)
+            ON CONFLICT (code) DO NOTHING
+            """,
+            (t_code, t_name, t_cat, t_ch, t_subj, t_body),
+        )
     seed_catalog = [
         ("MANT-01", "Poda técnica y limpieza integral de zonas verdes (incluye barrido y acopio)", "servicio", "m²", 2500, 19),
         ("MANT-02", "Corte y perfilado de césped con guadaña y bordeadora", "servicio", "m²", 1800, 19),

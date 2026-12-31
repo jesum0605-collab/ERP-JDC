@@ -1,0 +1,492 @@
+{% extends 'base.html' %}
+{% block title %}Comunicaciones · Correos y SMS{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">COMUNICACIONES · CORREO ELECTRÓNICO Y SMS</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Centro de comunicaciones</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Envía todo tipo de correos (con membrete institucional, adjuntos y documentos del ERP) o SMS masivos con campos de relleno automático.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+    {% if is_admin or has_role('gerencia','rrhh','asistente_administrativa') %}
+    <a href="{{ url_for('employees.employee_contacts_bulk') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]">contact_phone</span>
+      <span>Correos y celulares ({{ stats.with_email }}/{{ stats.active_employees }})</span>
+    </a>
+    {% endif %}
+    {% if is_admin or has_role('gerencia') %}
+    <a href="{{ url_for('admin.integrations_panel') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]">settings</span>
+      <span>Configurar SMTP / SMS</span>
+    </a>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Aviso discreto si algún canal aún está en modo prueba -->
+{% if not providers.smtp or not providers.sms %}
+<section class="bg-surface border border-outline-subtle rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-body-sm">
+  <div class="flex items-center gap-2 text-on-surface-muted">
+    <span class="material-symbols-outlined text-[18px] text-primary">info</span>
+    <span>
+      Estado de canales:
+      <strong class="{{ 'text-success' if providers.smtp else 'text-warning' }}">Correo SMTP {{ 'Activo' if providers.smtp else 'Sin configurar (Modo prueba)' }}</strong>
+      ·
+      <strong class="{{ 'text-success' if providers.sms else 'text-warning' }}">SMS {{ 'Activo' if providers.sms else 'Sin configurar (Modo prueba)' }}</strong>
+    </span>
+  </div>
+  {% if is_admin or has_role('gerencia') %}
+  <a href="{{ url_for('admin.integrations_panel') }}" class="font-label text-label-sm text-primary hover:underline">Configurar en API e integraciones →</a>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+  <!-- COMPOSITOR PRINCIPAL (8 columnas) -->
+  <form method="post" action="{{ url_for('communications.send_communication') }}" enctype="multipart/form-data" id="comm-form" class="xl:col-span-8 bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="px-5 py-4 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3 bg-surface-subtle/40">
+      <h2 class="font-headline text-headline-md text-on-surface">Redactar comunicación</h2>
+      <div class="flex items-center gap-2">
+        <label class="font-label text-label-sm text-on-surface-muted" for="tpl-picker">Plantilla:</label>
+        <select id="tpl-picker" data-no-filter class="rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm text-on-surface focus:border-primary focus:outline-none max-w-xs">
+          <option value="">Redactar libre desde cero...</option>
+          {% for t in templates %}
+          <option value="{{ t.id }}"
+                  data-channel="{{ t.channel }}"
+                  data-subject="{{ t.subject or '' }}"
+                  data-body="{{ t.body }}">{{ t.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="p-5 flex flex-col gap-4">
+      <!-- Canal y Audiencia -->
+      <div class="grid grid-cols-1 sm:grid-cols-12 gap-4">
+        <label class="sm:col-span-4 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Canal *</span>
+          <select id="comm-channel" name="channel" data-no-filter class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none">
+            <option value="email" selected>Correo electrónico</option>
+            <option value="sms">Mensaje de texto (SMS)</option>
+          </select>
+        </label>
+
+        <label class="sm:col-span-8 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">¿A quién va dirigido? *</span>
+          <select id="comm-audience" name="audience" data-no-filter class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none">
+            <option value="all_active" {% if prefill.audience == 'all_active' %}selected{% endif %}>Colaboradores · Todos los activos ({{ stats.active_employees }})</option>
+            <option value="project">Colaboradores · Por proyecto / obra</option>
+            <option value="crew">Colaboradores · Por cuadrilla</option>
+            <option value="selected_employees" {% if prefill.audience == 'selected_employees' %}selected{% endif %}>Colaboradores · Selección manual</option>
+            <option value="clients">Clientes del directorio</option>
+            <option value="contractors">Contratistas / proveedores</option>
+            <option value="free" {% if prefill.audience == 'free' %}selected{% endif %}>Destinatario(s) externo(s) o libre(s)</option>
+          </select>
+        </label>
+      </div>
+
+      <!-- Sub-selectores dinámicos según audiencia -->
+      <div id="aud-project" class="hidden">
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Selecciona el proyecto</span>
+          <select name="project_id" class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md text-on-surface">
+            {% for p in projects %}
+            <option value="{{ p.id }}">{{ p.code }} · {{ p.name }}</option>
+            {% else %}
+            <option value="">Sin proyectos activos</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      <div id="aud-crew" class="hidden">
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Selecciona la cuadrilla</span>
+          <select name="crew_id" class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md text-on-surface">
+            {% for c in crews %}
+            <option value="{{ c.id }}">{{ c.name }}{% if c.project_code %} ({{ c.project_code }}){% endif %}</option>
+            {% else %}
+            <option value="">Sin cuadrillas activas</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      <div id="aud-employees" class="hidden border border-outline-subtle rounded-lg p-3 bg-surface-canvas flex flex-col gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <input id="emp-q" type="search" placeholder="Filtrar colaborador por nombre, cédula, cargo o proyecto..." class="flex-1 min-w-[200px] rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm text-on-surface">
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="emp-check-vis" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm">Marcar visibles</button>
+            <button type="button" id="emp-uncheck" class="px-2.5 py-1 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-sm text-on-surface-muted">Limpiar</button>
+          </div>
+        </div>
+        <div class="max-h-48 overflow-y-auto divide-y divide-outline-subtle/60 bg-surface rounded border border-outline-subtle">
+          {% for e in employees %}
+          <label class="emp-item flex items-center justify-between gap-2 px-3 py-1.5 hover:bg-surface-subtle/50 cursor-pointer text-body-sm"
+                 data-search="{{ (e.full_name ~ ' ' ~ e.identification_number ~ ' ' ~ (e.position or '') ~ ' ' ~ e.autofill.proyecto)|lower }}"
+                 data-ctx='{{ e.autofill | tojson | forceescape }}'>
+            <span class="flex items-center gap-2 min-w-0">
+              <input type="checkbox" name="employee_ids" value="{{ e.id }}" {% if prefill.selected_emp_id == e.id %}checked{% endif %} class="emp-cb rounded border-outline-subtle text-primary shrink-0">
+              <span class="truncate text-on-surface">{{ e.full_name }} <span class="text-on-surface-subtle-text">· {{ e.position or 'Operativo' }}</span></span>
+            </span>
+            <span class="font-mono text-mono-sm shrink-0">
+              {% if e.email %}<span class="text-success" title="{{ e.email }}">@</span>{% else %}<span class="text-on-surface-subtle-text/35" title="Sin correo">@</span>{% endif %}
+              {% if e.phone %}<span class="text-success ml-1" title="{{ e.phone }}">SMS</span>{% else %}<span class="text-on-surface-subtle-text/35 ml-1" title="Sin celular">SMS</span>{% endif %}
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div id="aud-clients" class="hidden border border-outline-subtle rounded-lg p-3 bg-surface-canvas flex flex-col gap-2">
+        <span class="font-body text-body-sm text-on-surface-muted">Marca clientes específicos (si no marcas ninguno se enviará a todos los clientes activos con contacto):</span>
+        <div class="max-h-40 overflow-y-auto divide-y divide-outline-subtle/60 bg-surface rounded border border-outline-subtle">
+          {% for cl in clients %}
+          <label class="flex items-center justify-between gap-2 px-3 py-1.5 hover:bg-surface-subtle/50 cursor-pointer text-body-sm">
+            <span class="flex items-center gap-2">
+              <input type="checkbox" name="client_ids" value="{{ cl.id }}" class="rounded border-outline-subtle text-primary">
+              <span class="text-on-surface">{{ cl.name }}</span>
+            </span>
+            <span class="font-mono text-mono-sm text-on-surface-subtle-text">{{ cl.contact_email or cl.contact_phone or 'Sin contacto' }}</span>
+          </label>
+          {% else %}
+          <p class="p-3 text-body-sm text-on-surface-subtle-text">No hay clientes registrados.</p>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div id="aud-contractors" class="hidden border border-outline-subtle rounded-lg p-3 bg-surface-canvas flex flex-col gap-2">
+        <span class="font-body text-body-sm text-on-surface-muted">Marca contratistas específicos (o déjalos sin marcar para todos los activos):</span>
+        <div class="max-h-40 overflow-y-auto divide-y divide-outline-subtle/60 bg-surface rounded border border-outline-subtle">
+          {% for ct in contractors %}
+          <label class="flex items-center justify-between gap-2 px-3 py-1.5 hover:bg-surface-subtle/50 cursor-pointer text-body-sm">
+            <span class="flex items-center gap-2">
+              <input type="checkbox" name="contractor_ids" value="{{ ct.id }}" class="rounded border-outline-subtle text-primary">
+              <span class="text-on-surface">{{ ct.legal_name }}</span>
+            </span>
+            <span class="font-mono text-mono-sm text-on-surface-subtle-text">{{ ct.email or ct.phone or 'Sin contacto' }}</span>
+          </label>
+          {% else %}
+          <p class="p-3 text-body-sm text-on-surface-subtle-text">No hay contratistas registrados.</p>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div id="aud-free" class="hidden grid grid-cols-1 sm:grid-cols-12 gap-3">
+        <label class="sm:col-span-8 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Correo(s) o celular(es) destino *</span>
+          <input type="text" name="free_recipients" value="{{ prefill.free_recipients }}" placeholder="cliente@empresa.com, otro@empresa.com (o 3001234567 para SMS)" class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+        <label class="sm:col-span-4 flex flex-col gap-1">
+          <span class="font-label text-label-md text-on-surface">Nombre destinatario (opcional)</span>
+          <input type="text" id="free-name" name="free_recipient_name" placeholder="Para rellenar {nombre}" class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+        </label>
+      </div>
+
+      <!-- Asunto (solo correo) -->
+      <div id="subject-wrap" class="flex flex-col gap-1">
+        <label for="comm-subject" class="font-label text-label-md text-on-surface">Asunto del correo *</label>
+        <input id="comm-subject" type="text" name="subject" maxlength="200" value="{{ prefill.subject }}" placeholder="Ej. Comunicado operativo — {proyecto}" class="rounded border border-outline-subtle bg-surface px-3 py-2 text-body-md text-on-surface focus:border-primary focus:outline-none">
+      </div>
+
+      <!-- Barra de CAMPOS DE RELLENO AUTOMÁTICO -->
+      <div class="rounded-lg border border-primary/25 bg-primary-container/25 p-3 flex flex-col gap-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="font-label text-label-sm text-primary uppercase flex items-center gap-1">
+            <span class="material-symbols-outlined text-[15px]">auto_fix_high</span>
+            Campos de relleno automático (clic para insertar en asunto o mensaje)
+          </span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          {% for key, label, _ex in autofill_fields %}
+          <button type="button" data-token="{{ '{' ~ key ~ '}' }}" class="autofill-chip px-2 py-0.5 rounded-full border border-primary/30 bg-surface hover:bg-primary-container font-label text-[12px] text-on-surface transition-colors" title="Inserta {{ '{' ~ key ~ '}' }}">
+            + {{ label }}
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Cuerpo del mensaje -->
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center justify-between gap-2">
+          <label for="comm-body" class="font-label text-label-md text-on-surface">Contenido del mensaje *</label>
+          <span id="comm-counter" class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums">0 caracteres</span>
+        </div>
+        <textarea id="comm-body" name="body" rows="8" required placeholder="Escribe aquí cualquier tipo de correo o SMS. Usa los botones de arriba para insertar datos automáticos como {nombre}, {cargo} o {proyecto}..." class="rounded border border-outline-subtle bg-surface px-3.5 py-2.5 text-body-md text-on-surface leading-relaxed focus:border-primary focus:outline-none">{{ prefill.body }}</textarea>
+        <span class="font-body text-[12px] text-on-surface-subtle-text">Soporta párrafos, listas iniciando con <code class="font-mono">- </code> y <code class="font-mono">**negrita**</code> en correos HTML.</span>
+      </div>
+
+      <!-- Adjuntos y opciones avanzadas de correo -->
+      <div id="email-extras-wrap" class="border border-outline-subtle rounded-lg p-4 bg-surface-canvas/60 flex flex-col gap-3">
+        <div class="font-label text-label-md text-on-surface flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[18px] text-primary">attach_file</span>
+          <span>Adjuntos y formato del correo</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-muted">Adjuntar documento oficial generado en el ERP</span>
+            <select name="attach_doc_id" class="rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm text-on-surface">
+              <option value="">Ninguno</option>
+              {% for d in recent_docs %}
+              <option value="{{ d.id }}" {% if prefill.attach_doc_id == d.id %}selected{% endif %}>{{ d.doc_code }} · {{ d.employee_name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-1">
+            <span class="font-label text-label-sm text-on-surface-muted">Adjuntar cotización PDF del ERP</span>
+            <select name="attach_quotation_id" class="rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm text-on-surface">
+              <option value="">Ninguna</option>
+              {% for q in recent_quotations %}
+              <option value="{{ q.id }}" {% if prefill.attach_quotation_id == q.id %}selected{% endif %}>{{ q.doc_code }} · {{ q.client_name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+
+        <label class="flex flex-col gap-1">
+          <span class="font-label text-label-sm text-on-surface-muted">Subir archivos adicionales desde tu equipo (PDF, Word, Excel, imágenes, ZIP · máx. 15 MB)</span>
+          <input type="file" name="attachments" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip" class="block w-full text-body-sm text-on-surface-muted file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface file:text-label-sm file:font-label file:text-on-surface">
+        </label>
+
+        <details class="pt-1">
+          <summary class="cursor-pointer font-label text-label-sm text-primary">Opciones adicionales: CC, CCO, Responder a y diseño HTML</summary>
+          <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-[11px] text-on-surface-muted">CC (Con copia)</span>
+              <input type="text" name="cc" placeholder="copia@empresa.com" class="rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm text-on-surface">
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-[11px] text-on-surface-muted">CCO (Copia oculta)</span>
+              <input type="text" name="bcc" placeholder="archivo@empresa.com" class="rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm text-on-surface">
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="font-label text-[11px] text-on-surface-muted">Responder a (Reply-To)</span>
+              <input type="email" name="reply_to" placeholder="rrhh@jardinesdelacosta.com" class="rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm text-on-surface">
+            </label>
+          </div>
+          <label class="inline-flex items-center gap-2 mt-3 text-body-sm text-on-surface cursor-pointer">
+            <input type="checkbox" name="use_html" value="1" checked class="rounded border-outline-subtle text-primary">
+            <span>Enviar con encabezado institucional HTML de Jardines de la Costa S.A.S.</span>
+          </label>
+        </details>
+      </div>
+
+      <!-- Barra final de envío -->
+      <div class="pt-2 border-t border-outline-subtle flex flex-wrap items-center justify-between gap-3">
+        <label class="inline-flex items-center gap-2 text-body-sm text-on-surface-muted cursor-pointer">
+          <input id="comm-dryrun" type="checkbox" name="dry_run" value="1" {% if not providers.smtp %}checked{% endif %} class="rounded border-outline-subtle text-primary">
+          <span>Modo prueba (registra y valida sin despachar al proveedor externo)</span>
+        </label>
+        <div class="flex items-center gap-2">
+          <button type="button" id="open-save-tpl" class="px-3.5 py-2 rounded border border-outline-subtle bg-surface hover:bg-surface-subtle font-label text-label-md text-on-surface">
+            Guardar como plantilla
+          </button>
+          <button type="submit" class="inline-flex items-center gap-2 px-5 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg shadow-xs">
+            <span class="material-symbols-outlined text-[18px]">send</span>
+            <span>Enviar comunicación</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <!-- VISTA PREVIA EN VIVO CON AUTO-RELLENO + GUARDAR PLANTILLA (4 columnas) -->
+  <aside class="xl:col-span-4 flex flex-col gap-5">
+    <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+      <div class="px-4 py-3 border-b border-outline-subtle bg-surface-subtle/50 flex items-center justify-between">
+        <span class="font-headline text-title-md text-on-surface">Vista previa con relleno auto</span>
+        <span class="font-label text-label-sm text-primary">En vivo</span>
+      </div>
+      <div class="p-4 flex flex-col gap-3">
+        <div class="rounded border border-outline-subtle overflow-hidden bg-surface">
+          <div class="bg-[#065f46] text-white px-3.5 py-2.5">
+            <div class="font-label text-label-md">JARDINES DE LA COSTA S.A.S.</div>
+            <div class="text-[11px] opacity-85">NIT 900.657.271-4 · Cartagena de Indias</div>
+          </div>
+          <div class="p-3.5 flex flex-col gap-2">
+            <div id="pv-subject" class="font-label text-label-md text-primary uppercase">Asunto del mensaje</div>
+            <div id="pv-body" class="font-body text-body-sm text-on-surface whitespace-pre-line leading-relaxed min-h-[96px]">Escribe o elige una plantilla para previsualizar cómo saldrá personalizada.</div>
+          </div>
+        </div>
+        <span class="font-body text-[11.5px] text-on-surface-subtle-text">Ejemplo renderizado con datos reales de un destinatario. Cada persona recibe sus propios datos automáticamente.</span>
+      </div>
+    </div>
+
+    <!-- Guardar plantilla propia -->
+    <form id="save-tpl-box" method="post" action="{{ url_for('communications.save_template') }}" class="hidden bg-surface border border-primary/35 rounded-lg shadow-xs p-4 flex-col gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="subject" id="st-subject">
+      <input type="hidden" name="body" id="st-body">
+      <input type="hidden" name="channel" id="st-channel" value="both">
+      <div class="font-headline text-title-md text-on-surface">Guardar como plantilla reutilizable</div>
+      <input type="text" name="name" required maxlength="120" placeholder="Nombre (ej. Recordatorio seguridad social)" class="rounded border border-outline-subtle bg-surface px-3 py-1.5 text-body-sm text-on-surface">
+      <div class="flex justify-end gap-2">
+        <button type="button" id="cancel-save-tpl" class="px-3 py-1.5 rounded border border-outline-subtle text-body-sm">Cancelar</button>
+        <button type="submit" class="px-3.5 py-1.5 rounded bg-primary text-on-primary font-label text-label-sm">Guardar plantilla</button>
+      </div>
+    </form>
+
+    <!-- Historial reciente -->
+    <div class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+      <div class="px-4 py-3 border-b border-outline-subtle">
+        <h3 class="font-headline text-title-md text-on-surface">Últimos envíos registrados</h3>
+      </div>
+      <div class="max-h-72 overflow-y-auto divide-y divide-outline-subtle">
+        {% for m in recent_messages %}
+        <div class="px-4 py-2.5 flex items-center justify-between gap-2 text-body-sm">
+          <div class="min-w-0">
+            <div class="font-label text-label-sm text-on-surface truncate">{{ m.recipient }}</div>
+            <div class="text-[11.5px] text-on-surface-subtle-text truncate">{{ m.subject or 'SMS' }}</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full font-label text-[11px] shrink-0 {{ 'bg-success-container text-on-success-container' if m.status == 'sent' else ('bg-error-container text-on-error-container' if m.status == 'failed' else 'bg-info-container text-on-info-container') }}">{{ m.status }}</span>
+        </div>
+        {% else %}
+        <p class="p-4 text-center text-body-sm text-on-surface-subtle-text">Aún no hay envíos registrados.</p>
+        {% endfor %}
+      </div>
+    </div>
+  </aside>
+</section>
+
+<script>
+(function () {
+  const providerReady = {
+    email: {{ 'true' if providers.smtp else 'false' }},
+    sms: {{ 'true' if providers.sms else 'false' }},
+  };
+  let sampleCtx = {{ sample_ctx | tojson }};
+
+  const channelEl = document.getElementById("comm-channel");
+  const audienceEl = document.getElementById("comm-audience");
+  const subjectEl = document.getElementById("comm-subject");
+  const bodyEl = document.getElementById("comm-body");
+  const counterEl = document.getElementById("comm-counter");
+  const dryrunEl = document.getElementById("comm-dryrun");
+  const pvSubject = document.getElementById("pv-subject");
+  const pvBody = document.getElementById("pv-body");
+
+  let lastFocused = bodyEl;
+  subjectEl.addEventListener("focus", () => { lastFocused = subjectEl; });
+  bodyEl.addEventListener("focus", () => { lastFocused = bodyEl; });
+
+  function renderTokens(str, ctx) {
+    if (!str) return "";
+    return str.replace(/\{\{?\s*([a-zA-Z0-9_]+)\s*\}?\}/g, (m, k) => {
+      const key = k.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(ctx, key) ? (ctx[key] || "") : m;
+    });
+  }
+
+  function updatePreview() {
+    const isSms = channelEl.value === "sms";
+    const maxInfo = isSms ? " / 480 máx. SMS" : " caracteres";
+    counterEl.textContent = bodyEl.value.length + maxInfo;
+    pvSubject.hidden = isSms;
+    pvSubject.textContent = renderTokens(subjectEl.value || "Sin asunto", sampleCtx);
+    pvBody.textContent = renderTokens(bodyEl.value || "Vista previa del mensaje...", sampleCtx);
+  }
+
+  function syncUI() {
+    const ch = channelEl.value;
+    const aud = audienceEl.value;
+    document.getElementById("subject-wrap").hidden = ch === "sms";
+    document.getElementById("email-extras-wrap").hidden = ch === "sms";
+    subjectEl.required = ch === "email";
+    bodyEl.maxLength = ch === "sms" ? 480 : 12000;
+
+    document.getElementById("aud-project").classList.toggle("hidden", aud !== "project");
+    document.getElementById("aud-crew").classList.toggle("hidden", aud !== "crew");
+    document.getElementById("aud-employees").classList.toggle("hidden", aud !== "selected_employees");
+    document.getElementById("aud-clients").classList.toggle("hidden", aud !== "clients");
+    document.getElementById("aud-contractors").classList.toggle("hidden", aud !== "contractors");
+    document.getElementById("aud-free").classList.toggle("hidden", aud !== "free");
+
+    dryrunEl.checked = !providerReady[ch];
+    updatePreview();
+  }
+
+  channelEl.addEventListener("change", syncUI);
+  audienceEl.addEventListener("change", syncUI);
+  subjectEl.addEventListener("input", updatePreview);
+  bodyEl.addEventListener("input", updatePreview);
+
+  // Actualizar sampleCtx al marcar un colaborador o escribir nombre libre
+  document.querySelectorAll(".emp-cb").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const checkedRow = cb.closest(".emp-item");
+      if (cb.checked && checkedRow && checkedRow.dataset.ctx) {
+        try { sampleCtx = JSON.parse(checkedRow.dataset.ctx); } catch (e) {}
+        updatePreview();
+      }
+    });
+  });
+  document.getElementById("free-name")?.addEventListener("input", (e) => {
+    const val = e.target.value.trim();
+    if (val) {
+      sampleCtx = Object.assign({}, sampleCtx, { nombre: val.split(" ")[0], nombre_completo: val, colaborador: val });
+      updatePreview();
+    }
+  });
+
+  // Selector de plantilla
+  document.getElementById("tpl-picker").addEventListener("change", function () {
+    const opt = this.options[this.selectedIndex];
+    if (!opt || !opt.value) return;
+    if (opt.dataset.subject) subjectEl.value = opt.dataset.subject;
+    if (opt.dataset.body) bodyEl.value = opt.dataset.body;
+    updatePreview();
+  });
+
+  // Chips de relleno automático
+  document.querySelectorAll(".autofill-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tok = btn.dataset.token;
+      const target = (lastFocused === subjectEl && channelEl.value === "email") ? subjectEl : bodyEl;
+      const start = target.selectionStart ?? target.value.length;
+      const end = target.selectionEnd ?? target.value.length;
+      target.value = target.value.slice(0, start) + tok + target.value.slice(end);
+      target.focus();
+      target.selectionStart = target.selectionEnd = start + tok.length;
+      updatePreview();
+    });
+  });
+
+  // Buscador de colaboradores manual
+  const empQ = document.getElementById("emp-q");
+  empQ?.addEventListener("input", () => {
+    const q = empQ.value.trim().toLowerCase();
+    document.querySelectorAll(".emp-item").forEach((row) => {
+      row.hidden = q && !row.dataset.search.includes(q);
+    });
+  });
+  document.getElementById("emp-check-vis")?.addEventListener("click", () => {
+    document.querySelectorAll(".emp-item").forEach((row) => {
+      if (!row.hidden) row.querySelector(".emp-cb").checked = true;
+    });
+  });
+  document.getElementById("emp-uncheck")?.addEventListener("click", () => {
+    document.querySelectorAll(".emp-cb").forEach((cb) => { cb.checked = false; });
+  });
+
+  // Guardar como plantilla
+  const saveBox = document.getElementById("save-tpl-box");
+  document.getElementById("open-save-tpl").addEventListener("click", () => {
+    document.getElementById("st-subject").value = subjectEl.value;
+    document.getElementById("st-body").value = bodyEl.value;
+    document.getElementById("st-channel").value = channelEl.value === "sms" ? "sms" : "both";
+    saveBox.classList.remove("hidden");
+    saveBox.classList.add("flex");
+  });
+  document.getElementById("cancel-save-tpl").addEventListener("click", () => {
+    saveBox.classList.add("hidden");
+    saveBox.classList.remove("flex");
+  });
+
+  syncUI();
+})();
+</script>
+{% endblock %}

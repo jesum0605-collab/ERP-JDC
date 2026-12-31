@@ -1,0 +1,183 @@
+{% extends 'base.html' %}
+{% block title %}Correos y celulares de colaboradores · RRHH{% endblock %}
+{% block content %}
+<section class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <span class="font-label text-label-sm uppercase text-primary">RECURSOS HUMANOS · DIRECTORIO DE CONTACTO</span>
+    <h1 class="font-headline text-headline-lg text-on-surface text-balance">Correos y números de celular</h1>
+    <p class="font-body text-body-md text-on-surface-muted">Edita en tabla o importa desde Excel/CSV. Todo cambio se refleja al instante en Comunicaciones (correos y SMS).</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+    <a href="{{ url_for('employees.employee_contacts_csv') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface hover:bg-surface-subtle font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+      <span>Plantilla Excel / CSV</span>
+    </a>
+    <a href="{{ url_for('communications.index') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-primary/35 bg-primary-container text-on-primary-container hover:bg-emerald-tint font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">forward_to_inbox</span>
+      <span>Ir a Comunicaciones</span>
+    </a>
+    <a href="{{ url_for('employees.employee_list') }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-outline-subtle bg-surface text-on-surface-muted hover:bg-surface-subtle font-label text-label-md">
+      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_back</span>
+      <span>Volver a empleados</span>
+    </a>
+  </div>
+</section>
+
+<!-- Tarjetas de cobertura -->
+<section class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-center gap-3">
+    <span class="inline-flex items-center justify-center w-10 h-10 rounded bg-primary-container text-primary shrink-0">
+      <span class="material-symbols-outlined text-[20px]">groups</span>
+    </span>
+    <div>
+      <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">COLABORADORES ACTIVOS</div>
+      <div class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ stats.active }}</div>
+    </div>
+  </article>
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-center gap-3">
+    <span class="inline-flex items-center justify-center w-10 h-10 rounded bg-success-container text-success shrink-0">
+      <span class="material-symbols-outlined text-[20px]">mail</span>
+    </span>
+    <div>
+      <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">CON CORREO CARGADO</div>
+      <div class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ stats.with_email }} <span class="text-body-sm font-body text-on-surface-muted">/ {{ stats.active }}</span></div>
+    </div>
+  </article>
+  <article class="bg-surface border border-outline-subtle rounded-lg p-4 shadow-xs flex items-center gap-3">
+    <span class="inline-flex items-center justify-center w-10 h-10 rounded bg-info-container text-info shrink-0">
+      <span class="material-symbols-outlined text-[20px]">smartphone</span>
+    </span>
+    <div>
+      <div class="font-label text-label-sm uppercase text-on-surface-subtle-text">CON CELULAR CARGADO</div>
+      <div class="font-kpi text-kpi-value text-on-surface tabular-nums">{{ stats.with_phone }} <span class="text-body-sm font-body text-on-surface-muted">/ {{ stats.active }}</span></div>
+    </div>
+  </article>
+</section>
+
+<!-- Importación rápida desde Excel / CSV (plegable) -->
+<details class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden">
+  <summary class="px-5 py-3.5 cursor-pointer flex items-center justify-between gap-2 hover:bg-surface-subtle/50">
+    <div class="flex items-center gap-2">
+      <span class="material-symbols-outlined text-[20px] text-primary">upload_file</span>
+      <span class="font-headline text-title-md text-on-surface">Carga masiva rápida desde Excel o archivo CSV</span>
+    </div>
+    <span class="font-label text-label-sm text-primary">Abrir importador</span>
+  </summary>
+  <form method="post" enctype="multipart/form-data" class="p-5 border-t border-outline-subtle flex flex-col gap-4 bg-surface-canvas/50">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="mode" value="import">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div class="lg:col-span-7 flex flex-col gap-1.5">
+        <label for="paste-rows" class="font-label text-label-md text-on-surface">Opción A — Pegar directo desde Excel (Cédula, Correo, Celular)</label>
+        <textarea id="paste-rows" name="paste_rows" rows="5" placeholder="73199422&#9;juan.perez@correo.com&#9;3001234567&#10;1047412345&#9;maria.lopez@correo.com&#9;3119876543" class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none"></textarea>
+        <span class="font-body text-[12px] text-on-surface-subtle-text">Acepta columnas separadas por tabulador (copiar/pegar de Excel), punto y coma o coma. También acepta el formato de la plantilla descargada.</span>
+      </div>
+      <div class="lg:col-span-5 flex flex-col gap-3">
+        <label class="flex flex-col gap-1.5">
+          <span class="font-label text-label-md text-on-surface">Opción B — Subir archivo CSV</span>
+          <input type="file" name="contacts_csv" accept=".csv,.txt" class="block w-full text-body-sm text-on-surface-muted file:mr-3 file:py-1.5 file:px-3 file:rounded file:border file:border-outline-subtle file:bg-surface file:text-label-md file:font-label file:text-on-surface">
+        </label>
+        <button type="submit" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg shadow-xs w-fit">
+          <span class="material-symbols-outlined text-[18px]">bolt</span>
+          <span>Importar contactos</span>
+        </button>
+      </div>
+    </div>
+  </form>
+</details>
+
+<!-- Edición directa en tabla -->
+<form method="post" class="bg-surface border border-outline-subtle rounded-lg shadow-xs overflow-hidden flex flex-col">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="mode" value="table">
+
+  <div class="px-5 py-3.5 border-b border-outline-subtle flex flex-wrap items-center justify-between gap-3 bg-surface-subtle/40">
+    <div class="flex flex-wrap items-center gap-3">
+      <label class="relative w-64 sm:w-80">
+        <span class="material-symbols-outlined text-[17px] text-on-surface-subtle-text absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+        <input id="contact-search" type="search" placeholder="Buscar nombre, cédula o cargo..." class="w-full rounded border border-outline-subtle bg-surface pl-9 pr-3 py-1.5 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+      </label>
+      <label class="inline-flex items-center gap-2 text-body-sm text-on-surface cursor-pointer">
+        <input id="only-missing" type="checkbox" class="rounded border-outline-subtle text-primary">
+        <span>Mostrar solo quienes no tienen correo o celular</span>
+      </label>
+    </div>
+    <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg shadow-xs">
+      <span class="material-symbols-outlined text-[18px]">save</span>
+      <span>Guardar todos los cambios</span>
+    </button>
+  </div>
+
+  <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="bg-surface-subtle border-b border-outline-subtle sticky top-0 z-10">
+        <tr>
+          <th class="px-4 py-3 font-label text-label-md text-on-surface-muted">COLABORADOR</th>
+          <th class="px-3 py-3 font-label text-label-md text-on-surface-muted">CÉDULA</th>
+          <th class="px-3 py-3 font-label text-label-md text-on-surface-muted">CARGO</th>
+          <th class="px-3 py-3 font-label text-label-md text-on-surface-muted min-w-[240px]">CORREO ELECTRÓNICO</th>
+          <th class="px-4 py-3 font-label text-label-md text-on-surface-muted min-w-[180px]">NÚMERO DE CELULAR</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-outline-subtle">
+        {% for e in employees %}
+        {% set full_name = (e.first_name ~ ' ' ~ e.last_name)|trim %}
+        {% set missing = (not e.email) or (not e.phone) %}
+        <tr class="contact-row {{ 'bg-surface' if loop.index is odd else 'bg-surface-zebra' }} hover:bg-surface-subtle/50"
+            data-missing="{{ '1' if missing else '0' }}"
+            data-search="{{ (full_name ~ ' ' ~ e.identification_number ~ ' ' ~ (e.position or '') ~ ' ' ~ (e.email or '') ~ ' ' ~ (e.phone or ''))|lower }}">
+          <td class="px-4 py-2.5">
+            <div class="font-label text-label-md text-on-surface">{{ full_name }}</div>
+            {% if e.status != 'active' %}
+            <span class="font-label text-[11px] text-on-surface-subtle-text">({{ e.status }})</span>
+            {% endif %}
+          </td>
+          <td class="px-3 py-2.5 font-mono text-mono-sm text-on-surface tabular-nums">{{ e.identification_number }}</td>
+          <td class="px-3 py-2.5 font-body text-body-sm text-on-surface-muted">{{ e.position or '—' }}</td>
+          <td class="px-3 py-2">
+            <input type="email" name="email_{{ e.id }}" value="{{ e.email or '' }}" placeholder="correo@ejemplo.com"
+                   class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 text-body-sm text-on-surface focus:border-primary focus:outline-none">
+          </td>
+          <td class="px-4 py-2">
+            <input type="tel" name="phone_{{ e.id }}" value="{{ e.phone or '' }}" placeholder="3001234567"
+                   class="w-full rounded border border-outline-subtle bg-surface px-2.5 py-1.5 font-mono text-mono-sm text-on-surface focus:border-primary focus:outline-none">
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="px-5 py-3 border-t border-outline-subtle bg-surface-subtle/40 flex items-center justify-between">
+    <span id="contact-visible-count" class="font-body text-body-sm text-on-surface-muted">{{ employees|length }} colaboradores</span>
+    <button type="submit" class="inline-flex items-center gap-2 px-4 py-2 rounded bg-primary text-on-primary hover:bg-primary-hover font-label text-label-lg shadow-xs">
+      <span class="material-symbols-outlined text-[18px]">save</span>
+      <span>Guardar todos los cambios</span>
+    </button>
+  </div>
+</form>
+
+<script>
+(function () {
+  const qInp = document.getElementById("contact-search");
+  const missChk = document.getElementById("only-missing");
+  const rows = Array.from(document.querySelectorAll(".contact-row"));
+  const counter = document.getElementById("contact-visible-count");
+  function apply() {
+    const q = (qInp.value || "").trim().toLowerCase();
+    const onlyMiss = missChk.checked;
+    let vis = 0;
+    rows.forEach((tr) => {
+      const okQ = !q || tr.dataset.search.includes(q);
+      const okM = !onlyMiss || tr.dataset.missing === "1";
+      const show = okQ && okM;
+      tr.hidden = !show;
+      if (show) vis++;
+    });
+    counter.textContent = vis + (vis === 1 ? " colaborador mostrado" : " colaboradores mostrados");
+  }
+  qInp.addEventListener("input", apply);
+  missChk.addEventListener("change", apply);
+})();
+</script>
+{% endblock %}

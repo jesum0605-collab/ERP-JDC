@@ -22,6 +22,45 @@ PROJECT_DOC_CATEGORIES = {
 }
 PROJECT_DOC_ALLOWED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".xlsx", ".xls", ".csv", ".doc", ".docx", ".zip"}
 PROJECT_DOC_UPLOAD_ROLES = ("admin", "gerencia", "coordinador_operativo", "asistente_administrativa", "rrhh", "contabilidad", "sst", "supervisor_sst")
+PROJECT_DOC_GLOBAL_ACCESS_ROLES = set(PROJECT_DOC_UPLOAD_ROLES)
+PROJECT_DOC_DOWNLOAD_ROLES = tuple(sorted(PROJECT_DOC_GLOBAL_ACCESS_ROLES | {"supervisor_operaciones", "conductor"}))
+
+
+def _check_project_scope_access(project_id: int) -> tuple[bool, str]:
+    """Valida si el usuario autenticado tiene alcance sobre el proyecto indicado."""
+    roles = {row["name"] for row in g.get("user_roles", [])}
+    if roles.intersection(PROJECT_DOC_GLOBAL_ACCESS_ROLES):
+        return True, ""
+    employee = fetch_one(
+        "SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL",
+        (g.user["username"],),
+    )
+    employee_id = employee["id"] if employee else -1
+    if "supervisor_operaciones" in roles:
+        allowed = fetch_one(
+            "SELECT 1 FROM crews WHERE project_id=%s AND supervisor_employee_id=%s AND deleted_at IS NULL",
+            (project_id, employee_id),
+        )
+        if allowed is not None:
+            return True, ""
+        return False, "Este proyecto no está asignado a tus cuadrillas."
+    if roles.intersection({"conductor", "jardinero"}):
+        allowed = fetch_one(
+            """
+            SELECT 1 WHERE EXISTS (
+                SELECT 1 FROM project_assignments WHERE project_id=%s AND employee_id=%s
+            ) OR EXISTS (
+                SELECT 1 FROM crews c
+                JOIN crew_members cm ON cm.crew_id=c.id
+                WHERE c.project_id=%s AND cm.employee_id=%s AND c.deleted_at IS NULL
+            )
+            """,
+            (project_id, employee_id, project_id, employee_id),
+        )
+        if allowed is not None:
+            return True, ""
+        return False, "Este proyecto no está asignado a tu operación."
+    return False, "No tienes permiso para acceder a este proyecto."
 
 
 def _project_docs_folder() -> Path:
@@ -493,21 +532,9 @@ def project_detail(project_id):
     )
     if project is None:
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
-    roles = {row["name"] for row in g.get("user_roles", [])}
-    if "supervisor_operaciones" in roles and not roles.intersection({"admin", "gerencia", "coordinador_operativo"}):
-        employee = fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
-        allowed = fetch_one("SELECT 1 FROM crews WHERE project_id=%s AND supervisor_employee_id=%s AND deleted_at IS NULL", (project_id, employee["id"] if employee else -1))
-        if allowed is None:
-            return render_template("error.html", code=403, message="Este proyecto no está asignado a tus cuadrillas."), 403
-    elif roles.intersection({"conductor", "jardinero"}):
-        employee = fetch_one("SELECT id FROM employees WHERE identification_number=%s AND deleted_at IS NULL", (g.user["username"],))
-        employee_id = employee["id"] if employee else -1
-        allowed = fetch_one("""
-            SELECT 1 WHERE EXISTS (SELECT 1 FROM project_assignments WHERE project_id=%s AND employee_id=%s)
-            OR EXISTS (SELECT 1 FROM crews c JOIN crew_members cm ON cm.crew_id=c.id WHERE c.project_id=%s AND cm.employee_id=%s AND c.deleted_at IS NULL)
-        """, (project_id, employee_id, project_id, employee_id))
-        if allowed is None:
-            return render_template("error.html", code=403, message="Este proyecto no está asignado a tu operación."), 403
+    allowed, deny_message = _check_project_scope_access(project_id)
+    if not allowed:
+        return render_template("error.html", code=403, message=deny_message), 403
 
     raw_contracts = fetch_all(
         """
@@ -620,6 +647,18 @@ def project_detail(project_id):
 @login_required
 @roles_required(*PROJECT_DOC_UPLOAD_ROLES)
 def project_document_upload(project_id):
+    allowed, deny_message = _check_project_scope_access(project_id)
+    if not allowed:
+        audit_event(
+            "authorization_denied",
+            "security",
+            "project_documents",
+            project_id,
+            result="rejected",
+            reason=deny_message,
+            metadata={"project_id": project_id, "path": request.path, "method": request.method},
+        )
+        return render_template("error.html", code=403, message=deny_message), 403
     project = fetch_one("SELECT id, code FROM projects WHERE id = %s AND deleted_at IS NULL", (project_id,))
     if project is None:
         return render_template("error.html", code=404, message="Proyecto no encontrado."), 404
@@ -674,9 +713,28 @@ def project_document_upload(project_id):
 
 @bp.get("/<int:project_id>/documentos/<int:doc_id>/descargar")
 @login_required
+@roles_required(*PROJECT_DOC_DOWNLOAD_ROLES)
 def project_document_download(project_id, doc_id):
+    allowed, deny_message = _check_project_scope_access(project_id)
+    if not allowed:
+        audit_event(
+            "authorization_denied",
+            "security",
+            "project_documents",
+            doc_id,
+            result="rejected",
+            reason=deny_message,
+            metadata={"project_id": project_id, "path": request.path, "method": request.method},
+        )
+        return render_template("error.html", code=403, message=deny_message), 403
     doc = fetch_one(
-        "SELECT * FROM project_documents WHERE id = %s AND project_id = %s AND deleted_at IS NULL",
+        """
+        SELECT d.*
+        FROM project_documents d
+        JOIN projects p ON p.id = d.project_id
+        WHERE d.id = %s AND d.project_id = %s
+          AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+        """,
         (doc_id, project_id),
     )
     if doc is None:

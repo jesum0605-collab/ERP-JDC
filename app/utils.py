@@ -10,22 +10,24 @@ from flask import abort, g, redirect, request, session, url_for
 from .db import get_db
 
 MIN_PASSWORD_LENGTH = 12
-_CSV_DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
 def csv_safe(value):
-    """Neutraliza inyección de fórmulas en Excel/Calc preservando números reales."""
+    """Neutraliza inyección de fórmulas en Excel/Calc preservando números negativos reales."""
     if value is None or isinstance(value, (int, float, bool)):
         return value
     text = str(value)
     stripped = text.lstrip(" ")
     if stripped.startswith(_CSV_DANGEROUS_PREFIXES):
-        # Permite números negativos reales como "-1250.50", bloquea fórmulas como "-1+1" o "=CMD()"
-        try:
-            float(stripped)
-            return text
-        except ValueError:
-            return "'" + text
+        # Permite solo números negativos reales como "-1250.50"; bloquea fórmulas y prefijos de control (\t, \r, \n, +).
+        if stripped.startswith("-") and not any(ch in stripped for ch in ("\t", "\r", "\n")):
+            try:
+                float(stripped)
+                return text
+            except ValueError:
+                pass
+        return "'" + text
     return text
 
 

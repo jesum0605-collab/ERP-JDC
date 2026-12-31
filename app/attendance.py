@@ -6,7 +6,7 @@ from flask import Blueprint, Response, flash, g, redirect, render_template, requ
 
 from .db import execute, fetch_all, fetch_one, transaction
 from .notifications import create_notification
-from .utils import audit_event, has_permission, login_required, roles_required
+from .utils import audit_event, csv_safe_row, has_permission, login_required, roles_required
 
 bp = Blueprint("attendance", __name__, url_prefix="/asistencia")
 
@@ -686,7 +686,7 @@ def export_csv():
     writer = csv.writer(buf)
     writer.writerow(["Fecha", "Documento", "Colaborador", "Cargo", "Cuadrilla", "Estado", "Hora entrada", "Observación", "Registrado por"])
     for r in rows:
-        writer.writerow([
+        writer.writerow(csv_safe_row([
             r["attendance_date"],
             r["identification_number"],
             r["employee_name"],
@@ -696,7 +696,7 @@ def export_csv():
             r["check_in_time"],
             r["notes"],
             r["recorded_by"],
-        ])
+        ]))
     audit_event("export_csv", "attendance", "attendance_records", metadata={"desde": date_from, "hasta": date_to, "rows": len(rows)})
     return Response(
         buf.getvalue(),

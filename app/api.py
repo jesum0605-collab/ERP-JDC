@@ -6,7 +6,7 @@ from io import BytesIO, StringIO
 from flask import Blueprint, current_app, g, jsonify, make_response, request, send_file
 
 from .db import execute, fetch_all, fetch_one
-from .utils import DELETE_TARGETS, delete_confirmation, login_required, permission_required, roles_required, soft_delete_entity
+from .utils import DELETE_TARGETS, csv_safe, delete_confirmation, login_required, permission_required, roles_required, soft_delete_entity
 from .reporting import build_sig_report
 
 bp = Blueprint("api", __name__)
@@ -429,5 +429,4 @@ def kpi_csv():
 
 
 def _csv_export_value(value):
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in {"=", "+", "-", "@"} else text
+    return "" if value is None else csv_safe(value)

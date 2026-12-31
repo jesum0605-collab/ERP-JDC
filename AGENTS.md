@@ -46,7 +46,7 @@ $py = ".\.venv\Scripts\python.exe"
 & $py -m unittest discover -s tests -q
 & $py test_core.py
 ```
-Última auditoría completa de cierre y endurecimiento de seguridad: `compileall` OK, `57/57` plantillas Jinja2 OK, `47/47` tests + `6/6` core OK, `FLASK_DEBUG=0`, `SECRET_KEY` criptográfica de 64 caracteres en `.env`, proxy confiable restringido a loopback (`TRUSTED_PROXY_IPS`), revocación inmediata de sesión al cambiar/restablecer clave (`pwd_fp`), descargas inline con lista blanca estricta de MIME y protección universal contra *CSV Formula Injection* (`csv_safe_row`).
+Última auditoría completa de cierre y endurecimiento de seguridad: `compileall` OK, `57/57` plantillas Jinja2 OK, `50/50` tests + `6/6` core OK, `FLASK_DEBUG=0`, `SECRET_KEY` criptográfica de 64 caracteres en `.env`, proxy confiable restringido a loopback (`TRUSTED_PROXY_IPS`), revocación inmediata de sesión al cambiar/restablecer clave (`pwd_fp`), control de rol y alcance por proyecto/cuadrilla en descarga y carga de documentos de proyecto (`_check_project_scope_access` con auditoría de rechazos), descargas inline con lista blanca estricta de MIME, protección universal contra *CSV Formula Injection* (`csv_safe` / `csv_safe_row` en asistencia, KPIs, contabilidad, RRHH, SST y recursos) y `docker-compose.yml` endurecido (`POSTGRES_PASSWORD` obligatorio sin valor por defecto, PostgreSQL aislado en red interna y `erp` publicado solo en `127.0.0.1:5000`).
 
 ## 5. Estado actual / pendientes solo para salida a la nube
 1. En producción con HTTPS, cambiar `SESSION_COOKIE_SECURE=0` → `1` en `.env`.

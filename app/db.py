@@ -1298,6 +1298,32 @@ def apply_schema_extensions(db):
             line_subtotal NUMERIC NOT NULL DEFAULT 0
         )
     """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS api_webhooks (
+            id {pk_def},
+            name TEXT NOT NULL,
+            target_url TEXT NOT NULL,
+            event_types TEXT NOT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db.execute(f"""
+        CREATE TABLE IF NOT EXISTS api_outbound_messages (
+            id {pk_def},
+            channel TEXT NOT NULL CHECK (channel IN ('notification', 'email', 'whatsapp', 'sms')),
+            recipient TEXT NOT NULL,
+            subject TEXT,
+            body TEXT NOT NULL,
+            provider TEXT,
+            status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'sent', 'failed')),
+            metadata_json TEXT,
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     seed_catalog = [
         ("MANT-01", "Poda técnica y limpieza integral de zonas verdes (incluye barrido y acopio)", "servicio", "m²", 2500, 19),
         ("MANT-02", "Corte y perfilado de césped con guadaña y bordeadora", "servicio", "m²", 1800, 19),

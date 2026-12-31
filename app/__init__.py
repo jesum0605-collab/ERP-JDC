@@ -76,6 +76,7 @@ def create_app(test_config=None):
         DATABASE_URL=os.getenv("DATABASE_URL", ""),
         DATABASE=default_db_uri,
         TELEMETRY_API_KEY=os.getenv("TELEMETRY_API_KEY", ""),
+        ERP_WEBHOOK_SECRET=os.getenv("ERP_WEBHOOK_SECRET", ""),
         DEBUG=False if is_production else os.getenv("FLASK_DEBUG", "0") == "1",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -111,7 +112,7 @@ def create_app(test_config=None):
     @app.before_request
     def protect_forms():
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            if request.endpoint in {"sst.receive_telemetry", "sst.receive_incident"}:
+            if request.endpoint in {"sst.receive_telemetry", "sst.receive_incident", "api.v1_webhook_inbound"}:
                 return None
             if not validate_csrf():
                 try:
@@ -230,16 +231,50 @@ def create_app(test_config=None):
             response.headers.setdefault("Pragma", "no-cache")
         return response
 
+    def _wants_json_error():
+        return request.path.startswith("/api/") or request.is_json
+
+    @app.errorhandler(400)
+    def bad_request(_error):
+        if _wants_json_error():
+            return jsonify(ok=False, code="bad_request", error="Solicitud inválida."), 400
+        return render_template("error.html", code=400, message="La solicitud no es válida."), 400
+
+    @app.errorhandler(401)
+    def unauthorized(_error):
+        if _wants_json_error():
+            return jsonify(ok=False, code="unauthorized", error="Autenticación requerida."), 401
+        return render_template("error.html", code=401, message="Debes iniciar sesión para continuar."), 401
+
     @app.errorhandler(404)
     def not_found(_error):
+        if _wants_json_error():
+            return jsonify(ok=False, code="not_found", error="Recurso no encontrado."), 404
         return render_template("error.html", code=404, message="La página solicitada no existe."), 404
 
     @app.errorhandler(403)
     def forbidden(_error):
+        if _wants_json_error():
+            return jsonify(ok=False, code="forbidden", error="No tienes permisos para realizar esta acción."), 403
         return render_template("error.html", code=403, message="No tienes permisos para realizar esta acción."), 403
+
+    @app.errorhandler(405)
+    def method_not_allowed(_error):
+        if _wants_json_error():
+            return jsonify(ok=False, code="method_not_allowed", error="Método HTTP no permitido."), 405
+        return render_template("error.html", code=405, message="Método no permitido."), 405
 
     @app.errorhandler(413)
     def request_too_large(_error):
+        if _wants_json_error():
+            return jsonify(ok=False, code="payload_too_large", error="La solicitud supera el tamaño máximo permitido (25 MB)."), 413
         return render_template("error.html", code=413, message="El archivo supera el tamaño máximo permitido (25 MB)."), 413
+
+    @app.errorhandler(500)
+    def internal_server_error(error):
+        app.logger.exception("Error interno no controlado: %s", error)
+        if _wants_json_error():
+            return jsonify(ok=False, code="internal_error", error="Error interno del servidor."), 500
+        return render_template("error.html", code=500, message="Ocurrió un error interno. Intenta nuevamente."), 500
 
     return app

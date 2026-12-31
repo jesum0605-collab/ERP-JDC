@@ -138,12 +138,20 @@
 
       <!-- Mensaje -->
       <div>
-        <div class="flex items-center justify-between gap-2 mb-1">
+        <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
           <label for="msg-body" class="font-label text-label-md text-on-surface">Mensaje</label>
           <div class="flex items-center gap-2">
             <button type="button" id="insert-name-btn" class="px-2 py-0.5 rounded bg-surface-subtle border border-outline-subtle hover:bg-primary-container hover:text-on-primary-container font-mono text-mono-sm text-on-surface" title="Se reemplaza automáticamente por el primer nombre de cada colaborador">Insertar {nombre}</button>
             <span id="msg-char-counter" class="font-mono text-mono-sm text-on-surface-subtle-text tabular-nums">0 / 2000</span>
           </div>
+        </div>
+        <div class="flex flex-wrap gap-1.5 mb-2" aria-label="Plantillas rápidas de mensaje">
+          <span class="font-label text-label-sm text-on-surface-subtle-text self-center mr-1">Plantillas:</span>
+          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="turno">Turno</button>
+          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="corte">Corte / Nómina</button>
+          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="sst">Jornada SST</button>
+          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="epp">Dotación / EPP</button>
+          <button type="button" class="msg-preset-btn px-2 py-0.5 rounded border border-outline-subtle bg-surface-subtle hover:bg-primary-container hover:text-on-primary-container font-label text-label-sm text-on-surface" data-preset="reunion">Reunión</button>
         </div>
         <textarea id="msg-body" rows="4" maxlength="2000" required placeholder="Hola {nombre}, recuerda..." class="w-full rounded border border-outline-subtle bg-surface px-3 py-2 font-body text-body-md text-on-surface"></textarea>
       </div>
@@ -407,6 +415,41 @@ DEFAULT_SMS_COUNTRY_CODE=+57</pre>
     bodyEl.value = bodyEl.value.slice(0, start) + "{nombre}" + bodyEl.value.slice(end);
     bodyEl.focus();
     updateCounter();
+  });
+
+  const msgPresets = {
+    turno: {
+      subject: "Programación de turno — [PROYECTO]",
+      body: "Hola {nombre}, mañana tu cuadrilla inicia a las [HORA] en [LUGAR/PROYECTO]. Por favor llegar 10 min antes con tu dotación completa. Jardines de la Costa.",
+    },
+    corte: {
+      subject: "Cierre de corte de nómina — [FECHA]",
+      body: "Hola {nombre}, recuerda que hoy [FECHA] cierra el corte de nómina. Si tienes soportes de incapacidad o permisos pendientes, entrégalos antes de las [HORA].",
+    },
+    sst: {
+      subject: "Citación obligatoria: Jornada SST — [FECHA]",
+      body: "Hola {nombre}, te esperamos el [FECHA] a las [HORA] en [LUGAR] para la jornada de SST. Asistencia obligatoria.",
+    },
+    epp: {
+      subject: "Entrega de dotación y EPP — Jardines de la Costa",
+      body: "Hola {nombre}, ya está lista tu dotación/EPP. Puedes reclamarla el [FECHA] entre [HORA_INICIO] y [HORA_FIN] en [LUGAR].",
+    },
+    reunion: {
+      subject: "Citación: [TEMA] — [FECHA]",
+      body: "Hola {nombre}, te citamos a reunión el [FECHA] a las [HORA] en [LUGAR] para tratar [TEMA]. Por favor confirmar asistencia.",
+    },
+  };
+  document.querySelectorAll(".msg-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = msgPresets[btn.dataset.preset];
+      if (!preset) return;
+      if (channelEl.value === "email") {
+        document.getElementById("msg-subject").value = preset.subject;
+      }
+      bodyEl.value = preset.body;
+      bodyEl.focus();
+      updateCounter();
+    });
   });
 
   filterInput.addEventListener("input", () => {
